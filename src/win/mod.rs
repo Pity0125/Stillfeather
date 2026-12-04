@@ -3,8 +3,10 @@
 pub mod access;
 pub mod anim;
 pub mod app;
+pub mod batchrename;
 pub mod chips;
 pub mod clipboard;
+pub mod colorpick;
 pub mod crashlog;
 pub mod controls;
 pub mod crumbmenu;
@@ -19,6 +21,7 @@ pub mod icons;
 pub mod instance;
 pub mod keylist;
 pub mod marquee;
+pub mod media;
 pub mod menu;
 pub mod menusite;
 pub mod pane;
@@ -150,6 +153,10 @@ pub fn entry() -> i32 {
     // 清單縮圖的工作程序（見 thumbs.rs）：沒有視窗，從標準輸入讀要求
     if args.first().map(String::as_str) == Some(feather_core::thumbs::WORKER_ARG) {
         return thumbs::worker_main();
+    }
+    // 屬性欄（拍攝日期、尺寸、長度）的工作程序（見 media.rs）
+    if args.first().map(String::as_str) == Some(feather_core::media::WORKER_ARG) {
+        return media::worker_main();
     }
     if args.first().map(String::as_str) == Some("--preview-worker") {
         return match args.len() {

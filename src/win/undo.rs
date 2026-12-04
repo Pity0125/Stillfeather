@@ -58,6 +58,11 @@ impl App {
         self.history.push(Action::Rename { from: from.to_string(), to: to.to_string() });
     }
 
+    /// 批次重新命名完成：改好的項目記成一個操作，按一次 Ctrl+Z 全部改回來
+    pub(super) fn record_renames(&mut self, items: Vec<(String, String)>) {
+        self.history.push(Action::Renames { items });
+    }
+
     /// 選單上顯示的「復原…」文字；沒有可復原的操作時為 None。
     pub(super) fn undo_label(&self) -> Option<String> {
         self.history.last().map(|a| trf!("復原{}", "Undo {}", a.label()))
@@ -86,6 +91,39 @@ impl App {
                             self.set_footer(trf!("已復原重新命名：「{}」改回「{}」", "Undid rename: “{}” is back to “{}”", paths::file_name(&to), paths::file_name(&from)));
                         }
                         Err(e) => self.show_error(&trf!("無法復原重新命名：{e}", "Couldn't undo the rename: {e}")),
+                    }
+                    return;
+                }
+                Action::Renames { items } => {
+                    // 還在改名後的位置、原本的名稱也還空著的才改回來（只改大小寫的是同一個項目）
+                    let items: Vec<(String, String)> =
+                        items.into_iter().filter(|(from, to)| exists(to) && (paths::eq_ignore_case(from, to) || !exists(from))).collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    let back: Vec<(String, String)> = items.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+                    let results = fileops::rename_all(&back);
+                    let restored: Vec<String> = items.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|((from, _), _)| from.clone()).collect();
+                    let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+                    if !restored.is_empty() {
+                        self.refresh_after_undo(&restored);
+                    }
+                    if let Some(e) = errors.first() {
+                        self.show_error(&trf!(
+                            "已改回 {} 個項目，{} 個無法改回：{}",
+                            "Renamed {} items back; {} couldn't be renamed back: {}",
+                            restored.len(),
+                            errors.len(),
+                            e
+                        ));
+                    } else {
+                        let n = restored.len();
+                        self.set_footer(trn!(
+                            n;
+                            "已復原重新命名：{n} 個項目改回原本的名稱",
+                            "Undid rename: {n} item is back to its old name",
+                            "Undid rename: {n} items are back to their old names"
+                        ));
                     }
                     return;
                 }

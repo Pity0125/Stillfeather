@@ -205,7 +205,7 @@ impl Finder {
 
     fn entry(&self, dir: &Arc<str>) -> Entry {
         let a = self.attrs();
-        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link() }
+        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), media: None }
     }
 }
 
@@ -278,7 +278,7 @@ pub fn list_shares(server: &str, show_hidden: bool, sort_col: usize, desc: bool,
                 }
                 let name = unsafe { from_wide_ptr(it.shi1_netname) };
                 if !name.is_empty() {
-                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false });
+                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, media: None });
                 }
             }
             unsafe {
@@ -625,6 +625,10 @@ pub fn search(
     let threads = if recursive { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8) } else { 1 };
     let (tx, rx) = std::sync::mpsc::channel::<Vec<Entry>>();
     let mut batch: Vec<Entry> = Vec::with_capacity(SEARCH_BATCH);
+    // 拍攝日期（taken:）：列舉的執行緒只先留下圖片與影片，這裡讀屬性後再篩選（在子程序讀，見 media.rs）；
+    // 讀到的屬性跟著結果走，屬性欄不必再讀一次
+    let mut reader = filter.taken.map(|t| (t, super::media::Reader::default()));
+    let mut dropped = 0usize;
     std::thread::scope(|scope| {
         for _ in 0..threads {
             let tx = tx.clone();
@@ -636,6 +640,21 @@ pub fn search(
         loop {
             let disconnected = match rx.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(mut entries) => {
+                    if let Some((range, r)) = reader.as_mut() {
+                        let before = entries.len();
+                        entries.retain_mut(|e| {
+                            if cancel.load(Ordering::Relaxed) {
+                                return false;
+                            }
+                            let m = r.read(&e.full_path());
+                            let keep = m.taken().is_some_and(|t| range.contains(t));
+                            if keep {
+                                e.media = Some(Arc::new(m));
+                            }
+                            keep
+                        });
+                        dropped += before - entries.len();
+                    }
                     batch.append(&mut entries);
                     false
                 }
@@ -663,7 +682,7 @@ pub fn search(
     if cancel.load(Ordering::Relaxed) {
         return Err(FsError::Cancelled);
     }
-    let matched = sh.matched.load(Ordering::Relaxed).min(SEARCH_MAX_RESULTS);
+    let matched = sh.matched.load(Ordering::Relaxed).min(SEARCH_MAX_RESULTS).saturating_sub(dropped);
     Ok(SearchSummary { scanned, matched, skipped, truncated: sh.truncated.load(Ordering::Relaxed) })
 }
 

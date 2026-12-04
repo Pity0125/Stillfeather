@@ -3,6 +3,9 @@
 //!
 //! 只記資料夾路徑（不記上一頁、下一頁與搜尋）。啟動時讀完就刪掉、正常關閉時再寫：
 //! 某個分頁的資料夾讓 Stillfeather 當掉時，下次不會再開回那個分頁而一直當掉。
+//!
+//! 獨立視窗（拖出去的分頁）各自寫一份 `session-window-<程序編號>.json`（格式相同）：Windows 登出、關機時，
+//! 或它是最後一個關掉的 Stillfeather 視窗時。下次啟動時主視窗把它們的分頁併進來，當成額外的分頁。
 
 use crate::json::{self, Value};
 use crate::paths;
@@ -11,6 +14,19 @@ use crate::paths;
 pub const MAX_TABS: usize = 50;
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub const FILE_NAME: &str = "session.json";
+/// 獨立視窗的分頁記錄：`session-window-<程序編號>.json`
+pub const WINDOW_PREFIX: &str = "session-window-";
+
+/// 獨立視窗的分頁記錄的檔名
+pub fn window_file_name(pid: u32) -> String {
+    format!("{WINDOW_PREFIX}{pid}.json")
+}
+
+/// 這個檔名是不是獨立視窗的分頁記錄（不分大小寫）
+pub fn is_window_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.strip_prefix(WINDOW_PREFIX).and_then(|r| r.strip_suffix(".json")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SideTabs {
@@ -122,6 +138,16 @@ mod tests {
 
     fn side(tabs: &[&str], selected: usize) -> SideTabs {
         SideTabs { tabs: tabs.iter().map(|s| s.to_string()).collect(), selected }
+    }
+
+    #[test]
+    fn window_files() {
+        assert_eq!(window_file_name(4120), "session-window-4120.json");
+        assert!(is_window_file("session-window-4120.json"));
+        assert!(is_window_file("Session-Window-7.JSON"));
+        for n in ["session.json", "session-window-.json", "session-window-12a.json", "session-window-12.json.tmp", "settings.json"] {
+            assert!(!is_window_file(n), "{n}");
+        }
     }
 
     #[test]

@@ -8,8 +8,11 @@
 #[macro_use]
 pub mod i18n;
 pub mod base64;
+pub mod batchrename;
+pub mod brand;
 pub mod anim;
 pub mod category;
+pub mod colorpick;
 pub mod crashguard;
 pub mod entry;
 pub mod fileicons;
@@ -22,6 +25,7 @@ pub mod ipc;
 pub mod json;
 pub mod lru;
 pub mod marquee;
+pub mod media;
 pub mod namematch;
 pub mod office;
 pub mod paths;

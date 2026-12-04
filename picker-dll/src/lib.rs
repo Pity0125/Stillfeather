@@ -843,6 +843,7 @@ unsafe fn run_picker(d: &Dialog, owner: HWND, options: u32) -> Outcome {
         host_pid: GetCurrentProcessId(),
         host: host_name(),
         out: out_path.clone(),
+        no_system: false,
     };
     if std::fs::write(&request_path, request.to_text()).is_err() {
         return Outcome::UseSystem;

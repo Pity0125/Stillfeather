@@ -5,6 +5,76 @@
 use super::*;
 
 impl App {
+    /// 批次重新命名（選多個項目按 F2）：對話方塊見 batchrename.rs。改好的記成一個復原操作，按一次 Ctrl+Z 全部改回來。
+    pub(in crate::win) fn batch_rename(&mut self, side: Side, sel: Vec<usize>) {
+        use feather_core::batchrename::{name_key, Item};
+        if self.op_busy {
+            self.set_footer(tr!("請等目前的檔案操作完成再重新命名", "Wait for the current file operation to finish before renaming").into());
+            return;
+        }
+        let Some(id) = self.bound[side.index()] else { return };
+        let Some(tab) = self.tabs.get(&id) else { return };
+        let items: Vec<Item> = sel.iter().filter_map(|i| tab.row(*i)).map(|e| Item { dir: e.dir.to_string(), name: e.name.clone(), is_dir: e.is_dir }).collect();
+        if items.len() < 2 {
+            return;
+        }
+        // 清單上看得到的名稱（依資料夾）：新名稱和不在這批裡的項目同名時標出來
+        let mut known: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+        for e in &tab.entries {
+            known.entry(name_key(&e.dir)).or_default().insert(name_key(&e.name));
+        }
+        self.hide_preview();
+        crate::win::crashlog::crumb("批次重新命名：開啟");
+        let Some(pairs) = crate::win::batchrename::show(self.hwnd, items, known) else { return };
+        crate::win::crashlog::crumb_value("批次重新命名：改名", pairs.len() as u64);
+        let results = fileops::rename_all(&pairs);
+        let done: Vec<(String, String)> = pairs.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
+        let errors: Vec<(&String, &String)> = pairs.iter().zip(&results).filter_map(|((from, _), r)| r.as_ref().err().map(|e| (from, e))).collect();
+        if !done.is_empty() {
+            self.record_renames(done.clone());
+        }
+        // 搜尋結果：直接改那幾列的名稱（不重新搜尋）
+        for t in self.tabs.values_mut().filter(|t| t.search_mode) {
+            let mut changed = false;
+            for (from, to) in &done {
+                if let Some(e) = t.entries.iter_mut().find(|e| paths::same_path(&e.full_path(), from)) {
+                    e.name = paths::file_name(to).to_string();
+                    e.media = None;
+                    changed = true;
+                }
+            }
+            if changed {
+                t.resummarize();
+                t.refilter();
+            }
+        }
+        let targets: Vec<String> = done.iter().map(|(_, to)| to.clone()).collect();
+        self.refresh_after_undo(&targets);
+        for s in [Side::Left, Side::Right] {
+            if self.bound[s.index()].and_then(|b| self.tabs.get(&b)).is_some_and(|t| t.search_mode) {
+                invalidate(self.lists[s.index()]);
+            }
+        }
+        if let Some((from, e)) = errors.first() {
+            self.show_error(&trf!(
+                "已重新命名 {} 個項目，{} 個無法重新命名。\n\n「{}」：{}",
+                "Renamed {} items; {} couldn't be renamed.\n\n“{}”: {}",
+                done.len(),
+                errors.len(),
+                paths::file_name(from),
+                e
+            ));
+        } else {
+            let n = done.len();
+            self.set_footer(trn!(
+                n;
+                "已重新命名 {n} 個項目（按 Ctrl+Z 全部改回來）",
+                "Renamed {n} item (press Ctrl+Z to undo)",
+                "Renamed {n} items (press Ctrl+Z to undo all of them)"
+            ));
+        }
+    }
+
     pub(super) fn new_folder(&mut self) {
         if self.op_busy {
             return;

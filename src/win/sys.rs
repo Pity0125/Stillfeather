@@ -738,19 +738,6 @@ pub struct MONITORINFO {
 }
 
 #[repr(C)]
-pub struct CHOOSECOLORW {
-    pub lStructSize: u32,
-    pub hwndOwner: HWND,
-    pub hInstance: HWND,
-    pub rgbResult: COLORREF,
-    pub lpCustColors: *mut COLORREF,
-    pub Flags: u32,
-    pub lCustData: LPARAM,
-    pub lpfnHook: *const c_void,
-    pub lpTemplateName: *const u16,
-}
-
-#[repr(C)]
 pub struct COPYDATASTRUCT {
     pub dwData: usize,
     pub cbData: u32,
@@ -1195,9 +1182,6 @@ pub const FW_NORMAL: i32 = 400;
 pub const FW_SEMIBOLD: i32 = 600;
 pub const DEFAULT_CHARSET: u32 = 1;
 pub const CLEARTYPE_QUALITY: u32 = 5;
-
-pub const CC_RGBINIT: u32 = 0x1;
-pub const CC_FULLOPEN: u32 = 0x2;
 
 pub const ACTCTX_FLAG_RESOURCE_NAME_VALID: u32 = 0x8;
 
@@ -1774,11 +1758,6 @@ extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const c_void, size: u32) -> HRESULT;
 }
 
-#[cfg_attr(windows, link(name = "comdlg32", kind = "raw-dylib"))]
-extern "system" {
-    pub fn ChooseColorW(cc: *mut CHOOSECOLORW) -> BOOL;
-}
-
 /// NetShareEnum level 1
 #[repr(C)]
 pub struct SHARE_INFO_1 {
@@ -1989,7 +1968,6 @@ mod layout_tests {
         assert_eq!(size_of::<BITMAPINFOHEADER>(), 40);
         assert_eq!(size_of::<ICONINFO>(), 32);
         assert_eq!(size_of::<MONITORINFO>(), 40);
-        assert_eq!(size_of::<CHOOSECOLORW>(), 72);
         assert_eq!(size_of::<COPYDATASTRUCT>(), 24);
         assert_eq!(size_of::<ACTCTXW>(), 56);
         assert_eq!(size_of::<NMCUSTOMDRAW>(), 80);

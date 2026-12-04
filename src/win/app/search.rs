@@ -237,7 +237,7 @@ impl App {
         } else {
             Baked::default()
         };
-        let filter = Filter::new(&query, query_time(&query)).and(baked.size, baked.time);
+        let filter = Filter::new(&query, query_time(&query)).with_taken(query_taken(&query)).and(baked.size, baked.time);
         let recursive = tab.recursive;
         tab.query = text;
         tab.search_global = global;
@@ -265,6 +265,9 @@ impl App {
         let scope = if global { fs::SearchScope::Computer } else { fs::SearchScope::Folder(tab.path.clone()) };
         tab.status = if global {
             trf!("搜尋整台電腦（{}）· 只比對檔名，不讀取檔案內容", "Searching the whole PC ({}) · file names only, file contents aren't read", fs::computer_roots().iter().map(|r| r.trim_end_matches('\\')).collect::<Vec<_>>().join(tr!("、", ", ")))
+        } else if filter.taken.is_some() {
+            // taken:：要讀每張相片、每部影片的拍攝日期，比只比對檔名慢
+            tr!("搜尋中 · 讀取相片與影片的拍攝日期", "Searching · reading when photos and videos were taken").into()
         } else {
             tr!("搜尋中 · 只比對檔名，不讀取檔案內容", "Searching · file names only, file contents aren't read").into()
         };

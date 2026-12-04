@@ -53,6 +53,7 @@ use std::sync::Arc;
 mod config;
 mod fileactions;
 mod keys;
+mod mediacols;
 mod nav;
 mod search;
 mod tab;
@@ -170,6 +171,10 @@ pub mod id {
     /// 排序選單的「資料夾一律排在最前面」
     pub const SORT_FOLDERS_ON_TOP: u16 = 257;
     pub const SORT_RELEVANCE: u16 = 258;
+    /// 排序選單的屬性欄：拍攝日期、尺寸、長度
+    pub const SORT_TAKEN: u16 = 259;
+    pub const SORT_DIMENSIONS: u16 = 268;
+    pub const SORT_DURATION: u16 = 269;
     /// 篩選籤「日期」選單：不限、DATE_PRESETS（281…）、自訂範圍
     pub const DATE_ANY: u16 = 280;
     pub const DATE_FIRST: u16 = 281;
@@ -461,9 +466,14 @@ pub struct App {
     pub(super) sort_btn: HWND,
     pub(super) view_btn: HWND,
     help_btn: HWND,
-    /// 側欄標頭的羽毛圖示與其邊長（DPI 改變時重建）
+    /// 不顯示側欄的圖示與名稱時，說明按鈕改放在右上角（`top_buttons` 的第一個）
+    help_top: HWND,
+    /// 側欄標頭的圖示（羽毛或自訂的圖片）與產生時的（寬, 高, 自訂圖片的版本）；大小或圖片換了才重建
     brand_icon: HICON,
-    brand_icon_px: i32,
+    brand_icon_key: (i32, i32, u32),
+    /// 自訂的側欄圖示（設定的 CustomLogo，見 feather_core::brand）與它的版本（換圖片時加一）
+    logo: Option<feather_core::brand::Logo>,
+    logo_gen: u32,
     /// 側欄標頭的草書字樣（圖示）、它的寬高，以及產生時的（可用寬, 可用高, 墨色）
     wordmark: (HICON, i32, i32),
     wordmark_key: (i32, i32, u32),
@@ -563,6 +573,8 @@ pub struct App {
     pub(super) thumbs: super::thumbs::Thumbs,
     /// 捷徑、程式等每個檔案各自的圖示（見 fileicons.rs）
     pub(super) file_icons: super::fileicons::FileIcons,
+    /// 屬性欄（拍攝日期、尺寸、長度）的背景讀取與快取（見 media.rs）
+    pub(super) media_props: super::media::Loader,
     /// 選擇器模式（其他程式要開啟檔案時）；一般視窗是 None
     pub(super) picker: Option<super::picker::Picker>,
     /// 快速鍵表（預設按法加上設定檔的自訂綁定）
@@ -612,13 +624,18 @@ fn load_settings() -> (Settings, Option<String>) {
 
 /// 先寫入同資料夾的暫存檔並清空緩衝，再以改名取代，避免寫到一半損毀舊檔。
 pub(super) fn write_atomic(path: &str, text: &str) -> Result<(), String> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// 同 [`write_atomic`]，寫入的是位元組（例如自訂的側欄圖示）
+pub(super) fn write_atomic_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location."))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = paths::join(&dir, &format!(".feather-{}-{}.tmp", std::process::id(), unsafe { GetTickCount64() }));
     let result = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(text.as_bytes())?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
         std::fs::rename(&tmp, path)
@@ -665,18 +682,40 @@ pub fn write_settings(settings: &Settings) -> Result<(), String> {
 }
 
 /// 上次關閉時的分頁（見 feather_core::session）：和設定檔放在同一個資料夾
+/// 自訂的側欄圖示（在設定檔旁邊，見 feather_core::brand）
+pub(super) fn logo_path() -> Result<String, String> {
+    let settings = settings_path()?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    Ok(paths::join(&dir, feather_core::brand::FILE_NAME))
+}
+
+/// 設定選了自訂圖示時讀出來（讀不到或格式不對就用原本的羽毛）
+pub(super) fn load_logo(s: &Settings) -> Option<feather_core::brand::Logo> {
+    if !s.custom_logo {
+        return None;
+    }
+    let bytes = std::fs::read(logo_path().ok()?).ok()?;
+    feather_core::brand::Logo::decode(&bytes)
+}
+
 fn session_path() -> Result<String, String> {
     let settings = settings_path()?;
     let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
     Ok(paths::join(&dir, feather_core::session::FILE_NAME))
 }
 
-/// 讀出上次的分頁並刪掉記錄：這次正常關閉時會再寫，當掉的話下次就不會再開回可能讓它當掉的分頁。
+/// 這個獨立視窗自己的分頁記錄（見 feather_core::session）
+fn window_session_path() -> Result<String, String> {
+    let main = session_path()?;
+    let dir = paths::parent(&main).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    Ok(paths::join(&dir, &feather_core::session::window_file_name(std::process::id())))
+}
+
+/// 讀出一份分頁記錄並刪掉：這次正常關閉時會再寫，當掉的話下次就不會再開回可能讓它當掉的分頁。
 /// 本機硬碟上已經不在的資料夾不還原（網路與抽取式磁碟不檢查，避免啟動時等它們回應）。
-fn take_session() -> Option<Session> {
-    let path = session_path().ok()?;
-    let text = std::fs::read_to_string(&path).ok();
-    let _ = std::fs::remove_file(&path);
+fn take_session_file(path: &str) -> Option<Session> {
+    let text = std::fs::read_to_string(path).ok();
+    let _ = std::fs::remove_file(path);
     let mut session = Session::from_json(&text?).ok()?;
     for side in [&mut session.left, &mut session.right] {
         let selected = side.tabs.get(side.selected).cloned();
@@ -685,6 +724,54 @@ fn take_session() -> Option<Session> {
     }
     let session = session.sanitize();
     (!session.is_empty()).then_some(session)
+}
+
+fn take_session() -> Option<Session> {
+    take_session_file(&session_path().ok()?)
+}
+
+/// 上次獨立視窗留下的分頁記錄（讀完就刪掉）；`keep` 是 false 時只刪掉（沒開「還原上次的分頁」）
+fn take_window_sessions(keep: bool) -> Vec<Session> {
+    let Some(dir) = session_path().ok().and_then(|p| paths::parent(&p)) else { return Vec::new() };
+    let Ok(read) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut files: Vec<String> = read
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| feather_core::session::is_window_file(n))
+        .map(|n| paths::join(&dir, &n))
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        if keep {
+            out.extend(take_session_file(&f));
+        } else {
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+    out
+}
+
+/// 除了 `hwnd` 之外，還有沒有別的 Stillfeather 視窗開著（主視窗或其他獨立視窗；選擇器不算）
+pub(super) fn other_windows_open(hwnd: HWND) -> bool {
+    let main = wide(&instance::main_class());
+    let detached = wide(&format!("{}.Detached", instance::main_class()));
+    unsafe {
+        let m = FindWindowW(main.as_ptr(), std::ptr::null());
+        if m != 0 && m != hwnd {
+            return true;
+        }
+        let mut h = 0;
+        loop {
+            h = FindWindowExW(0, h, detached.as_ptr(), std::ptr::null());
+            if h == 0 {
+                return false;
+            }
+            if h != hwnd {
+                return true;
+            }
+        }
+    }
 }
 
 /// 本機硬碟（不是網路、抽取式或光碟）上的路徑
@@ -762,6 +849,8 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     crumbmenu::register(hinst);
     preview::register(hinst);
     settings_dialog::register(hinst);
+    super::batchrename::register(hinst);
+    super::colorpick::register(hinst);
 
     let (settings, settings_error) = load_settings();
     let dpi = unsafe { GetDpiForSystem() };
@@ -817,6 +906,8 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     let default_view = settings.view_mode;
     let (views, views_error) = load_folder_views();
     *LAST_SETTINGS.lock().unwrap() = Some(settings.clone());
+    // 自訂的側欄圖示（設定選了才讀）
+    let logo = load_logo(&settings);
     *LAST_VIEWS.lock().unwrap() = Some(views.clone());
     let boxed = Box::new(App {
         hwnd,
@@ -848,8 +939,11 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         sort_btn: 0,
         view_btn: 0,
         help_btn: 0,
+        help_top: 0,
         brand_icon: 0,
-        brand_icon_px: 0,
+        brand_icon_key: (0, 0, 0),
+        logo,
+        logo_gen: 0,
         wordmark: (0, 0, 0),
         wordmark_key: (0, 0, 0),
         tooltip: 0,
@@ -912,6 +1006,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         watch: Default::default(),
         thumbs: Default::default(),
         file_icons: Default::default(),
+        media_props: Default::default(),
         picker: pick,
         keymap,
     });
@@ -1066,10 +1161,11 @@ impl App {
         self.global_btn = controls::create(hwnd, id::SEARCH_GLOBAL, Kind::Toggle, tr!("全域搜尋", "Whole PC"), Surface::Card, false);
         self.search_btn = round(id::SEARCH, glyph::SEARCH, tr!("搜尋檔名", "Search file names"));
 
-        // 右上角的圓形按鈕：雙欄、設定（深淺色與主題在設定裡）
+        // 右上角的圓形按鈕：雙欄、設定（深淺色與主題在設定裡）。不顯示側欄的圖示與名稱時，說明按鈕也放在這裡
+        self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"));
         self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane"));
         let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings"));
-        self.top_buttons = vec![self.dual_btn, settings];
+        self.top_buttons = vec![self.help_top, self.dual_btn, settings];
 
         // 標題列右側：主要動作是膠囊按鈕，其餘是圓形圖示按鈕
         let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder"), Surface::Page, false);
@@ -1422,11 +1518,17 @@ impl App {
         // ---- 側欄卡片（全高）
         let sidebar_w = s(self.settings.sidebar_width).min((w - s(640)).max(s(SIDEBAR_MIN)));
         l.sidebar = RECT { left: m, top: m, right: m + sidebar_w, bottom: h - m };
-        l.brand = RECT { left: l.sidebar.left + s(16), top: l.sidebar.top + s(16), right: l.sidebar.right - s(52), bottom: l.sidebar.top + s(60) };
+        // 不顯示圖示與名稱時標頭沒有高度：資料夾樹往上補滿，說明按鈕改放在右上角
+        let brand = self.settings.show_brand;
+        l.brand = if brand {
+            RECT { left: l.sidebar.left + s(16), top: l.sidebar.top + s(16), right: l.sidebar.right - s(52), bottom: l.sidebar.top + s(60) }
+        } else {
+            RECT { left: l.sidebar.left + s(16), top: l.sidebar.top, right: l.sidebar.right - s(52), bottom: l.sidebar.top }
+        };
         // 說明按鈕與標頭垂直置中，靠右但不貼邊
         let help = s(30);
         let pick = self.picker_mode();
-        pos.push((self.help_btn, RECT::new(l.sidebar.right - s(14) - help, (l.brand.top + l.brand.bottom - help) / 2, help, help), !pick));
+        pos.push((self.help_btn, RECT::new(l.sidebar.right - s(14) - help, (l.brand.top + l.brand.bottom - help) / 2, help, help), !pick && brand));
         pos.push((self.tree, self.tree_rect(&l, l.sidebar.bottom - s(12)), true));
         let gap = s(18);
         l.sidebar_splitter = RECT { left: l.sidebar.right, top: l.sidebar.top, right: l.sidebar.right + gap, bottom: l.sidebar.bottom };
@@ -1446,17 +1548,25 @@ impl App {
         let round = s(40);
         let mut x = cr - round;
         for b in self.top_buttons.iter().rev() {
-            pos.push((*b, RECT::new(x, row_top + (row_h - round) / 2, round, round), !pick));
-            if !pick {
+            // 右上角的說明按鈕只在不顯示側欄的圖示與名稱時出現
+            let show = !pick && (*b != self.help_top || !brand);
+            pos.push((*b, if show { RECT::new(x, row_top + (row_h - round) / 2, round, round) } else { RECT::default() }, show));
+            if show {
                 x -= round + s(8);
             }
         }
         let mut top_left = x + round + s(8);
         if let Some(p) = self.picker.as_ref() {
-            // 選擇器：右上角只有「使用 Windows 視窗」（圓形按鈕都不需要）
-            let sw = s(150);
-            pos.push((p.system_btn, RECT::new(cr - sw, row_top + (row_h - s(34)) / 2, sw, s(34)), true));
-            top_left = cr - sw;
+            if p.req.no_system {
+                // Stillfeather 自己要選檔案（例如側欄圖示的圖片）：沒有 Windows 的視窗可以改開
+                pos.push((p.system_btn, RECT::default(), false));
+                top_left = cr;
+            } else {
+                // 選擇器：右上角只有「使用 Windows 視窗」（圓形按鈕都不需要）
+                let sw = s(150);
+                pos.push((p.system_btn, RECT::new(cr - sw, row_top + (row_h - s(34)) / 2, sw, s(34)), true));
+                top_left = cr - sw;
+            }
         }
         l.top_row = RECT { left: cl + 4 * (nav + s(2)) + s(10), top: row_top, right: top_left - s(14), bottom: row_top + row_h };
         let row = self.top_row(l.top_row);
@@ -1651,22 +1761,32 @@ impl App {
     // ------------------------------------------------------------ 繪製主視窗
 
     fn paint(&mut self) {
-        // 側欄標頭的圖示依 DPI 決定邊長，第一次畫或縮放改變時才重建
+        // 側欄標頭的圖示依 DPI 決定邊長，第一次畫、縮放改變或換了自訂圖片時才重建。
+        // 自訂圖片和羽毛一樣高，寬度照圖片的比例（最寬到標頭的一半多一點，剩下的給名稱）
+        let show_brand = self.settings.show_brand;
         let mark = self.theme.s(40);
-        if self.brand_icon_px != mark {
+        let b = self.layout.brand;
+        let (logo_w, logo_h) = match &self.logo {
+            Some(l) => l.fit(mark, (b.width() * 55 / 100).max(mark)),
+            None => (mark, mark),
+        };
+        let key = (logo_w, logo_h, self.logo_gen);
+        if show_brand && self.brand_icon_key != key {
             unsafe {
                 if self.brand_icon != 0 {
                     DestroyIcon(self.brand_icon);
                 }
             }
-            self.brand_icon = icons::brand_icon(mark);
-            self.brand_icon_px = mark;
+            self.brand_icon = match &self.logo {
+                Some(l) => icons::logo_icon(l, logo_w, logo_h),
+                None => icons::brand_icon(mark),
+            };
+            self.brand_icon_key = key;
         }
-        let brand_icon = (self.brand_icon, self.brand_icon_px);
+        let brand_icon = (self.brand_icon, logo_w, logo_h);
         // 草書字樣：可用寬度（圖示右側到說明按鈕前）或墨色改變時才重畫
-        let b = self.layout.brand;
-        let avail = (b.right - (b.left + mark + self.theme.s(10)), b.height() + self.theme.s(8), self.theme.pal.sidebar_ink);
-        if self.wordmark_key != avail {
+        let avail = (b.right - (b.left + logo_w + self.theme.s(10)), b.height() + self.theme.s(8), self.theme.pal.sidebar_ink);
+        if show_brand && self.wordmark_key != avail {
             unsafe {
                 if self.wordmark.0 != 0 {
                     DestroyIcon(self.wordmark.0);
@@ -1696,19 +1816,22 @@ impl App {
 
                 // ---- 側欄卡片
                 theme::card(dc, &l.sidebar, s(24), p.sidebar, None, &p, dpi);
-                // 程式名稱前面是 Stillfeather 自己的圖示（與工作列同一個），直接放在側欄上，不另外墊色塊
-                let mark = brand_icon.1;
-                let logo = RECT::new(l.brand.left, (l.brand.top + l.brand.bottom - mark) / 2, mark, mark);
-                if brand_icon.0 != 0 {
-                    DrawIconEx(dc, logo.left, logo.top, brand_icon.0, mark, mark, 0, 0, DI_NORMAL);
-                }
-                // 程式名稱：沾水筆草書字樣，與圖示垂直置中（產生失敗時退回一般文字）
-                let name = RECT { left: logo.right + s(10), top: l.brand.top, right: l.brand.right, bottom: l.brand.bottom };
-                if wordmark.0 != 0 {
-                    let y = (l.brand.top + l.brand.bottom - wordmark.2) / 2;
-                    DrawIconEx(dc, name.left, y, wordmark.0, wordmark.1, wordmark.2, 0, 0, DI_NORMAL);
-                } else {
-                    theme::draw_text(dc, "Stillfeather", &name, f.brand, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                // 程式名稱前面是 Stillfeather 自己的圖示（與工作列同一個，或換成的圖片），直接放在側欄上，不另外墊色塊。
+                // 設定成不顯示時整個標頭都不畫（資料夾樹往上補滿）
+                if show_brand {
+                    let (lw, lh) = (brand_icon.1, brand_icon.2);
+                    let logo = RECT::new(l.brand.left, (l.brand.top + l.brand.bottom - lh) / 2, lw, lh);
+                    if brand_icon.0 != 0 {
+                        DrawIconEx(dc, logo.left, logo.top, brand_icon.0, lw, lh, 0, 0, DI_NORMAL);
+                    }
+                    // 程式名稱：沾水筆草書字樣，與圖示垂直置中（產生失敗時退回一般文字）
+                    let name = RECT { left: logo.right + s(10), top: l.brand.top, right: l.brand.right, bottom: l.brand.bottom };
+                    if wordmark.0 != 0 {
+                        let y = (l.brand.top + l.brand.bottom - wordmark.2) / 2;
+                        DrawIconEx(dc, name.left, y, wordmark.0, wordmark.1, wordmark.2, 0, 0, DI_NORMAL);
+                    } else if name.width() > s(24) {
+                        theme::draw_text(dc, "Stillfeather", &name, f.brand, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
                 }
                 // ---- 搜尋：收合時是圓形按鈕（子視窗自己畫），展開途中與展開後由這裡畫膠囊
                 let focus = GetFocus();
@@ -1980,7 +2103,9 @@ impl App {
     }
 
     fn tree_rect(&self, l: &Layout, bottom: i32) -> RECT {
-        RECT { left: l.sidebar.left + self.s(8), top: l.brand.bottom + self.s(16), right: l.sidebar.right - self.s(8), bottom }
+        // 不顯示圖示與名稱時，資料夾樹從側欄卡片上緣開始（只留圓角的空間）
+        let gap = if self.settings.show_brand { self.s(16) } else { self.s(14) };
+        RECT { left: l.sidebar.left + self.s(8), top: l.brand.bottom + gap, right: l.sidebar.right - self.s(8), bottom }
     }
 
     // ------------------------------------------------------------ 交叉淡化

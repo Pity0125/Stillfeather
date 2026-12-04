@@ -42,17 +42,28 @@ impl App {
         let (col, desc) = self.current_sort();
         let searching = self.active_tab().is_some_and(|t| t.search_mode);
         let relevance = col == sorting::COL_RELEVANCE;
+        // 相片資料夾：拍攝日期放在第一層（手機、相機匯入的相片，修改日期常常不準）
+        let photos = self.active_tab().is_some_and(|t| t.media && !t.search_mode);
+        let taken = Item::radio(id::SORT_TAKEN, tr!("拍攝日期（新的在前）", "Date taken (newest first)"), col == sorting::COL_TAKEN);
+        let mut more = vec![Item::radio(id::SORT_LOCATION, tr!("所在位置", "Location"), col == sorting::COL_LOCATION)];
+        let mut taken = Some(taken);
+        if !photos {
+            more.extend(taken.take());
+        }
+        more.push(Item::radio(id::SORT_DIMENSIONS, tr!("尺寸（大的在前）", "Dimensions (largest first)"), col == sorting::COL_DIMENSIONS));
+        more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)"), col == sorting::COL_DURATION));
         let mut items = Vec::new();
         // 搜尋結果：相關性（檔名完全相同的在前，再來是開頭相同、在詞的開頭出現、中間有出現）
         if searching {
             items.push(Item::radio(id::SORT_RELEVANCE, tr!("相關性", "Relevance"), relevance));
         }
+        items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME));
+        items.push(Item::radio(id::SORT_DATE, tr!("修改日期（新的在前）", "Date modified (newest first)"), col == sorting::COL_MODIFIED));
+        items.extend(taken);
         items.extend([
-            Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME),
-            Item::radio(id::SORT_DATE, tr!("修改日期（新的在前）", "Date modified (newest first)"), col == sorting::COL_MODIFIED),
             Item::radio(id::SORT_SIZE, tr!("大小（大的在前）", "Size (largest first)"), col == sorting::COL_SIZE),
             Item::radio(id::SORT_TYPE, tr!("類型", "Type"), col == sorting::COL_TYPE),
-            Item::Submenu { text: tr!("更多選項", "More options"), glyph: None, items: vec![Item::radio(id::SORT_LOCATION, tr!("所在位置", "Location"), col == sorting::COL_LOCATION)] },
+            Item::Submenu { text: tr!("更多選項", "More options"), glyph: None, items: more },
             Item::Separator,
             // 相關性沒有方向
             Item::Command { id: id::SORT_ASC, text: tr!("遞增", "Ascending"), glyph: None, mark: Mark::Radio, on: !desc && !relevance, enabled: !relevance },
@@ -109,6 +120,9 @@ impl App {
             id::SORT_TYPE => pick(sorting::COL_TYPE),
             id::SORT_DATE => pick(sorting::COL_MODIFIED),
             id::SORT_LOCATION => pick(sorting::COL_LOCATION),
+            id::SORT_TAKEN => pick(sorting::COL_TAKEN),
+            id::SORT_DIMENSIONS => pick(sorting::COL_DIMENSIONS),
+            id::SORT_DURATION => pick(sorting::COL_DURATION),
             id::SORT_RELEVANCE => (sorting::COL_RELEVANCE, false),
             id::SORT_ASC => (col, false),
             id::SORT_DESC => (col, true),

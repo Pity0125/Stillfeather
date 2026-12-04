@@ -57,6 +57,44 @@ impl App {
         }
     }
 
+    /// 路徑列按 Shift+Enter：開啟所在的資料夾並選取這個項目，不執行（程式、捷徑、資料夾都一樣）。
+    /// 指令列（程式＋參數）選取程式本身；磁碟根目錄直接開啟。
+    pub(super) fn address_reveal(&mut self, input: &str) {
+        let text = input.trim();
+        let id = self.active_tab_id();
+        let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
+        if runline::is_shell_location(text) {
+            // shell:startup 這類位置只是開啟資料夾
+            self.open_shell_location(text);
+            return;
+        }
+        if runline::is_protocol(text) {
+            self.set_footer(tr!("Shift+Enter 只開啟檔案或資料夾所在的位置；網址請按 Enter", "Shift+Enter only shows where a file or folder is; press Enter for web addresses").into());
+            return;
+        }
+        let Ok(mut full) = full_path_in(text, Some(&here)) else {
+            self.navigate(id, text, NavKind::Normal, vec![]);
+            return;
+        };
+        // 本機上找不到：可能是「程式＋參數」，改選取程式本身
+        if fs::on_local_drive(&full) && fs::attributes(&full).is_none() {
+            let (first, _) = runline::split_command(text);
+            match full_path_in(&first, Some(&here)) {
+                Ok(p) if fs::attributes(&p).is_some() => full = p,
+                // 真的不存在：照一般的方式前往，顯示找不到的說明
+                _ => {
+                    self.navigate(id, &full, NavKind::Normal, vec![]);
+                    return;
+                }
+            }
+        }
+        match paths::parent(&full) {
+            // 網路上的位置不先檢查存不存在（離線時會等很久），讀取所在資料夾後找得到就選取
+            Some(parent) => self.navigate(id, &parent, NavKind::Normal, vec![full]),
+            None => self.navigate(id, &full, NavKind::Normal, vec![]),
+        }
+    }
+
     /// 執行程式、指令或網址（見 fileops::run）；找不到時說明路徑列可以輸入什麼
     fn run_program(&mut self, file: &str, args: &str, dir: Option<String>) {
         let shown = if args.is_empty() { file.to_string() } else { format!("{file} {args}") };

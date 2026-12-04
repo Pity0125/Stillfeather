@@ -26,6 +26,10 @@ pub fn is_media_ext(ext: &str) -> bool {
     IMAGE.contains(&ext) || VIDEO.contains(&ext)
 }
 
+pub fn is_video_ext(ext: &str) -> bool {
+    VIDEO.contains(&ext)
+}
+
 /// 這種檔案要不要試著取縮圖
 pub fn wants_ext(ext: &str) -> bool {
     is_media_ext(ext) || OTHER.contains(&ext)
@@ -235,7 +239,7 @@ mod tests {
     use std::sync::Arc;
 
     fn entry(name: &str, is_dir: bool) -> Entry {
-        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, is_link: false }
+        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, is_link: false, media: None }
     }
 
     #[test]

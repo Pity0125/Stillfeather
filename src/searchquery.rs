@@ -11,6 +11,7 @@
 //! | `*.pdf`、`ext:pdf;docx` | 依副檔名（`*`、`?` 是比對整個檔名的萬用字元） |
 //! | `size:>100mb`、`size:1mb..10mb` | 依大小（資料夾沒有大小，不會符合） |
 //! | `dm:today`、`dm:7d`、`dm:2026-11-01..2026-11-20` | 依修改日期（也接受 `datemodified:`） |
+//! | `taken:2024`、`taken:2024-07..2024-08` | 依相片、影片的拍攝日期（也接受 `datetaken:`；只找圖片與影片） |
 //! | `folder:`、`file:` | 只要資料夾，或只要檔案 |
 //!
 //! 用注音輸入法時冒號常常變成全形的「：」，`ext：pdf` 一樣認得；但只有前面是認得的條件名稱時才算條件，
@@ -34,6 +35,7 @@ pub fn syntax_rows() -> Vec<(&'static str, &'static str)> {
         ("dm:today", tr!("今天修改的（yesterday、thisweek、thismonth、thisyear）", "Modified today (yesterday, thisweek, thismonth, thisyear)")),
         ("dm:7d", tr!("最近 7 天修改的（2w 是最近兩週）", "Modified in the last 7 days (2w for two weeks)")),
         ("dm:2026-11-01..2026-11-20", tr!("這段日期修改的（也可以寫 datemodified:）", "Modified between these dates (datemodified: also works)")),
+        ("taken:2024-07", tr!("這段期間拍的相片、影片（寫法同 dm:，例如 taken:thisyear、taken:2024-07..2024-08）", "Photos and videos taken in this period (same forms as dm:, e.g. taken:thisyear, taken:2024-07..2024-08)")),
         ("folder:  file:", tr!("只要資料夾／只要檔案（folder:src 是名稱有 src 的資料夾）", "Folders only / files only (folder:src: folders named with src)")),
     ]
 }
@@ -319,11 +321,13 @@ pub struct Query {
     pub size: Option<SizeRange>,
     /// 多個 dm: 條件要同時符合
     pub dates: Vec<DateSpec>,
+    /// 拍攝日期（taken:）；多個要同時符合。只有圖片與影片會符合
+    pub taken: Vec<DateSpec>,
     pub kind: Kind,
 }
 
 /// 認得的條件名稱
-const KEYS: [&str; 6] = ["ext", "size", "dm", "datemodified", "folder", "file"];
+const KEYS: [&str; 8] = ["ext", "size", "dm", "datemodified", "taken", "datetaken", "folder", "file"];
 
 struct Token {
     /// 前面有 `-`（在引號外）
@@ -457,12 +461,13 @@ fn parse_date_span(s: &str) -> Option<(Ymd, Ymd)> {
     }
 }
 
-fn parse_date_condition(raw: &str) -> Result<DateSpec, String> {
+/// `key` 是寫的條件名稱（dm、taken…），只用在看不懂時的說明
+fn parse_date_condition(key: &str, raw: &str) -> Result<DateSpec, String> {
     let v = half_width(raw).to_lowercase();
     let bad = || {
         trf!(
-            "看不懂的日期條件：dm:{raw}（例如 dm:today、dm:7d、dm:2026-11-01..2026-11-20）",
-            "Can't read the date condition dm:{raw} (e.g. dm:today, dm:7d, dm:2026-11-01..2026-11-20)"
+            "看不懂的日期條件：{key}:{raw}（例如 {key}:today、{key}:7d、{key}:2026-11-01..2026-11-20）",
+            "Can't read the date condition {key}:{raw} (e.g. {key}:today, {key}:7d, {key}:2026-11-01..2026-11-20)"
         )
     };
     let named = match v.as_str() {
@@ -555,7 +560,8 @@ impl Query {
                     let r = parse_size_condition(&value)?;
                     q.size = Some(q.size.map_or(r, |old| old.intersect(r)));
                 }
-                "dm" | "datemodified" if !tok.neg => q.dates.push(parse_date_condition(&value)?),
+                "dm" | "datemodified" if !tok.neg => q.dates.push(parse_date_condition(&key, &value)?),
+                "taken" | "datetaken" if !tok.neg => q.taken.push(parse_date_condition(&key, &value)?),
                 "folder" | "file" => {
                     let folders = (key == "folder") != tok.neg;
                     q.kind = if folders { Kind::Folders } else { Kind::Files };
@@ -572,7 +578,7 @@ impl Query {
 
     /// 檔名以外的條件（副檔名、大小、日期、只要資料夾或檔案）
     pub fn has_conditions(&self) -> bool {
-        !self.exts.is_empty() || !self.exclude_exts.is_empty() || self.size.is_some() || !self.dates.is_empty() || self.kind != Kind::Any
+        !self.exts.is_empty() || !self.exclude_exts.is_empty() || self.size.is_some() || !self.dates.is_empty() || !self.taken.is_empty() || self.kind != Kind::Any
     }
 
     /// 什麼都沒寫（只有空白）
@@ -592,6 +598,8 @@ pub struct Filter {
     pub kind: Kind,
     pub size: Option<SizeRange>,
     pub time: Option<TimeRange>,
+    /// 拍攝日期的範圍（taken:）：[`Filter::matches`] 只先留下圖片與影片，拍攝日期由搜尋執行緒讀屬性後判斷
+    pub taken: Option<TimeRange>,
 }
 
 fn folded_units(s: &str) -> Vec<u16> {
@@ -621,7 +629,14 @@ impl Filter {
             kind: q.kind,
             size: q.size,
             time,
+            taken: None,
         }
+    }
+
+    /// 加上拍攝日期的條件（搜尋框的 taken: 換算好的範圍，多個時已經取交集）
+    pub fn with_taken(mut self, taken: Option<TimeRange>) -> Filter {
+        self.taken = taken;
+        self
     }
 
     /// 再加上篩選籤的大小、日期條件（和搜尋框的條件取交集）
@@ -637,7 +652,14 @@ impl Filter {
 
     /// 什麼條件都沒有：每個項目都符合（搜尋時要求至少有一個條件）
     pub fn is_unrestricted(&self) -> bool {
-        self.terms.is_empty() && self.exclude.is_empty() && self.exts.is_empty() && self.exclude_exts.is_empty() && self.kind == Kind::Any && self.size.is_none() && self.time.is_none()
+        self.terms.is_empty()
+            && self.exclude.is_empty()
+            && self.exts.is_empty()
+            && self.exclude_exts.is_empty()
+            && self.kind == Kind::Any
+            && self.size.is_none()
+            && self.time.is_none()
+            && self.taken.is_none()
     }
 
     /// `name` 是 UTF-16 檔名（不含結尾的 0）；`modified` 是 FILETIME（UTC）。不配置記憶體。
@@ -666,6 +688,10 @@ impl Filter {
             if !t.contains(modified) {
                 return false;
             }
+        }
+        // 拍攝日期：只有圖片與影片有（日期本身之後再讀）
+        if self.taken.is_some() && (is_dir || !crate::thumbs::is_media_ext(&String::from_utf16_lossy(ext_of(name)).to_lowercase())) {
+            return false;
         }
         crate::namematch::all_match(&self.terms, name) && !self.exclude.iter().any(|p| p.matches(name))
     }
@@ -888,6 +914,26 @@ mod tests {
         assert!(Query::parse("dm:2026-13-01").is_err());
         assert!(Query::parse("dm:soon").is_err());
         assert_eq!(DateSpec::Range { from: day(11, 1), to: day(11, 20) }.label(), "2026-11-01～2026-11-20");
+    }
+
+    #[test]
+    fn taken_condition() {
+        let x = q("taken:2026-11 海邊");
+        assert_eq!(x.taken, [DateSpec::Range { from: Ymd::new(2026, 11, 1), to: Ymd::new(2026, 11, 30) }]);
+        assert!(x.dates.is_empty() && x.has_conditions());
+        assert_eq!(q("DateTaken：今年").taken, [DateSpec::ThisYear]);
+        // 只寫條件也可以搜尋（不是空的）
+        assert!(!q("taken:thisyear").is_empty());
+        let err = Query::parse("taken:someday").unwrap_err();
+        assert!(err.contains("taken:someday"), "{err}");
+        assert!(Query::parse("-taken:2024").is_err());
+        // 篩選：只留下圖片與影片，日期另外讀
+        let f = Filter::new(&q(""), None).with_taken(Some(TimeRange { from: 1, to: 2 }));
+        assert!(!f.is_unrestricted());
+        assert!(f.matches(&units("IMG_0001.JPG"), false, 10, 0));
+        assert!(f.matches(&units("clip.mov"), false, 10, 0));
+        assert!(!f.matches(&units("notes.txt"), false, 10, 0));
+        assert!(!f.matches(&units("Photos"), true, 0, 0));
     }
 
     #[test]

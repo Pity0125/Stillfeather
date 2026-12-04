@@ -16,18 +16,52 @@ use feather_core::entry::Entry;
 use feather_core::folderviews;
 use feather_core::format::format_size;
 use feather_core::paths;
+use feather_core::sorting;
 use feather_core::typeahead;
 use feather_core::view::{self, ViewMode};
 use feather_core::workspace::{Side, TabId};
 
-/// 清單的欄位：（中文標題, 英文標題, 寬度, 對齊）
-const COLUMNS: [(&str, &str, i32, i32); 5] = [
+/// 清單的欄位：（中文標題, 英文標題, 寬度, 對齊）。拍攝日期、尺寸、長度只在相片資料夾
+/// （或依這些欄位排序）時有寬度（見 [`MediaCols`]）；所在位置一律在最後一欄。
+const COLUMNS: [(&str, &str, i32, i32); 8] = [
     ("名稱", "Name", 270, LVCFMT_LEFT),
     ("大小", "Size", 90, LVCFMT_RIGHT),
     ("類型", "Type", 90, LVCFMT_LEFT),
     ("修改日期", "Date modified", 145, LVCFMT_LEFT),
+    ("拍攝日期", "Date taken", 0, LVCFMT_LEFT),
+    ("尺寸", "Dimensions", 0, LVCFMT_LEFT),
+    ("長度", "Length", 0, LVCFMT_RIGHT),
     ("所在位置", "Location", 260, LVCFMT_LEFT),
 ];
+
+/// 清單各欄對應的排序欄位（feather_core::sorting）
+const LIST_SORT: [usize; 8] = [
+    sorting::COL_NAME,
+    sorting::COL_SIZE,
+    sorting::COL_TYPE,
+    sorting::COL_MODIFIED,
+    sorting::COL_TAKEN,
+    sorting::COL_DIMENSIONS,
+    sorting::COL_DURATION,
+    sorting::COL_LOCATION,
+];
+
+/// 所在位置欄（最後一欄）
+const LOCATION_COL: usize = COLUMNS.len() - 1;
+
+/// 要顯示哪些屬性欄（拍攝日期、尺寸、長度）；見 App::media_sync
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(in crate::win) struct MediaCols {
+    pub taken: bool,
+    pub dims: bool,
+    pub duration: bool,
+}
+
+impl MediaCols {
+    pub fn any(&self) -> bool {
+        self.taken || self.dims || self.duration
+    }
+}
 
 /// 名稱欄最寬多少（邏輯像素，含左邊的縮排）；再寬的空間留白
 const NAME_MAX: i32 = 320;
@@ -40,22 +74,44 @@ const LOCATION_WANT: i32 = 160;
 /// 所在位置欄窄於這個寬度就不顯示（邏輯像素，跟著文字大小放大）
 const LOCATION_MIN: i32 = 110;
 
-/// 詳細資料各欄的寬度（實際像素，依欄位順序：名稱、大小、類型、修改日期、所在位置）。
+/// 詳細資料各欄的寬度（實際像素，依欄位順序：名稱、大小、類型、修改日期、拍攝日期、尺寸、長度、所在位置）。
 /// `s` 依 DPI 縮放，`st` 再乘上文字大小。名稱欄優先：放不下時所在位置欄先縮窄，
 /// 搜尋時（所在位置有用）再拿掉類型欄換位置，最後才拿掉所在位置；名稱仍不夠寬就拿掉類型欄。
+/// 屬性欄（`media`）在名稱保留 NAME_MIN 之後放得下才顯示：拍攝日期優先，再來是尺寸、長度（放不下時先拿掉類型欄）；
+/// 一般資料夾有屬性欄時不顯示所在位置（都在同一個資料夾）。
 /// 欄位不撐滿整個寬度：右邊留下約清單寬度 1/6 的空白（同檔案總管），選取的底色只到最後一欄，
 /// 可以從那裡框選、點一下取消選取（見 marquee.rs）。名稱欄不夠 NAME_MIN 時才吃掉這段空白（最少留 RIGHT_BLANK）。
-fn column_widths(avail: i32, search: bool, s: impl Fn(i32) -> i32, st: impl Fn(i32) -> i32) -> [i32; 5] {
+fn column_widths(avail: i32, search: bool, media: MediaCols, s: impl Fn(i32) -> i32, st: impl Fn(i32) -> i32) -> [i32; 8] {
     let wide_mode = avail >= st(430);
     let size = if wide_mode { st(78) } else { st(62) };
     let date = if wide_mode { st(140) } else { st(112) };
-    let kind_full = if wide_mode { st(118) } else { 0 };
+    let mut kind_full = if wide_mode { st(118) } else { 0 };
     let blank_min = s(RIGHT_BLANK);
     let blank = (avail / 6).max(blank_min);
-    let fixed = size + date + blank;
+    // 屬性欄：拍攝日期（和修改日期一樣寬）、尺寸、長度
+    let wanted_media = [(media.taken, date), (media.dims, st(100)), (media.duration, st(64))];
+    let mut media_w = [0; 3];
+    let mut used = 0;
+    for (i, (want, w)) in wanted_media.into_iter().enumerate() {
+        if !want {
+            continue;
+        }
+        let left = |kind: i32| avail - size - date - blank - used - kind - w - st(NAME_MIN);
+        if left(kind_full) >= 0 || left(0) >= 0 {
+            if left(kind_full) < 0 {
+                kind_full = 0;
+            }
+            media_w[i] = w;
+            used += w;
+        } else {
+            // 依優先順序：前面的放不下，後面的也不放
+            break;
+        }
+    }
+    let fixed = size + date + used + blank;
     // 名稱欄保留 NAME_MIN 之後，還剩多少給所在位置
     let room = |kind: i32| avail - fixed - kind - st(NAME_MIN);
-    let want_location = (search && avail >= st(600)) || avail >= st(800);
+    let want_location = (search && avail >= st(600)) || (used == 0 && avail >= st(800));
     let wanted = st(LOCATION_WANT);
     let (kind, location) = if !want_location {
         (kind_full, 0)
@@ -67,9 +123,9 @@ fn column_widths(avail: i32, search: bool, s: impl Fn(i32) -> i32, st: impl Fn(i
         (kind_full, 0)
     };
     let kind = if room(kind) < location { 0 } else { kind };
-    let others = size + date + kind + location;
+    let others = size + date + kind + location + used;
     let name = (avail - others - blank).max((avail - others - blank_min).min(st(NAME_MIN))).min(st(NAME_MAX)).max(s(80));
-    [name, size, kind, date, location]
+    [name, size, kind, date, media_w[0], media_w[1], media_w[2], location]
 }
 
 /// 欄位標題（依介面語言）
@@ -358,6 +414,8 @@ impl App {
                 invalidate(self.lists[side.other().index()]);
             }
         }
+        // 屬性欄（拍攝日期、尺寸、長度）：補上已經讀到的，其他的排進背景讀取
+        self.media_sync(side);
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         let n = tab.row_count();
         if !reset {
@@ -450,6 +508,11 @@ impl App {
     /// 和 refresh_list(reset) 不同，這裡不回到頂端，也不交叉淡化，畫面只換掉有變的列。
     pub(super) fn restore_view(&mut self, side: Side, kept: KeptView) {
         let list = self.lists[side.index()];
+        let cols = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols);
+        self.media_sync(side);
+        if self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols) != cols {
+            self.fit_columns(side);
+        }
         let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return };
         let n = tab.row_count();
         self.updating_list = true;
@@ -505,9 +568,11 @@ impl App {
         }
         let r = client_rect(list);
         let avail = (r.width() - 2).max(self.s(160));
-        let search = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.search_mode);
+        let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
+        let search = tab.is_some_and(|t| t.search_mode);
+        let media = tab.map(|t| t.media_cols).unwrap_or_default();
         // 欄寬跟著文字大小放大（`st`），日期、類型等文字放大後才不會被切掉；判斷視窗寬窄也用同樣的比例
-        let widths = column_widths(avail, search, |v| self.s(v), |v| self.theme.st(v));
+        let widths = column_widths(avail, search, media, |v| self.s(v), |v| self.theme.st(v));
         for (i, w) in widths.iter().enumerate() {
             send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
         }
@@ -521,12 +586,12 @@ impl App {
             .and_then(|id| self.tabs.get(&id))
             .map(|t| (t.sort_col, t.desc, true))
             .unwrap_or((0, false, false));
-        for i in 0..COLUMNS.len() {
+        for (i, sort) in LIST_SORT.iter().enumerate() {
             let mut item: HDITEMW = unsafe { std::mem::zeroed() };
             item.mask = HDI_FORMAT;
             send(header, HDM_GETITEMW, i, &mut item as *mut HDITEMW as LPARAM);
             item.fmt &= !(HDF_SORTUP | HDF_SORTDOWN);
-            if show && i == col {
+            if show && *sort == col {
                 item.fmt |= if desc { HDF_SORTDOWN } else { HDF_SORTUP };
             }
             send_ptr(header, HDM_SETITEMW, i, &item);
@@ -613,6 +678,15 @@ impl App {
         }
         let list = self.lists[side.index()];
         let sel = self.list_selected_indices(list);
+        if self.active_tab().is_some_and(|t| paths::unc_server(&t.path).is_some() && !t.search_mode) {
+            self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it."));
+            return;
+        }
+        // 選了多個：批次重新命名（尋找取代、加編號）
+        if sel.len() > 1 {
+            self.batch_rename(side, sel);
+            return;
+        }
         if sel.len() != 1 {
             self.update_chrome();
             self.show_footer(tr!("請選取一個項目再重新命名", "Select one item to rename"));
@@ -722,12 +796,16 @@ impl App {
                     let idx = info.item.iItem;
                     let Some(e) = (idx >= 0).then(|| tab.row(idx as usize)).flatten() else { return 0 };
                     if info.item.mask & LVIF_TEXT != 0 {
-                        let text = match info.item.iSubItem {
-                            0 => e.display_name(show_ext).to_string(),
-                            1 => format_size(e.size()),
-                            2 => e.type_label(),
-                            3 => format_filetime(e.modified),
-                            4 => e.dir.to_string(),
+                        let col = usize::try_from(info.item.iSubItem).ok().and_then(|i| LIST_SORT.get(i).copied());
+                        let text = match col {
+                            Some(sorting::COL_NAME) => e.display_name(show_ext).to_string(),
+                            Some(sorting::COL_SIZE) => format_size(e.size()),
+                            Some(sorting::COL_TYPE) => e.type_label(),
+                            Some(sorting::COL_MODIFIED) => format_filetime(e.modified),
+                            Some(sorting::COL_TAKEN) => e.media.as_ref().and_then(|m| m.taken()).map(format_filetime).unwrap_or_default(),
+                            Some(sorting::COL_DIMENSIONS) => e.media.as_ref().map(|m| feather_core::media::format_dimensions(m)).unwrap_or_default(),
+                            Some(sorting::COL_DURATION) => e.media.as_ref().map(|m| feather_core::media::format_duration(m)).unwrap_or_default(),
+                            Some(sorting::COL_LOCATION) => e.dir.to_string(),
                             _ => String::new(),
                         };
                         copy_to_buffer(&text, info.item.pszText, info.item.cchTextMax);
@@ -797,7 +875,9 @@ impl App {
                 }
                 LVN_COLUMNCLICK => {
                     let nm = &*(lparam as *const NMLISTVIEW);
-                    self.sort_by(side, nm.iSubItem.max(0) as usize);
+                    if let Some(col) = usize::try_from(nm.iSubItem).ok().and_then(|i| LIST_SORT.get(i)) {
+                        self.sort_by(side, *col);
+                    }
                     0
                 }
                 NM_SETFOCUS => {
@@ -1063,7 +1143,12 @@ impl App {
                 Cmd::new(id::CUT, tr!("剪下\tCtrl+X", "Cut\tCtrl+X"), glyph::CUT),
                 Cmd::new(id::COPY, tr!("複製\tCtrl+C", "Copy\tCtrl+C"), glyph::COPY),
                 Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V"), glyph::PASTE).enabled(can_paste),
-                Cmd::new(id::RENAME, tr!("重新命名\tF2", "Rename\tF2"), glyph::RENAME).enabled(entries.len() == 1),
+                // 選了多個：批次重新命名（尋找取代、加編號）
+                if entries.len() > 1 {
+                    Cmd::new(id::RENAME, tr!("批次重新命名…\tF2", "Rename all…\tF2"), glyph::RENAME)
+                } else {
+                    Cmd::new(id::RENAME, tr!("重新命名\tF2", "Rename\tF2"), glyph::RENAME).enabled(entries.len() == 1)
+                },
                 Cmd::new(id::DELETE, tr!("刪除\tDelete", "Delete\tDelete"), glyph::DELETE),
             ];
             organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C"), glyph::LINK));
@@ -1333,7 +1418,7 @@ impl App {
             return None;
         }
         let list = self.lists[side.index()];
-        let col = COLUMNS.len() - 1;
+        let col = LOCATION_COL;
         if send(list, LVM_GETCOLUMNWIDTH, col, 0) <= 0 {
             return None;
         }
@@ -1621,7 +1706,7 @@ impl App {
                 if r.width() > self.s(8) {
                     let (sorted, desc) = self.bound[side.index()]
                         .and_then(|id| self.tabs.get(&id))
-                        .map(|t| (t.sort_col == col, t.desc))
+                        .map(|t| (LIST_SORT.get(col) == Some(&t.sort_col), t.desc))
                         .unwrap_or((false, false));
                     let title = COLUMNS.get(col).map(column_title).unwrap_or("");
                     let right_align = COLUMNS.get(col).is_some_and(|c| c.3 == LVCFMT_RIGHT);
@@ -1778,8 +1863,37 @@ pub(super) fn powershell_text() -> &'static str {
 mod tests {
     use super::*;
 
+    /// 沒有屬性欄時的五欄：名稱、大小、類型、修改日期、所在位置
     fn widths(avail: i32, search: bool, pct: i32) -> [i32; 5] {
-        column_widths(avail, search, |v| v, |v| v * pct / 100)
+        let w = column_widths(avail, search, MediaCols::default(), |v| v, |v| v * pct / 100);
+        assert_eq!(w[4..7], [0, 0, 0]);
+        [w[0], w[1], w[2], w[3], w[7]]
+    }
+
+    #[test]
+    fn media_columns_fit_after_the_name() {
+        let all = MediaCols { taken: true, dims: true, duration: true };
+        // 1280×720 視窗：三欄都放得下，名稱欄仍至少 NAME_MIN，不顯示所在位置
+        let w = column_widths(945, false, all, |v| v, |v| v);
+        assert!(w[4] > 0 && w[5] > 0 && w[6] > 0 && w[7] == 0, "{w:?}");
+        assert!(w[0] >= NAME_MIN, "{w:?}");
+        // 雙欄（約 460 像素）：放不下就不放，名稱欄不被擠窄
+        for pct in [100, 115, 130, 150] {
+            for avail in (200..2400).step_by(41) {
+                for search in [false, true] {
+                    let w = column_widths(avail, search, all, |v| v, |v| v * pct / 100);
+                    if w[4] > 0 || w[5] > 0 || w[6] > 0 {
+                        assert!(w[0] >= NAME_MIN * pct / 100, "{avail} {search} {pct} {w:?}");
+                        assert!(w.iter().sum::<i32>() + 32 <= avail, "{avail} {search} {pct} {w:?}");
+                    }
+                    // 有拍攝日期才有尺寸（依優先順序）
+                    assert!(w[4] > 0 || w[5] == 0, "{avail} {pct} {w:?}");
+                }
+            }
+        }
+        // 只要長度（音樂資料夾）
+        let w = column_widths(945, false, MediaCols { duration: true, ..Default::default() }, |v| v, |v| v);
+        assert!(w[4] == 0 && w[5] == 0 && w[6] > 0, "{w:?}");
     }
 
     #[test]

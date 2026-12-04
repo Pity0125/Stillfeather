@@ -397,26 +397,57 @@ impl App {
     /// 回傳是否還原了。
     pub(super) fn restore_session(&mut self) -> bool {
         if !self.settings.restore_tabs {
+            // 沒開「還原上次的分頁」：獨立視窗留下的記錄也不要了
+            take_window_sessions(false);
             return false;
         }
-        let Some(session) = take_session() else { return false };
+        let main = take_session();
+        // 獨立視窗留下的分頁：併到左欄最後面，當成額外的分頁
+        let windows = take_window_sessions(true);
+        if main.is_none() && windows.is_empty() {
+            return false;
+        }
+        let session = main.unwrap_or_default();
         // 左欄的第一個分頁沿用啟動時建立的那一個
         let first = self.ws.current(Side::Left).unwrap_or(0);
-        for (side, saved) in [(Side::Left, &session.left), (Side::Right, &session.right)] {
-            for (i, path) in saved.tabs.iter().enumerate() {
-                let id = if side == Side::Left && i == 0 {
-                    first
-                } else {
-                    let id = self.ws.add_tab(side);
-                    self.tabs.insert(id, Tab::new());
-                    id
-                };
-                if let Some(t) = self.tabs.get_mut(&id) {
-                    t.requested = path.clone();
-                    t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
-                    t.restored = true;
-                }
+        let mut used_first = false;
+        let mut add = |a: &mut App, side: Side, path: &str| {
+            let id = if !used_first && side == Side::Left {
+                used_first = true;
+                first
+            } else {
+                let id = a.ws.add_tab(side);
+                a.tabs.insert(id, Tab::new());
+                id
+            };
+            if let Some(t) = a.tabs.get_mut(&id) {
+                t.requested = path.to_string();
+                t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
+                t.restored = true;
             }
+        };
+        for (side, saved) in [(Side::Left, &session.left), (Side::Right, &session.right)] {
+            for path in &saved.tabs {
+                add(self, side, path);
+            }
+        }
+        let mut merged = 0;
+        for w in &windows {
+            for path in w.left.tabs.iter().chain(&w.right.tabs) {
+                if self.ws.group(Side::Left).tabs.len() >= 2 * feather_core::session::MAX_TABS {
+                    break;
+                }
+                add(self, Side::Left, path);
+                merged += 1;
+            }
+        }
+        if merged > 0 {
+            self.set_footer(trn!(
+                merged;
+                "已把上次獨立視窗的 {merged} 個分頁併進來",
+                "Brought back {merged} tab from last time's separate windows",
+                "Brought back {merged} tabs from last time's separate windows"
+            ));
         }
         if !session.right.tabs.is_empty() {
             self.ws.select(Side::Right, session.right.selected);
@@ -442,11 +473,12 @@ impl App {
     }
 
     /// 主視窗關閉、Windows 登出或關機時：設定開著就記下分頁；關著就刪掉舊的記錄。選擇器不記。
+    /// 記下現在的分頁（「還原上次的分頁」）。主視窗寫 session.json；獨立視窗寫自己的一份，下次併回主視窗。
     pub(in crate::win) fn save_session(&self) {
-        if self.detached || self.picker_mode() {
+        if self.picker_mode() {
             return;
         }
-        let Ok(path) = session_path() else { return };
+        let Ok(path) = (if self.detached { window_session_path() } else { session_path() }) else { return };
         if !self.settings.restore_tabs {
             let _ = std::fs::remove_file(&path);
             return;
@@ -464,10 +496,20 @@ impl App {
             saved
         };
         let session = Session { dual: self.ws.dual, active: self.ws.active.index(), left: side_tabs(Side::Left), right: side_tabs(Side::Right) }.sanitize();
+        if self.detached {
+            crate::win::crashlog::crumb_value("獨立視窗：記下分頁", (session.left.tabs.len() + session.right.tabs.len()) as u64);
+        }
         if session.is_empty() {
             let _ = std::fs::remove_file(&path);
         } else if write_atomic(&path, &session.to_json()).is_err() {
             crate::win::crashlog::crumb("分頁記錄寫入失敗");
+        }
+    }
+
+    /// 獨立視窗被使用者關掉（還有別的視窗開著）：不要這些分頁了，之前為登出寫的記錄也刪掉
+    pub(in crate::win) fn discard_window_session(&self) {
+        if let Ok(path) = window_session_path() {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

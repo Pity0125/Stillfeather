@@ -13,6 +13,26 @@ pub const COL_MODIFIED: usize = 3;
 pub const COL_LOCATION: usize = 4;
 /// 搜尋結果的相關性（不是清單的欄位；分數見 `searchquery::Scorer`，和項目分開存在分頁裡）
 pub const COL_RELEVANCE: usize = 5;
+/// 圖片、影片的屬性欄（見 media.rs）：拍攝日期、尺寸、長度。沒有資料的項目不論方向都排在最後面（同檔案總管）
+pub const COL_TAKEN: usize = 6;
+pub const COL_DIMENSIONS: usize = 7;
+pub const COL_DURATION: usize = 8;
+
+/// 這一欄是圖片、影片的屬性欄
+pub fn is_media_col(column: usize) -> bool {
+    matches!(column, COL_TAKEN | COL_DIMENSIONS | COL_DURATION)
+}
+
+/// 屬性欄排序用的值（沒有資料時是 None）
+fn media_key(e: &Entry, column: usize) -> Option<(u64, u64)> {
+    let m = e.media.as_deref()?;
+    match column {
+        COL_TAKEN => m.taken().map(|t| (t, 0)),
+        COL_DIMENSIONS => m.pixels().map(|(p, w)| (p, w as u64)),
+        COL_DURATION => m.duration().map(|d| (d, 0)),
+        _ => None,
+    }
+}
 
 fn lower(c: char) -> char {
     let mut l = c.to_lowercase();
@@ -100,8 +120,18 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
         let folders_first = if a.is_dir { Ordering::Less } else { Ordering::Greater };
         return if descending && !folders_on_top { folders_first.reverse() } else { folders_first };
     }
+    if is_media_col(column) {
+        match (media_key(a, column), media_key(b, column)) {
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            // 都沒有資料：依名稱遞增（不跟著方向）
+            (None, None) => return natural_cmp(&a.name, &b.name),
+            _ => {}
+        }
+    }
     let primary = match column {
         COL_SIZE => a.size().cmp(&b.size()),
+        COL_TAKEN | COL_DIMENSIONS | COL_DURATION => media_key(a, column).cmp(&media_key(b, column)),
         // 不分大小寫比較副檔名，不為每次比較建立小寫字串
         COL_TYPE => cmp_ignore_case(raw_extension(a), raw_extension(b)),
         COL_MODIFIED => a.modified.cmp(&b.modified),
@@ -116,9 +146,10 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
     }
 }
 
-/// 從選單選一個排序欄位時先用的方向：修改日期、大小從新的、大的開始（遞減），名稱、類型、所在位置遞增
+/// 從選單選一個排序欄位時先用的方向：修改日期、大小從新的、大的開始（遞減），名稱、類型、所在位置遞增；
+/// 拍攝日期、尺寸、長度也從新的、大的、長的開始
 pub fn default_desc(column: usize) -> bool {
-    matches!(column, COL_SIZE | COL_MODIFIED)
+    matches!(column, COL_SIZE | COL_MODIFIED) || is_media_col(column)
 }
 
 pub fn sort_entries(entries: &mut [Entry], column: usize, descending: bool, folders_on_top: bool) {
@@ -187,6 +218,35 @@ pub fn merge_scored(entries: &mut Vec<Entry>, scores: &mut Vec<u32>, batch: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_columns_put_missing_values_last() {
+        use crate::media::Media;
+        use std::sync::Arc;
+        let with = |name: &str, taken: u64, w: u32, h: u32, dur: u64| {
+            let mut e = sample(name, false, 1, 0);
+            e.media = Some(Arc::new(Media { taken, duration: dur, width: w, height: h }));
+            e
+        };
+        let mut entries = vec![
+            sample("unread.jpg", false, 1, 0),
+            with("b.jpg", 300, 100, 100, 0),
+            with("a.jpg", 100, 4000, 3000, 50),
+            with("none.png", 0, 0, 0, 0),
+            sample("dir", true, 0, 0),
+            with("c.mp4", 200, 1920, 1080, 90),
+        ];
+        let names = |v: &[Entry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        sort_entries(&mut entries, COL_TAKEN, true, true);
+        assert_eq!(names(&entries), ["dir", "b.jpg", "c.mp4", "a.jpg", "none.png", "unread.jpg"]);
+        sort_entries(&mut entries, COL_TAKEN, false, true);
+        assert_eq!(names(&entries), ["dir", "a.jpg", "c.mp4", "b.jpg", "none.png", "unread.jpg"]);
+        sort_entries(&mut entries, COL_DIMENSIONS, true, true);
+        assert_eq!(names(&entries)[..4], ["dir", "a.jpg", "c.mp4", "b.jpg"]);
+        sort_entries(&mut entries, COL_DURATION, false, true);
+        assert_eq!(names(&entries)[..3], ["dir", "a.jpg", "c.mp4"]);
+        assert!(default_desc(COL_TAKEN) && is_media_col(COL_DURATION) && !is_media_col(COL_RELEVANCE));
+    }
 
     #[test]
     fn relevance_then_newer_then_name() {

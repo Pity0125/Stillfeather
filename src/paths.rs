@@ -205,6 +205,16 @@ fn fold(c: char) -> char {
     }
 }
 
+/// 不分大小寫比較用的字元（同 Windows 比較檔名的方式）
+pub fn fold_char(c: char) -> char {
+    fold(c)
+}
+
+/// 不分大小寫比較用的字串（同 Windows 比較檔名的方式）：兩個名稱的 fold_case 相同就是同一個名稱
+pub fn fold_case(s: &str) -> String {
+    s.chars().map(fold).collect()
+}
+
 pub fn eq_ignore_case(a: &str, b: &str) -> bool {
     let mut ia = a.chars();
     let mut ib = b.chars();

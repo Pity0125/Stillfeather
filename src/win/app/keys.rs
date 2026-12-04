@@ -141,7 +141,12 @@ impl App {
                 VK_RETURN => {
                     if focus == self.address {
                         let text = window_text(self.address);
-                        self.address_enter(&text);
+                        // Shift+Enter：只開所在資料夾並選取，不執行（貼上 exe 路徑只是想找到它）
+                        if shift {
+                            self.address_reveal(&text);
+                        } else {
+                            self.address_enter(&text);
+                        }
                         self.end_address_edit();
                         self.focus_list(self.active_side());
                     } else {

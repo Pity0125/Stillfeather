@@ -3,6 +3,8 @@
 //! - 文字與語言：文字大小（附範例檔名即時預覽）、介面語言
 //! - 主題與顏色：深淺色、預先調好的主題（每一組都有淺色與深色，選項上畫出那個主題的小預覽）、
 //!   「自訂顏色（進階）」：勾選後才能填重點色與背景色，取代主題的顏色；兩個顏色各有「重設」，清空改回主題的顏色
+//! - 側欄圖示：要不要在側欄上方顯示圖示與名稱（關掉時資料夾樹往上補滿）、把圖示換成自己的圖片
+//!   （用 Stillfeather 的選擇器選，在另一個程序解碼，存成設定檔旁的 `brand::FILE_NAME`；按「儲存」才寫入）
 //! - 檔案瀏覽：緊湊清單、顯示副檔名、側欄寬度、雙欄模式的左欄比例、還原上次的分頁
 //! - 預覽：啟用快速預覽（總開關），底下是「預覽方式」下拉選單：懸停預覽或空白鍵預覽
 //! - Windows 整合：設為預設檔案總管、攔截 Win+E（放在它下面，停用時就近說明原因）、
@@ -20,6 +22,7 @@ use super::menu;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
+use feather_core::brand::Logo;
 use feather_core::settings::{color_to_hex, parse_color, Language, Settings, ThemeMode, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, TEXT_SIZES};
 use feather_core::themes::{self, PRESETS};
 
@@ -63,16 +66,22 @@ const NAV_FIRST: u16 = 60;
 /// 主題選項（依 themes::PRESETS 的順序）
 const THEME_FIRST: u16 = 70;
 const NOTE_ID: u16 = 90;
+/// 側欄圖示：顯示圖示與名稱、換成圖片、用原本的圖示
+const T_BRAND: u16 = 45;
+const LOGO_PICK: u16 = 46;
+const LOGO_RESET: u16 = 47;
+const IDC_WAIT: usize = 32514;
 
 /// 分類
 const P_TEXT: usize = 0;
 const P_THEME: usize = 1;
-const P_BROWSE: usize = 2;
-const P_PREVIEW: usize = 3;
-const P_WINDOWS: usize = 4;
-const P_ABOUT: usize = 5;
-const P_SHORTCUTS: usize = 6;
-const PAGES: usize = 7;
+const P_BRAND: usize = 2;
+const P_BROWSE: usize = 3;
+const P_PREVIEW: usize = 4;
+const P_WINDOWS: usize = 5;
+const P_ABOUT: usize = 6;
+const P_SHORTCUTS: usize = 7;
+const PAGES: usize = 8;
 /// 快速鍵的功能分類按鈕（依 keylist::SECTIONS 的順序）與命令清單
 const KEY_TAB_FIRST: u16 = 100;
 const KEY_LIST: u16 = 110;
@@ -84,6 +93,7 @@ fn page_title(page: usize) -> &'static str {
         P_TEXT => tr!("文字與語言", "Text & language"),
         P_SHORTCUTS => tr!("快速鍵", "Shortcuts"),
         P_THEME => tr!("主題與顏色", "Theme & colors"),
+        P_BRAND => tr!("側欄圖示", "Sidebar logo"),
         P_BROWSE => tr!("檔案瀏覽", "Browsing"),
         P_PREVIEW => tr!("預覽", "Preview"),
         P_WINDOWS => tr!("Windows 整合", "Windows integration"),
@@ -95,6 +105,7 @@ fn page_glyph(page: usize) -> char {
     match page {
         P_TEXT => glyph::FONT_SIZE,
         P_THEME => glyph::PALETTE,
+        P_BRAND => glyph::PHOTO,
         P_BROWSE => glyph::FOLDER,
         P_PREVIEW => glyph::PREVIEW,
         P_WINDOWS => glyph::LINK,
@@ -217,10 +228,37 @@ struct State {
     /// 文字大小 100% 時的 `k(v)`：版面的縮放比例（百分比）
     percent: u32,
     fonts: Fonts,
-    custom_colors: [COLORREF; 16],
+    /// 側欄圖示：顯示圖示與名稱、換成圖片、用原本的圖示、預覽的位置
+    brand: HWND,
+    logo_pick: HWND,
+    logo_reset: HWND,
+    logo_preview: RECT,
+    /// 開啟設定時已經在用的自訂圖片
+    logo_current: Option<Logo>,
+    /// 這次要怎麼處理圖示（按「儲存」才寫入）
+    logo_choice: std::cell::RefCell<LogoChoice>,
+}
+
+/// 側欄圖示這次要怎麼處理
+enum LogoChoice {
+    /// 照舊（開啟設定時是什麼就是什麼）
+    Keep,
+    /// 用原本的羽毛圖示（儲存時刪掉自訂的圖片）
+    Default,
+    /// 換成這張圖片（儲存時寫入）
+    New(Logo),
 }
 
 impl State {
+    /// 預覽與儲存時用的自訂圖片（None：原本的羽毛圖示）
+    fn effective_logo(&self) -> Option<Logo> {
+        match &*self.logo_choice.borrow() {
+            LogoChoice::Keep => self.logo_current.clone(),
+            LogoChoice::Default => None,
+            LogoChoice::New(l) => Some(l.clone()),
+        }
+    }
+
     /// 依這個視窗的縮放比例換算（邏輯像素 → 實際像素）
     fn k(&self, v: i32) -> i32 {
         scale(v * self.percent as i32 / 100, app::theme().dpi)
@@ -279,6 +317,22 @@ pub fn update_failed(error: &str) -> bool {
 fn save(hwnd: HWND, st: &mut State) -> bool {
     match collect(st) {
         Ok(s) => {
+            // 側欄圖示：換了圖片時寫入（寫不進去就不儲存，留在設定裡），改回原本的圖示時刪掉
+            let written = match &*st.logo_choice.borrow() {
+                LogoChoice::New(l) => app::logo_path().and_then(|p| app::write_atomic_bytes(&p, &l.encode())),
+                LogoChoice::Default => {
+                    if let Ok(p) = app::logo_path() {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    Ok(())
+                }
+                LogoChoice::Keep => Ok(()),
+            };
+            if let Err(e) = written {
+                show_page(hwnd, st, P_BRAND);
+                super::dialog::error(hwnd, tr!("無法儲存側欄圖示", "Couldn't save the sidebar logo"), &e);
+                return false;
+            }
             st.result = Some(s);
             st.integration = Integration {
                 default_fm: controls::is_checked(st.default_fm),
@@ -402,6 +456,11 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             custom_changed(st);
             refresh_swatches(st);
         }
+        P_BRAND => {
+            controls::set_checked(st.brand, s.show_brand);
+            *st.logo_choice.borrow_mut() = if s.custom_logo { LogoChoice::Keep } else { LogoChoice::Default };
+            brand_changed(st);
+        }
         P_BROWSE => {
             controls::set_checked(st.compact, s.compact_rows);
             controls::set_checked(st.extensions, s.show_extensions);
@@ -448,6 +507,82 @@ fn refresh_swatches(st: &State) {
     let dark = theme::mode_is_dark(mode);
     for (h, preset) in st.tiles.iter().zip(PRESETS.iter()) {
         controls::set_swatch(*h, theme::preset_swatch(preset.colors(dark)));
+    }
+}
+
+/// 側欄圖示：關掉「顯示圖示與名稱」時不能換圖片；用的是自訂圖片時才能「用原本的圖示」。預覽跟著重畫
+fn brand_changed(st: &State) {
+    let on = controls::is_checked(st.brand);
+    controls::set_enabled(st.logo_pick, on);
+    controls::set_enabled(st.logo_reset, on && st.effective_logo().is_some());
+    let dlg = DIALOG.load(Ordering::Relaxed);
+    if dlg != 0 {
+        unsafe {
+            InvalidateRect(dlg, &st.logo_preview, 0);
+        }
+    }
+}
+
+/// 「換成圖片…」：用 Stillfeather 的選擇器選一張圖片，在另一個程序解碼（第三方的解碼器出錯也不影響），按「儲存」才寫入
+fn pick_logo(dlg: HWND, st: &mut State) {
+    use feather_core::picker::FileType;
+    let types = vec![
+        FileType { name: tr!("圖片", "Images").into(), spec: "*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.ico;*.webp;*.heic;*.heif;*.tif;*.tiff".into() },
+        FileType { name: tr!("所有檔案", "All files").into(), spec: "*.*".into() },
+    ];
+    let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
+    let Some(path) = super::picker::choose_file(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo"), tr!("使用這張圖片", "Use this picture"), types, &pictures) else { return };
+    let decoded = unsafe {
+        let old = SetCursor(LoadCursorW(0, IDC_WAIT as *const u16));
+        let r = super::preview::decode_image(&path, feather_core::brand::MAX_EDGE as i32);
+        SetCursor(old);
+        r
+    };
+    let logo = match decoded {
+        Ok(img) => Logo::from_decoded(img.width as u32, img.height as u32, img.pixels),
+        Err(e) => {
+            super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture"), &e);
+            return;
+        }
+    };
+    match logo {
+        Some(l) => {
+            *st.logo_choice.borrow_mut() = LogoChoice::New(l);
+            brand_changed(st);
+        }
+        None => super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture"), tr!("圖片的大小不對。", "The picture has an invalid size.")),
+    }
+}
+
+/// 側欄圖示的預覽：側欄的底色上畫圖示與名稱，和主視窗看起來一樣；關掉時說明資料夾樹會往上補滿
+unsafe fn paint_logo_preview(hdc: HDC, st: &State) {
+    let t = app::theme();
+    let p = &t.pal;
+    let r = st.logo_preview;
+    theme::round_rect(hdc, &r, st.k(18), Some(p.sidebar), Some(p.line));
+    if !controls::is_checked(st.brand) {
+        let text = tr!("不顯示：資料夾樹往上補滿，說明按鈕在右上角", "Hidden: the folder tree moves up, and Help is at the top right");
+        theme::draw_text(hdc, text, &r.inflate(-st.k(16), 0), st.fonts.small, p.sidebar_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        return;
+    }
+    let mark = t.s(40).min(r.height() - st.k(12));
+    let logo = st.effective_logo();
+    let inner = r.inflate(-st.k(16), 0);
+    let (lw, lh) = logo.as_ref().map_or((mark, mark), |l| l.fit(mark, (inner.width() * 55 / 100).max(mark)));
+    let icon = match &logo {
+        Some(l) => super::icons::logo_icon(l, lw, lh),
+        None => super::icons::brand_icon(mark),
+    };
+    let y = r.top + (r.height() - lh) / 2;
+    if icon != 0 {
+        DrawIconEx(hdc, inner.left, y, icon, lw, lh, 0, 0, DI_NORMAL);
+        DestroyIcon(icon);
+    }
+    let name_left = inner.left + lw + t.s(10);
+    let (wm, ww, wh) = super::icons::wordmark_icon(inner.right - name_left, (t.s(52)).min(r.height()), p.sidebar_ink, t.dpi);
+    if wm != 0 {
+        DrawIconEx(hdc, name_left, r.top + (r.height() - wh) / 2, wm, ww, wh, 0, 0, DI_NORMAL);
+        DestroyIcon(wm);
     }
 }
 
@@ -635,6 +770,8 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
         .trim_end_matches('%')
         .parse()
         .map_err(|_| (P_BROWSE, trf!("左欄比例需介於 {SPLIT_MIN}% 與 {SPLIT_MAX}%。", "The left pane ratio must be between {SPLIT_MIN}% and {SPLIT_MAX}%.")))?;
+    s.show_brand = controls::is_checked(st.brand);
+    s.custom_logo = st.effective_logo().is_some();
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
     s.restore_tabs = controls::is_checked(st.restore_tabs);
@@ -647,21 +784,21 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     Ok(s)
 }
 
-fn pick_color(dlg: HWND, st: &mut State, target: HWND, fallback: COLORREF) {
+/// 「選色…」：Stillfeather 自己的選色視窗（見 colorpick.rs），下面列出各主題調好的重點色或背景色
+fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
     let current = parse_color(window_text(target).trim()).map(|(r, g, b)| rgb(r, g, b)).unwrap_or(fallback);
-    let mut cc = CHOOSECOLORW {
-        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: dlg,
-        hInstance: 0,
-        rgbResult: current,
-        lpCustColors: st.custom_colors.as_mut_ptr(),
-        Flags: CC_RGBINIT | CC_FULLOPEN,
-        lCustData: 0,
-        lpfnHook: std::ptr::null(),
-        lpTemplateName: std::ptr::null(),
-    };
-    if unsafe { ChooseColorW(&mut cc) } != 0 {
-        let c = cc.rgbResult;
+    let mut presets: Vec<themes::Rgb> = Vec::new();
+    for p in PRESETS.iter() {
+        for dark in [false, true] {
+            let c = p.colors(dark);
+            let v = if accent { c.accent } else { c.background };
+            if !presets.contains(&v) {
+                presets.push(v);
+            }
+        }
+    }
+    let heading = if accent { tr!("重點色", "Accent color") } else { tr!("背景色", "Background") };
+    if let Some(c) = super::colorpick::pick(dlg, current, heading, &presets) {
         set_window_text(target, &color_to_hex((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8));
     }
 }
@@ -774,7 +911,12 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         frames: Vec::new(),
         percent,
         fonts,
-        custom_colors: [rgb(255, 255, 255); 16],
+        brand: 0,
+        logo_pick: 0,
+        logo_reset: 0,
+        logo_preview: RECT::default(),
+        logo_current: if current.custom_logo { app::load_logo(current) } else { None },
+        logo_choice: std::cell::RefCell::new(LogoChoice::Keep),
     });
     let (f_normal, f_small, f_heading) = (st.fonts.normal, st.fonts.small, st.fonts.heading);
     let bar_top = ch - k(BAR_H);
@@ -941,6 +1083,48 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         y += row_h + k(4);
         let h = note(dlg, tr!("留白（或按「重設」）使用主題的顏色；格式為 #RRGGBB。", "Leave blank (or press Reset) to use the theme's color. Format: #RRGGBB"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
+    }
+
+    // 側欄圖示
+    {
+        let p = P_BRAND;
+        let y = top;
+        let (h, y) = toggle(
+            &mut st,
+            p,
+            T_BRAND,
+            tr!("在側欄上方顯示圖示與名稱", "Show the logo and name at the top of the sidebar"),
+            Some(tr!(
+                "關掉時資料夾樹往上移、補滿上面的空白，說明按鈕改放在右上角（也可以按 F1）。",
+                "When off, the folder tree moves up to fill the space, and Help moves to the top right (F1 works too)."
+            )),
+            x0,
+            y,
+        );
+        st.brand = h;
+        let h = label(dlg, tr!("圖示", "Logo"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[p].push(h);
+        st.logo_preview = RECT::new(cx, y, ctrl_w.min(k(340)), k(64));
+        let mut y = y + k(64) + k(12);
+        let pick_w = k(tr!(132, 150));
+        st.logo_pick = button(dlg, LOGO_PICK, Kind::Text, tr!("換成圖片…", "Use a picture…"), RECT::new(cx, y, pick_w, row_h), &st.fonts);
+        st.pages[p].push(st.logo_pick);
+        st.logo_reset = button(dlg, LOGO_RESET, Kind::Text, tr!("用原本的圖示", "Use the original logo"), RECT::new(cx + pick_w + k(10), y, k(tr!(132, 170)), row_h), &st.fonts);
+        st.pages[p].push(st.logo_reset);
+        y += row_h + k(8);
+        let text = tr!(
+            "可以用 PNG、JPG、BMP、GIF、ICO 等圖片，透明背景的 PNG 最好看；寬的圖片照比例放。會縮小後另外存一份，原本的檔案搬走或刪掉也沒關係。按「儲存」才會換上。",
+            "PNG, JPG, BMP, GIF, ICO and other pictures work; a PNG with a transparent background looks best, and wide pictures keep their shape. A resized copy is stored, so moving or deleting the original is fine. It changes when you press Save."
+        );
+        let lines_h = unsafe {
+            let hdc = GetDC(dlg);
+            let h = theme::text_height(hdc, text, f_small, ctrl_w, DT_WORDBREAK);
+            ReleaseDC(dlg, hdc);
+            h
+        }
+        .max(note_h);
+        let n = note(dlg, text, RECT::new(cx, y, ctrl_w, lines_h + t.s(2)), f_small);
+        st.pages[p].push(n);
     }
 
     // 檔案瀏覽
@@ -1227,6 +1411,9 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                         theme::round_rect(buf.hdc, frame, st.k(8), Some(t.pal.surface), Some(border));
                     }
                 }
+                if st.page == P_BRAND {
+                    paint_logo_preview(buf.hdc, st);
+                }
                 if st.page == P_TEXT {
                     paint_preview(buf.hdc, st);
                 }
@@ -1262,6 +1449,12 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 c if (THEME_FIRST..THEME_FIRST + PRESETS.len() as u16).contains(&c) => check_one(&st.tiles, Some((c - THEME_FIRST) as usize)),
                 T_CUSTOM => custom_changed(st),
+                T_BRAND => brand_changed(st),
+                LOGO_PICK => pick_logo(hwnd, st),
+                LOGO_RESET => {
+                    *st.logo_choice.borrow_mut() = LogoChoice::Default;
+                    brand_changed(st);
+                }
                 T_PREVIEW => preview_changed(st),
                 // 快速鍵清單改了：分類按鈕上的「•」跟著更新
                 KEY_LIST => sync_key_tabs(st),
@@ -1272,14 +1465,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 PREVIEW_MODE => pick_preview_mode(hwnd, st),
                 LANG_SYSTEM | LANG_CHINESE | LANG_ENGLISH => check_one(&st.languages, Some((cid - LANG_SYSTEM) as usize)),
-                ACCENT_PICK => {
-                    let target = st.accent;
-                    pick_color(hwnd, st, target, t.pal.accent);
-                }
-                BG_PICK => {
-                    let target = st.background;
-                    pick_color(hwnd, st, target, t.pal.surface);
-                }
+                ACCENT_PICK => pick_color(hwnd, st.accent, t.pal.accent, true),
+                BG_PICK => pick_color(hwnd, st.background, t.pal.background, false),
                 // 重設：清空那一欄（改回主題的顏色），焦點移到文字框，按「儲存」才套用
                 ACCENT_RESET | BG_RESET => {
                     let target = if cid == ACCENT_RESET { st.accent } else { st.background };

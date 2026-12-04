@@ -218,6 +218,9 @@ impl App {
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
         let text_changed = new.text_size != self.settings.text_size;
         self.settings = new;
+        // 側欄的圖示：設定裡可能換了圖片（檔案換了，設定值不一定變），一律重讀、重建
+        self.logo = load_logo(&self.settings);
+        self.logo_gen = self.logo_gen.wrapping_add(1);
         self.sync_shortcut_tips(TTM_UPDATETIPTEXTW);
         self.theme.set_palette(&self.settings);
         if text_changed {

@@ -49,7 +49,7 @@ fn entries(n: usize, seed: u64) -> Vec<Entry> {
                 _ => format!("Folder {}", r.below(10_000)),
             };
             let is_dir = !name.contains('.');
-            Entry { name, dir: dir.clone(), is_dir, size: r.below(4_000_000_000), modified: 133_000_000_000_000_000 + r.below(10_000_000_000_000), is_link: false }
+            Entry { name, dir: dir.clone(), is_dir, size: r.below(4_000_000_000), modified: 133_000_000_000_000_000 + r.below(10_000_000_000_000), is_link: false, media: None }
         })
         .collect()
 }

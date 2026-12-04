@@ -1,7 +1,8 @@
-Your own sidebar sections, middle-click for new tabs, and a path bar that runs programs:
-• Right-click empty space in the sidebar to add sections alongside Favorites and Drives, drag folders in to pin them, and drag sections to reorder them
-• Middle-click a folder to open it in a new tab, as many as you like in a row
-• The path bar runs programs and commands like Win+R; type cmd to open a command prompt in the current folder
-• Press ↓ in the search box for your last 10 searches, filters included
-• Set a shortcut by clicking a command and pressing the keys you want
-• Box selection no longer lags, even with a very large box
+Date taken column, batch rename, and your own sidebar logo:
+• Photo folders show Date taken, Dimensions and Length in Details view, and you can sort by date taken
+• Search photos and videos by date taken, for example taken:2024-07
+• Select several files and press F2 to rename them all with a live preview; one Ctrl+Z undoes it
+• Replace the sidebar logo with your own picture, or hide it along with the name
+• A new color picker with a much larger palette, plus hex, RGB and HSV fields
+• Tabs in detached windows are restored when you start again
+• Shift+Enter in the path bar opens the containing folder and selects the item instead of running it

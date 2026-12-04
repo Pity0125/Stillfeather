@@ -125,6 +125,9 @@ pub struct Request {
     pub host: String,
     /// 結果檔
     pub out: String,
+    /// 不顯示「使用 Windows 視窗」（Stillfeather 自己要選檔案時，例如側欄圖示的圖片；沒有 Windows 的視窗可以改開）。
+    /// 只在是 true 時寫進請求檔（舊版元件寫的請求沒有這一行，照樣顯示）
+    pub no_system: bool,
 }
 
 /// 值不能有換行與定位字元（一行一個設定，類型以定位字元分隔名稱與副檔名）
@@ -180,6 +183,9 @@ impl Request {
         put("host_pid", &self.host_pid.to_string());
         put("host", &self.host);
         put("out", &self.out);
+        if self.no_system {
+            put("no_system", "1");
+        }
         for t in &self.types {
             out.push_str("type=");
             out.push_str(&clean(&t.name));
@@ -230,6 +236,7 @@ impl Request {
                 "host_pid" => r.host_pid = v.parse().unwrap_or(0),
                 "host" => r.host = v.to_string(),
                 "out" => r.out = v.to_string(),
+                "no_system" => r.no_system = v == "1",
                 "type" => {
                     let (name, spec) = v.split_once('\t').unwrap_or((v, ""));
                     r.types.push(FileType { name: name.to_string(), spec: spec.to_string() });
@@ -605,6 +612,7 @@ mod tests {
             host_pid: 4321,
             host: "chrome.exe".into(),
             out: "C:\\Temp\\out.txt".into(),
+            no_system: false,
         }
     }
 
@@ -680,6 +688,11 @@ mod tests {
         assert_eq!(Request::parse(&text).unwrap(), r);
         // 開啟檔案的請求不寫這些欄位，版本也維持 1
         assert!(!sample().to_text().contains("overwrite="));
+        // Stillfeather 自己要選檔案：不顯示「使用 Windows 視窗」；平常不寫這一行
+        assert!(!sample().to_text().contains("no_system"));
+        let own = Request { no_system: true, ..sample() };
+        assert!(own.to_text().starts_with("stillfeather-pick=1\n"));
+        assert!(Request::parse(&own.to_text()).unwrap().no_system);
     }
 
     #[test]

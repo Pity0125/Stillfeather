@@ -1706,6 +1706,22 @@ fn thumbnail(path: &str, edge: i32, video: bool, cancel: &AtomicBool) -> Result<
     Ok(Loaded::Image(img))
 }
 
+/// 在工作程序解碼一張圖片（縮到邊長 `edge` 以內）：側欄圖示換成自己的圖片時用。第三方的解碼器出錯也不影響 Stillfeather
+pub(super) fn decode_image(path: &str, edge: i32) -> Result<Image, String> {
+    let cancel = AtomicBool::new(false);
+    let exe = std::env::current_exe().map_err(|e| trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}"))?;
+    let edge_arg = edge.to_string();
+    let out = run_child(exe.as_os_str(), &["--preview-worker".as_ref(), path.as_ref(), edge_arg.as_ref()], &[], &cancel).map_err(fs_error_text)?;
+    parse_worker_output(out, false).map(|(img, ..)| img).map_err(fs_error_text)
+}
+
+fn fs_error_text(e: FsError) -> String {
+    match e {
+        FsError::Cancelled => tr!("已取消", "Cancelled").to_string(),
+        FsError::Message(m) => m.text,
+    }
+}
+
 /// 這台電腦的 Windows 能不能直接產生 PDF 縮圖（裝了 Acrobat 等 PDF 縮圖處理程式時可以）：
 /// 0 = 還不知道、1 = 可以、2 = 不行。只在第一次預覽 PDF 時試一次。
 static SHELL_PDF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -1891,28 +1907,29 @@ struct ImageFactoryVtbl {
 }
 
 #[repr(C)]
-struct ComObject<V> {
-    vtbl: *const V,
+pub(super) struct ComObject<V> {
+    pub vtbl: *const V,
 }
 
+/// IPropertyStore（屬性欄也用，見 media.rs）
 #[repr(C)]
-struct PropertyStoreVtbl {
+pub(super) struct PropertyStoreVtbl {
     query_interface: usize,
     add_ref: usize,
-    release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    pub release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
     get_count: usize,
     get_at: usize,
-    get_value: unsafe extern "system" fn(*mut std::ffi::c_void, *const PROPERTYKEY, *mut PROPVARIANT) -> HRESULT,
+    pub get_value: unsafe extern "system" fn(*mut std::ffi::c_void, *const PROPERTYKEY, *mut PROPVARIANT) -> HRESULT,
 }
 
 const IID_ISHELLITEMIMAGEFACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
-const IID_IPROPERTYSTORE: GUID = GUID::from_u128(0x886d8eeb_8cf2_4446_8d02_cdba1dbdcf99);
+pub(super) const IID_IPROPERTYSTORE: GUID = GUID::from_u128(0x886d8eeb_8cf2_4446_8d02_cdba1dbdcf99);
 /// System.Image.HorizontalSize／VerticalSize
-const FMTID_IMAGE: GUID = GUID::from_u128(0x6444048f_4c8b_11d1_8b70_080036b11a03);
+pub(super) const FMTID_IMAGE: GUID = GUID::from_u128(0x6444048f_4c8b_11d1_8b70_080036b11a03);
 /// System.Video.FrameWidth／FrameHeight
-const FMTID_VIDEO: GUID = GUID::from_u128(0x64440491_4c8b_11d1_8b70_080036b11a03);
+pub(super) const FMTID_VIDEO: GUID = GUID::from_u128(0x64440491_4c8b_11d1_8b70_080036b11a03);
 /// System.Media.Duration
-const FMTID_MEDIA: GUID = GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03);
+pub(super) const FMTID_MEDIA: GUID = GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03);
 
 /// 子程序入口：輸出 "FFP2" + 縮圖寬高 + 原始寬高 + 長度 + BGRA 像素到標準輸出。
 pub fn worker_main(path: &str, edge: Option<&str>) -> i32 {

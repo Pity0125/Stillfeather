@@ -76,6 +76,8 @@ pub(in crate::win) struct Tab {
     pub pick: Option<feather_core::picker::Filter>,
     /// 相片資料夾（圖片與影片佔一半以上）：沒記住檢視時用大圖示。換資料夾時判斷一次，自動重新整理不會讓檢視跳來跳去
     pub media: bool,
+    /// 要顯示的屬性欄（拍攝日期、尺寸、長度；見 App::media_sync）
+    pub media_cols: crate::win::pane::MediaCols,
     /// 還原的分頁還沒讀取：第一次顯示時才讀（`requested` 是要開的資料夾）
     pub restored: bool,
     /// 讀資料夾時無法讀取而略過的項目數（狀態列顯示）
@@ -121,6 +123,7 @@ impl Tab {
             work_started: None,
             pick: None,
             media: false,
+            media_cols: Default::default(),
             restored: false,
             skipped: 0,
             notice: None,

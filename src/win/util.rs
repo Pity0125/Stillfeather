@@ -304,6 +304,11 @@ pub fn query_time(q: &feather_core::searchquery::Query) -> Option<feather_core::
     q.dates.iter().map(date_range).reduce(|a, b| a.intersect(b))
 }
 
+/// 搜尋框的拍攝日期條件（taken:）換算後取交集
+pub fn query_taken(q: &feather_core::searchquery::Query) -> Option<feather_core::searchquery::TimeRange> {
+    q.taken.iter().map(date_range).reduce(|a, b| a.intersect(b))
+}
+
 /// GetFullPathNameW + 展開環境變數 + 去掉引號，對應 C# 的 Path.GetFullPath(ExpandEnvironmentVariables(...))。
 pub fn full_path(input: &str) -> Result<String, String> {
     full_path_in(input, None)

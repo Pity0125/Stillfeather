@@ -14,6 +14,8 @@ pub const MAX_UNDO: usize = 30;
 pub enum Action {
     /// 重新命名：`from` 改成了 `to`（完整路徑）
     Rename { from: String, to: String },
+    /// 批次重新命名：每一項是（原本的位置, 改名後的位置）；按一次 Ctrl+Z 全部改回來
+    Renames { items: Vec<(String, String)> },
     /// 移動：每一項是（原本的位置, 移動後的位置）
     Move { items: Vec<(String, String)> },
     /// 刪除到資源回收筒：原本的位置，以及操作期間（FILETIME，100 奈秒單位）
@@ -25,6 +27,8 @@ impl Action {
     pub fn label(&self) -> String {
         match self {
             Action::Rename { .. } => tr!("重新命名", "rename").to_string(),
+            Action::Renames { items } if items.len() == 1 => tr!("重新命名", "rename").to_string(),
+            Action::Renames { items } => trf!("重新命名 {} 個項目", "rename of {} items", items.len()),
             Action::Move { items } if items.len() == 1 => tr!("移動", "move").to_string(),
             Action::Move { items } => trf!("移動 {} 個項目", "move of {} items", items.len()),
             Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion").to_string(),
@@ -43,7 +47,7 @@ impl History {
     pub fn push(&mut self, action: Action) {
         let empty = match &action {
             Action::Rename { .. } => false,
-            Action::Move { items } => items.is_empty(),
+            Action::Renames { items } | Action::Move { items } => items.is_empty(),
             Action::Recycle { items, .. } => items.is_empty(),
         };
         if empty {
@@ -237,6 +241,10 @@ mod tests {
         let one = Action::Move { items: vec![("a".into(), "b".into())] };
         assert_eq!(one.label(), "移動");
         let many = Action::Recycle { items: vec!["a".into(), "b".into(), "c".into()], since: 0, until: 0 };
+        assert!(!Action::Renames { items: vec![("a".into(), "b".into()), ("c".into(), "d".into())] }.label().is_empty());
+        let mut h = History::default();
+        h.push(Action::Renames { items: vec![] });
+        assert!(h.is_empty());
         assert_eq!(many.label(), "刪除 3 個項目");
     }
 

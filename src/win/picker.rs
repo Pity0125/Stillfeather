@@ -125,6 +125,78 @@ pub fn run(request_path: &str) -> i32 {
     code
 }
 
+/// Stillfeather 自己要選一個檔案（例如側欄圖示的圖片）：用同一個選擇器，在另一個程序開（`--pick`），
+/// 等它關閉時讀回結果。等待期間 `owner` 停用，但照樣處理訊息（重畫、不會變成「沒有回應」）。
+/// `default_folder`：這個用途第一次選時從哪裡開始（之後從上次的資料夾開始）。取消時回傳 None。
+pub fn choose_file(owner: HWND, title: &str, ok: &str, types: Vec<picker::FileType>, default_folder: &str) -> Option<String> {
+    let pid = std::process::id();
+    let tag = format!("Stillfeather-choose-{pid}-{}", unsafe { GetTickCount64() });
+    let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+    let request_path = paths::join(&tmp, &format!("{tag}.txt"));
+    let out_path = paths::join(&tmp, &format!("{tag}-out.txt"));
+    let req = Request {
+        mode: picker::Mode::Files,
+        title: title.to_string(),
+        ok_label: ok.to_string(),
+        default_folder: default_folder.to_string(),
+        types,
+        type_index: 1,
+        must_exist: true,
+        owner,
+        enable_owner: true,
+        host_pid: pid,
+        host: "Stillfeather.exe".into(),
+        out: out_path.clone(),
+        no_system: true,
+        ..Default::default()
+    };
+    std::fs::write(&request_path, req.to_text()).ok()?;
+    let exe = std::env::current_exe().ok()?;
+    let child = std::process::Command::new(exe).arg(picker::PICK_ARG).arg(&request_path).spawn();
+    let result = match child {
+        Ok(mut child) => unsafe {
+            let was_enabled = IsWindowEnabled(owner) != 0;
+            EnableWindow(owner, 0);
+            AllowSetForegroundWindow(child.id());
+            let mut quit = None;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => break s.code(),
+                    Ok(None) => {}
+                    Err(_) => break None,
+                }
+                // 照樣處理訊息：擁有者會重畫，Windows 不會把它標成「沒有回應」
+                let mut msg: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut msg, 0, 0, 0, 1 /* PM_REMOVE */) != 0 {
+                    if msg.message == 0x0012 /* WM_QUIT */ {
+                        quit = Some(msg.wParam as i32);
+                        break;
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if quit.is_some() {
+                    let _ = child.kill();
+                    break None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            };
+            if was_enabled {
+                EnableWindow(owner, 1);
+            }
+            SetForegroundWindow(owner);
+            if let Some(code) = quit {
+                PostQuitMessage(code);
+            }
+            (status == Some(picker::EXIT_OK)).then(|| std::fs::read_to_string(&out_path).ok()).flatten().and_then(|t| picker::Response::parse(&t)).and_then(|r| r.paths.into_iter().next())
+        },
+        Err(_) => None,
+    };
+    let _ = std::fs::remove_file(&request_path);
+    let _ = std::fs::remove_file(&out_path);
+    result
+}
+
 /// 每個程式上次用的資料夾記在設定檔旁的 picker-folders.txt
 fn recent_path() -> Option<String> {
     let settings = app::settings_path().ok()?;

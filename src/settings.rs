@@ -132,6 +132,10 @@ pub struct Settings {
     pub folders_on_top: bool,
     /// 文字大小（百分比，Rust 版專用；見 [`TEXT_SIZES`]）
     pub text_size: u32,
+    /// 側欄左上角顯示圖示與程式名稱（Rust 版專用）；關掉時資料夾樹往上補滿，說明按鈕移到右上角
+    pub show_brand: bool,
+    /// 側欄的圖示換成自己的圖片（存在設定檔旁的 `brand::FILE_NAME`；Rust 版專用）
+    pub custom_logo: bool,
 }
 
 impl Default for Settings {
@@ -164,6 +168,8 @@ impl Default for Settings {
             language: Language::System,
             folders_on_top: false,
             text_size: 100,
+            show_brand: true,
+            custom_logo: false,
         }
     }
 }
@@ -394,6 +400,8 @@ impl Settings {
             ("RestoreTabs", &mut s.restore_tabs),
             ("MediaFolderIcons", &mut s.media_folder_icons),
             ("FoldersOnTop", &mut s.folders_on_top),
+            ("ShowBrand", &mut s.show_brand),
+            ("CustomLogo", &mut s.custom_logo),
         ] {
             match root.get(key) {
                 None | Some(Value::Null) => {}
@@ -462,7 +470,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -484,6 +492,8 @@ impl Settings {
             json::quote(self.language.as_str()),
             self.folders_on_top,
             self.text_size,
+            self.show_brand,
+            self.custom_logo,
             encode_lists(&self.bookmark_groups),
             sidebar_order,
             collapsed,
@@ -559,6 +569,8 @@ mod tests {
             language: Language::English,
             folders_on_top: true,
             text_size: 130,
+            show_brand: false,
+            custom_logo: true,
         };
         let text = s.to_json();
         assert!(text.contains("專案"));
@@ -578,6 +590,8 @@ mod tests {
         assert!(!s.folders_on_top);
         // 舊的設定檔沒有 TextSize：標準大小
         assert_eq!(s.text_size, 100);
+        // 舊的設定檔沒有 ShowBrand、CustomLogo：顯示原本的圖示與名稱
+        assert!(s.show_brand && !s.custom_logo);
         // 舊的設定檔沒有 Theme：預設主題（自訂的重點色照樣保留，在「進階」）
         assert_eq!(s.theme, crate::themes::DEFAULT);
         assert_eq!(s.accent_color.as_deref(), Some("#005FB8"));

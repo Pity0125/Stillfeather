@@ -502,6 +502,15 @@ pub fn wordmark_icon(max_w: i32, max_h: i32, ink: COLORREF, dpi: u32) -> (HICON,
     (icon, m.width as i32, m.height as i32)
 }
 
+/// 側欄標頭換成的自訂圖片（見 feather_core::brand），縮放成 w×h 的圖示；呼叫端負責 DestroyIcon
+pub fn logo_icon(logo: &feather_core::brand::Logo, w: i32, h: i32) -> HICON {
+    if w <= 0 || h <= 0 {
+        return 0;
+    }
+    let px = winres::downscale_argb(&logo.pixels, logo.width as usize, logo.height as usize, w as usize, h as usize);
+    unsafe { make_icon(&px, w, h) }
+}
+
 /// 側欄標頭的品牌圖示（白色羽毛），呼叫端負責 DestroyIcon。
 /// .ico 裡剛好有這個尺寸就直接用；沒有時（例如 125%、150% 縮放）從大一號的那張以面積平均縮小，
 /// 邊緣比系統縮放圖示來得平滑，也保留同尺寸級距的細節（中尺寸有淡灰外框，在淺色側欄上才看得清楚）。

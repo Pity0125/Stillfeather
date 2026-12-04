@@ -617,6 +617,13 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("按住標籤的標題上下拖曳可以調整順序（常用位置與磁碟也可以），也可以在標題按右鍵選「往上移」「往下移」。", "Drag a section heading up or down to reorder it (Favorites and Drives too), or right-click it and choose “Move up” or “Move down”.")),
                 s(tr!("自訂標籤可以重新命名、刪除；刪除時裡面的資料夾移回「常用位置」，資料夾本身不會刪除。", "Your own sections can be renamed or deleted; deleting one moves its folders back to Favorites, and the folders themselves aren't deleted.")),
             ]),
+            Block::Section(s(tr!("批次重新命名", "Renaming several items"))),
+            Block::Bullets(vec![
+                s(tr!("選多個項目按 F2（或右鍵「批次重新命名…」）：可以尋找取代（區分大小寫、連副檔名一起改），也可以在名稱前面或後面加上編號（起始數字、位數、分隔字）。", "Select several items and press F2 (or right-click › Rename all…): find and replace text (optionally matching case or including the extension), and add numbers before or after the name (start, digits, separator).")),
+                s(tr!("尋找留空、「取代為」有寫時，整個名稱（不含副檔名）換成那段文字，通常再加上編號，例如「旅行_01.jpg」「旅行_02.jpg」。", "Leave Find empty and fill in Replace with to replace the whole name (not the extension), usually with numbers added, such as Trip_01.jpg, Trip_02.jpg.")),
+                s(tr!("下面即時列出改名前後的對照；名稱無效、互相重複或和資料夾裡其他項目同名的以橘色標出，不會改名。編號照清單上的順序。", "The list below shows the names before and after as you type; names that are invalid, repeated or already used in the folder are shown in orange and won't be renamed. Numbers follow the order in the list.")),
+                s(tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo the whole batch.")),
+            ]),
             Block::Section(s(tr!("刪除與復原", "Delete and undo"))),
             Block::Bullets(vec![
                 s(tr!("Delete 送到資源回收筒；要不要先確認照 Windows 資源回收筒「內容」裡的設定。", "Delete sends items to the Recycle Bin; whether it asks first follows the Recycle Bin's own setting in Windows.")),
@@ -627,6 +634,10 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Text(s(tr!(
                 "按路徑列的任何一層直接前往，按每一層右邊的箭頭列出那一層的子資料夾。Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（..、子資料夾名稱）或檔案路徑（開啟所在資料夾並選取它）。輸入 \\\\電腦名稱 列出那台電腦或 NAS 分享的資料夾，需要帳號密碼時會跳出 Windows 的登入視窗。",
                 "Click any part of the path bar to go there, or the arrow beside it to list its subfolders. Ctrl+E turns it into a text box for a full path, a relative path (.., a subfolder name) or a file path (opens its folder and selects it). Type \\\\computer-name to list what that PC or NAS shares; Windows asks for a user name and password when needed."
+            ))),
+            Block::Text(s(tr!(
+                "按 Shift+Enter 只開啟所在的資料夾並選取那個項目，不執行：貼上程式、捷徑的路徑只是想找到它時用。",
+                "Press Shift+Enter to only open the containing folder and select the item without running it: handy when you paste the path of a program or shortcut just to find it."
             ))),
             Block::Text(s(tr!(
                 "路徑列也可以像 Win+R 一樣執行：程式、批次檔、捷徑（.exe、.bat、.cmd、.lnk…）直接執行；不含路徑的指令（cmd、notepad、cmd /k dir）和網址交給 Windows 執行，工作資料夾是目前的資料夾（在這裡輸入 cmd 就在這裡開命令提示字元）。shell:startup、shell:downloads 這類位置會解析後開啟，控制台等不在檔案系統裡的位置交給 Windows 開。",
@@ -653,10 +664,19 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。",
                 "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%."
             ))),
+            Block::Text(s(tr!(
+                "設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
+                "Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+            ))),
+            Block::Section(s(tr!("拍攝日期、尺寸、長度", "Date taken, dimensions and length"))),
+            Block::Text(s(tr!(
+                "相片資料夾（圖片與影片佔一半以上）的詳細資料多出「拍攝日期」「尺寸」，有影片或音樂時還有「長度」，資料跟 Windows 要（和檔案總管的同名欄位相同），在背景慢慢補上。手機或相機匯入的相片，修改日期常常不準，「排序 › 拍攝日期」或按欄位標題就能依拍攝的時間排；其他資料夾也可以在「排序 › 更多選項」選。影片沒有拍攝日期時用「媒體建立日期」。搜尋可以加 taken: 條件，例如 taken:2024-07。",
+                "In photo folders (at least half images and videos), Details view adds Date taken and Dimensions, plus Length when there are videos or music. The values come from Windows (the same as File Explorer's columns) and fill in gradually in the background. Photos imported from phones and cameras often have the wrong modified date, so use Sort › Date taken (or click the column heading) to sort by when they were taken; other folders have it under Sort › More options. Videos without a date taken use their media created date. Searches can use taken:, such as taken:2024-07."
+            ))),
             Block::Section(s(tr!("分頁與雙欄", "Tabs and panes"))),
             Block::Text(s(tr!(
-                "左右兩欄各自有分頁和上一頁／下一頁紀錄；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）。",
-                "Each pane has its own tabs and back/forward history; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing)."
+                "左右兩欄各自有分頁和上一頁／下一頁紀錄；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
+                "Each pane has its own tabs and back/forward history; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
             ))),
         ],
     });

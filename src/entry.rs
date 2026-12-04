@@ -1,5 +1,6 @@
 //! 檔案清單的一列。
 
+use crate::media::Media;
 use crate::paths;
 use std::sync::Arc;
 
@@ -14,6 +15,8 @@ pub struct Entry {
     pub modified: u64,
     /// 重新解析點（符號連結、junction、部分雲端位置）。
     pub is_link: bool,
+    /// 圖片、影片與音樂的屬性（拍攝日期、尺寸、長度）：在背景讀到後才補上；讀過但沒有資料時各欄是 0（見 media.rs）
+    pub media: Option<Arc<Media>>,
 }
 
 impl Entry {
@@ -68,7 +71,7 @@ impl Entry {
 
 #[cfg(test)]
 pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entry {
-    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false }
+    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, media: None }
 }
 
 #[cfg(test)]

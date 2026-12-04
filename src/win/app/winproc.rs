@@ -180,6 +180,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             } else if wparam == crate::win::fileicons::TIMER_REDRAW {
                 a.file_icons.redraw_due(hwnd);
                 a.redraw_file_icons();
+            } else if wparam == crate::win::media::TIMER_MERGE {
+                a.merge_media();
             }
             return 0;
         }
@@ -200,6 +202,12 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         crate::win::thumbs::WM_APP_THUMB => {
             let done = Box::from_raw(lparam as *mut crate::win::thumbs::Done);
             a.thumbs.on_result(hwnd, *done);
+            return 0;
+        }
+        crate::win::media::WM_APP_MEDIA => {
+            if let Some(done) = crate::win::media::take_done(lparam) {
+                a.media_props.on_result(hwnd, *done);
+            }
             return 0;
         }
         crate::win::fileicons::WM_APP_FILE_ICON => {
@@ -344,8 +352,13 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 return 0;
             }
             a.hide_preview();
-            // 「還原上次的分頁」：記下現在的分頁
-            a.save_session();
+            // 「還原上次的分頁」：記下現在的分頁。獨立視窗只有在它是最後一個 Stillfeather 視窗時才記
+            // （還有別的視窗開著時關掉它，就是不要這些分頁了；登出、關機時另外在 WM_ENDSESSION 記）
+            if a.detached && other_windows_open(hwnd) {
+                a.discard_window_session();
+            } else {
+                a.save_session();
+            }
             DestroyWindow(hwnd);
             return 0;
         }

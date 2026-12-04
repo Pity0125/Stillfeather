@@ -196,7 +196,7 @@ pub fn start_undo(action: Action, owner: HWND) {
         let report = match action {
             Action::Move { items } => undo_moves(&items, owner),
             Action::Recycle { items, since, until } => undo_recycle(&items, since, until),
-            Action::Rename { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true },
+            Action::Rename { .. } | Action::Renames { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true },
         };
         unsafe {
             CoUninitialize();
@@ -413,6 +413,44 @@ pub fn rename(from: &str, to: &str) -> Result<(), String> {
             error_text(code)
         })
     }
+}
+
+/// 批次重新命名（完整路徑的（來源, 目的地））：目標剛好是這批另一個項目原本的名稱時先改成暫時的名稱
+/// （見 feather_core::batchrename::steps）。回傳每一項改好了沒有（失敗的附上原因）。
+/// 改成暫時名稱之後失敗的，試著改回原本的名稱。
+pub fn rename_all(pairs: &[(String, String)]) -> Vec<Result<(), String>> {
+    let pid = std::process::id();
+    let temp = |i: usize| {
+        let dir = feather_core::paths::parent(&pairs[i].0).unwrap_or_default();
+        feather_core::paths::join(&dir, &format!(".stillfeather-rename-{pid}-{i}"))
+    };
+    let mut results: Vec<Result<(), String>> = vec![Err(String::new()); pairs.len()];
+    // 改成暫時名稱失敗的，後面那一步就不做
+    let mut failed = vec![false; pairs.len()];
+    for (from, to, done) in feather_core::batchrename::steps(pairs, temp) {
+        let index = done.or_else(|| (0..pairs.len()).find(|i| temp(*i) == to));
+        if index.is_some_and(|i| failed[i]) {
+            continue;
+        }
+        match rename(&from, &to) {
+            Ok(()) => {
+                if let Some(i) = done {
+                    results[i] = Ok(());
+                }
+            }
+            Err(e) => {
+                if let Some(i) = index {
+                    failed[i] = true;
+                    results[i] = Err(e);
+                    // 卡在暫時的名稱：改回原本的
+                    if done.is_some() && from == temp(i) {
+                        let _ = rename(&from, &pairs[i].0);
+                    }
+                }
+            }
+        }
+    }
+    results
 }
 
 /// 路徑列執行程式、指令或網址（同 Win+R）：`file` 是完整路徑、不含路徑的指令（Windows 自己去 PATH、App Paths 找）
