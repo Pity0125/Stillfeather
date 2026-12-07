@@ -1802,6 +1802,24 @@ struct ChildOutput {
     stderr: Vec<u8>,
 }
 
+/// 正在執行的預覽工作程式（子程序）。檔案「正在使用中」時，開著檔案的若是它們，算是 Stillfeather 自己（見 locks.rs）。
+static WORKERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// 這個程序是不是 Stillfeather 的預覽工作程式
+pub fn is_worker(pid: u32) -> bool {
+    WORKERS.lock().is_ok_and(|w| w.contains(&pid))
+}
+
+struct WorkerEntry(u32);
+
+impl Drop for WorkerEntry {
+    fn drop(&mut self) {
+        if let Ok(mut w) = WORKERS.lock() {
+            w.retain(|p| *p != self.0);
+        }
+    }
+}
+
 fn run_child(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], envs: &[(&str, &str)], cancel: &AtomicBool) -> Result<ChildOutput, FsError> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1814,6 +1832,10 @@ fn run_child(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], envs: &[(&str
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let mut child = cmd.spawn().map_err(|e| FsError::msg(trf!("無法啟動預覽工作程式：{e}", "Couldn't start the preview worker: {e}")))?;
+    if let Ok(mut w) = WORKERS.lock() {
+        w.push(child.id());
+    }
+    let _entry = WorkerEntry(child.id());
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let out_reader = std::thread::spawn(move || {

@@ -34,6 +34,45 @@ const COLUMNS: [(&str, &str, i32, i32); 8] = [
     ("所在位置", "Location", 260, LVCFMT_LEFT),
 ];
 
+/// 「所在位置」欄的文字：搜尋這個資料夾時是相對於搜尋起點的路徑（例如「下載\專案企劃」），比完整路徑短很多；
+/// 搜尋整台電腦時是完整路徑。完整位置在滑鼠停著時顯示（見 location_tip_target）。
+fn location_text(tab: &app::Tab, e: &Entry) -> String {
+    if tab.search_mode && !tab.search_global && !tab.path.is_empty() {
+        paths::relative_location(&tab.path, &e.dir)
+    } else {
+        e.dir.to_string()
+    }
+}
+
+/// 清單空著時在中間顯示的說明，與要不要附上「清除篩選」按鈕。讀取中、搜尋中、還沒讀取的還原分頁不顯示
+/// （狀態列已經說明）。
+fn empty_message(tab: &app::Tab) -> Option<(String, bool)> {
+    if tab.row_count() > 0 || tab.loading || tab.searching || tab.restored || (tab.path.is_empty() && !tab.search_mode) {
+        return None;
+    }
+    // 讀不到（存取被拒、離線…）或取消了：原因直接寫在清單上
+    if tab.status.starts_with(tr!("無法", "Couldn't")) || tab.status.starts_with(tr!("已取消", "Cancelled")) {
+        return Some((tab.status.clone(), false));
+    }
+    if tab.has_chip_conditions() && (tab.search_mode || !tab.entries.is_empty()) {
+        return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", tab.condition_text()), true));
+    }
+    if tab.recent {
+        return Some((tab.status.clone(), false));
+    }
+    if tab.search_mode {
+        let q = tab.query.trim();
+        return Some((if q.is_empty() { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trf!("找不到符合「{}」的項目", "Nothing matches “{}”", q) }, false));
+    }
+    if tab.entries.is_empty() {
+        return Some((tr!("這個資料夾是空的", "This folder is empty").to_string(), false));
+    }
+    // 選擇器的檔案類型藏起了全部的檔案
+    Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type").to_string(), false))
+}
+
+const LVIR_LABEL: i32 = 2;
+
 /// 清單各欄對應的排序欄位（feather_core::sorting）
 const LIST_SORT: [usize; 8] = [
     sorting::COL_NAME,
@@ -111,7 +150,8 @@ fn column_widths(avail: i32, search: bool, media: MediaCols, s: impl Fn(i32) -> 
     let fixed = size + date + used + blank;
     // 名稱欄保留 NAME_MIN 之後，還剩多少給所在位置
     let room = |kind: i32| avail - fixed - kind - st(NAME_MIN);
-    let want_location = (search && avail >= st(600)) || (used == 0 && avail >= st(800));
+    // 所在位置只在搜尋結果這種跨資料夾的清單才有用；一般資料夾每一列都一樣，不佔一欄
+    let want_location = search && avail >= st(600);
     let wanted = st(LOCATION_WANT);
     let (kind, location) = if !want_location {
         (kind_full, 0)
@@ -353,6 +393,33 @@ impl App {
         invalidate(header_of(list));
     }
 
+    /// 分頁要離開目前的資料夾（換到 `target`）：記下選取、焦點與最上面那一列，上一頁、下一頁回來時還原。
+    /// 顯示中的分頁從清單讀；背景分頁用切走時記下的狀態。搜尋結果、讀取中或同一個資料夾不記。
+    pub(super) fn remember_history_view(&mut self, tab_id: TabId, target: &str) {
+        let Some(tab) = self.tabs.get(&tab_id) else { return };
+        if tab.loading || tab.search_mode || tab.path.is_empty() || paths::same_path(&tab.path, target) {
+            return;
+        }
+        let side = self.ws.side_of(tab_id).filter(|s| self.bound[s.index()] == Some(tab_id));
+        let (selected, focused, top) = match side {
+            Some(s) => {
+                let list = self.lists[s.index()];
+                (self.list_selected_indices(list), next_item(list, -1, LVNI_FOCUSED), send(list, LVM_GETTOPINDEX, 0, 0))
+            }
+            None => (tab.view.selected.clone(), tab.view.focused as isize, tab.view.top as isize),
+        };
+        let path_of = |i: isize| (i >= 0).then(|| tab.row(i as usize).map(|e| e.full_path())).flatten();
+        let view = app::HistoryView {
+            selected: selected.into_iter().take(app::HISTORY_SELECT_MAX).filter_map(|i| path_of(i as isize)).collect(),
+            focused: path_of(focused),
+            top: if top > 0 { path_of(top) } else { None },
+        };
+        let folder = tab.path.clone();
+        if let Some(t) = self.tabs.get_mut(&tab_id) {
+            t.remember_view(&folder, view);
+        }
+    }
+
     fn save_view(&mut self, side: Side, tab: TabId) {
         let list = self.lists[side.index()];
         let selected = self.list_selected_indices(list);
@@ -431,8 +498,55 @@ impl App {
         send(list, LVM_SETITEMCOUNT, n, 0);
         let pending = std::mem::take(&mut tab.pending_select);
         let rename = std::mem::replace(&mut tab.pending_rename, false);
+        let history = tab.pending_history.take();
         let mut focus_index: Option<usize> = None;
-        if !pending.is_empty() && !tab.loading {
+        if let (Some(h), false) = (&history, tab.loading) {
+            // 上一頁、下一頁回到這個資料夾：選取、焦點與最上面那一列照離開時的樣子
+            let key = |p: &str| paths::trim_end_sep(&paths::normalize_separators(p)).to_lowercase();
+            let wanted: std::collections::HashSet<String> = pending.iter().map(|p| key(p)).collect();
+            let focused = h.focused.as_deref().map(key);
+            let top = h.top.as_deref().map(key);
+            let (mut focus_row, mut top_row) = (None, None);
+            for (i, e) in (0..n).filter_map(|i| tab.row(i).map(|e| (i, e))) {
+                let p = e.full_path().to_lowercase();
+                if wanted.contains(&p) {
+                    set_item_state(list, i as isize, LVIS_SELECTED, LVIS_SELECTED);
+                    focus_index.get_or_insert(i);
+                }
+                if focused.as_deref() == Some(p.as_str()) {
+                    focus_row = Some(i);
+                }
+                if top.as_deref() == Some(p.as_str()) {
+                    top_row = Some(i);
+                }
+            }
+            if let Some(f) = focus_row.or(focus_index) {
+                set_item_state(list, f as isize, LVIS_FOCUSED, LVIS_FOCUSED);
+                send(list, LVM_SETSELECTIONMARK, 0, f as LPARAM);
+                focus_index = Some(f);
+            }
+            if n > 0 {
+                send(list, LVM_ENSUREVISIBLE, 0, 0);
+                match top_row {
+                    // 先捲到那一頁的最後一列，再捲到它：它就是最上面那一列
+                    Some(t) => {
+                        let page = send(list, LVM_GETCOUNTPERPAGE, 0, 0).max(1) as usize;
+                        send(list, LVM_ENSUREVISIBLE, (t + page - 1).min(n - 1), 0);
+                        send(list, LVM_ENSUREVISIBLE, t, 0);
+                    }
+                    None => {
+                        if let Some(f) = focus_index {
+                            send(list, LVM_ENSUREVISIBLE, f, 0);
+                        }
+                    }
+                }
+            }
+        } else if tab.loading && history.is_some() {
+            // 讀取尚未完成：保留到結果回來
+            tab.pending_select = pending;
+            tab.pending_history = history;
+            tab.pending_rename = rename;
+        } else if !pending.is_empty() && !tab.loading {
             // 以小寫路徑集合比對，選取數量很多時也維持線性時間。
             let wanted: std::collections::HashSet<String> =
                 pending.iter().map(|p| paths::trim_end_sep(&paths::normalize_separators(p)).to_lowercase()).collect();
@@ -478,7 +592,14 @@ impl App {
         set_window_text(self.pane_status[side.index()], &status);
         self.update_sort_arrows(side);
         self.fit_columns(side);
+        // 列號可能換了項目：懸停的那一列照滑鼠目前的位置重新判斷
+        self.list_hot[side.index()] = None;
+        self.refresh_list_hot(side);
         invalidate(list);
+        // 換了內容（選取也重來）：動作按鈕跟著能不能按
+        if self.active_side() == side {
+            self.update_action_states();
+        }
         if rename {
             if let Some(f) = focus_index {
                 unsafe {
@@ -559,6 +680,9 @@ impl App {
         if hover_moved {
             self.reset_hover();
         }
+        if self.active_side() == side {
+            self.update_action_states();
+        }
     }
 
     pub(super) fn fit_columns(&self, side: Side) {
@@ -577,6 +701,10 @@ impl App {
             send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
         }
         self.fit_tiles(side);
+        // 空著時中間的說明跟著清單大小置中：整個重畫，不留下舊位置的字
+        if tab.is_some_and(|t| t.row_count() == 0) {
+            invalidate(list);
+        }
     }
 
     fn update_sort_arrows(&self, side: Side) {
@@ -747,7 +875,14 @@ impl App {
                     self.navigate(tab, &dir, NavKind::NoHistory, vec![target]);
                 }
             }
-            Err(e) => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}")),
+            Err(e) => {
+                // 被其他程式開著：說出是哪個程式；關掉後按了重試就再改一次
+                match self.resolve_in_use(&[old.to_string()], false) {
+                    super::app::InUse::Released => self.finish_rename(tab, old, typed),
+                    super::app::InUse::Cancelled | super::app::InUse::Skip(_) => {}
+                    super::app::InUse::NotLocked => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}")),
+                }
+            }
         }
     }
 
@@ -805,7 +940,7 @@ impl App {
                             Some(sorting::COL_TAKEN) => e.media.as_ref().and_then(|m| m.taken()).map(format_filetime).unwrap_or_default(),
                             Some(sorting::COL_DIMENSIONS) => e.media.as_ref().map(|m| feather_core::media::format_dimensions(m)).unwrap_or_default(),
                             Some(sorting::COL_DURATION) => e.media.as_ref().map(|m| feather_core::media::format_duration(m)).unwrap_or_default(),
-                            Some(sorting::COL_LOCATION) => e.dir.to_string(),
+                            Some(sorting::COL_LOCATION) => location_text(tab, e),
                             _ => String::new(),
                         };
                         copy_to_buffer(&text, info.item.pszText, info.item.cchTextMax);
@@ -953,10 +1088,17 @@ impl App {
                 let p = self.theme.pal;
                 let selected = send(list, LVM_GETITEMSTATE, index, LVIS_SELECTED as LPARAM) as u32 & LVIS_SELECTED != 0;
                 // 詳細資料檢視：滑鼠在這一列旁邊的空白處時不算懸停（見 marquee.rs）
-                let hot = cd.nmcd.uItemState & CDIS_HOT != 0 && !self.pointer_outside_items(side);
+                let hot = if self.view[si] == ViewMode::Details {
+                    self.list_hot[si] == Some(index)
+                } else {
+                    cd.nmcd.uItemState & CDIS_HOT != 0 && !self.pointer_outside_items(side)
+                };
                 // 拖曳選取（框選）時選取直接換上、不播淡入：一次換很多列時每一列都要一直重畫，會跟不上滑鼠
                 let row_ms = if self.drag_selecting(side) { 0.0 } else { anim::dur(anim::ROW_MS) };
                 let (sv, hv) = self.list_fx[si].observe(index, selected, hot, anim::now(), row_ms, anim::dur(anim::HOVER_MS));
+                if self.view[si] == ViewMode::Details {
+                    self.clear_row_column_lines(list, cd.nmcd.hdc, index);
+                }
                 if self.drop_row == Some((side, index)) {
                     // 拖放到這個資料夾：重點色外框
                     if let Some(r) = self.item_capsule(side, index) {
@@ -1003,6 +1145,10 @@ impl App {
                 CDRF_DODEFAULT
             }
             CDDS_POSTPAINT => {
+                if self.view[si] == ViewMode::Details {
+                    self.clear_beyond_rows(list, cd.nmcd.hdc);
+                }
+                self.paint_empty_message(side, cd.nmcd.hdc);
                 let busy = self.list_fx[si].animating(anim::now());
                 let rects: Vec<RECT> = busy
                     .into_iter()
@@ -1016,6 +1162,98 @@ impl App {
             }
             _ => CDRF_DODEFAULT,
         }
+    }
+
+    /// 清單在欄位標題下面的部分（清單用戶區座標）
+    fn list_body_rect(&self, list: HWND) -> RECT {
+        let mut area = client_rect(list);
+        let header = header_of(list);
+        if header != 0 && unsafe { IsWindowVisible(header) } != 0 {
+            area.top += client_rect(header).height();
+        }
+        area
+    }
+
+    /// 詳細資料檢視：系統的清單主題會在每一列的背景畫上欄位分界的直線（貫穿整個清單，和欄位標題的分隔
+    /// 對不齊）。畫這一列的選取底色與文字之前，只把各欄分界那幾個像素（左右各 2）用底色蓋掉——文字離分界
+    /// 都有留白，不會蓋到；接著畫的選取、懸停底色會照常蓋過去。分隔只留在欄位標題上，和檔案總管相同。
+    /// 不能整列或整片蓋：滑鼠換了懸停的項目時（Stillfeather 是作用中的視窗），清單會直接在畫面上重畫那幾列，
+    /// 整片蓋會擦掉其他列、整列蓋會閃一下。
+    unsafe fn clear_row_column_lines(&self, list: HWND, hdc: HDC, index: usize) {
+        let mut row = RECT { left: LVIR_BOUNDS, ..Default::default() };
+        if send(list, LVM_GETITEMRECT, index, &mut row as *mut RECT as LPARAM) == 0 {
+            return;
+        }
+        let surface = self.theme.pal.surface;
+        let count = send(header_of(list), HDM_GETITEMCOUNT, 0, 0).max(0) as usize;
+        let mut x = row.left;
+        for col in 0..count {
+            let w = send(list, LVM_GETCOLUMNWIDTH, col, 0) as i32;
+            if w <= 0 {
+                continue;
+            }
+            x += w;
+            theme::fill(hdc, &RECT { left: x - 2, right: x + 2, ..row }, surface);
+        }
+    }
+
+    /// 詳細資料檢視畫完項目之後：最後一列下面、最後一欄右邊再用底色蓋一次（系統的清單主題在這兩塊空白
+    /// 也會畫欄位分隔線；淺色時最後一欄右邊是一條藍線）。這兩塊一定是空白（沒有項目、選取底色只畫到
+    /// 最後一欄的右緣），整塊蓋掉也不會擦到東西。
+    unsafe fn clear_beyond_rows(&self, list: HWND, hdc: HDC) {
+        let area = self.list_body_rect(list);
+        let surface = self.theme.pal.surface;
+        let count = send(list, LVM_GETITEMCOUNT, 0, 0) as isize;
+        if count <= 0 {
+            theme::fill(hdc, &area, surface);
+            return;
+        }
+        let top = send(list, LVM_GETTOPINDEX, 0, 0) as isize;
+        let per = send(list, LVM_GETCOUNTPERPAGE, 0, 0) as isize;
+        let last = (top + per).clamp(0, count - 1);
+        let mut r = RECT { left: LVIR_BOUNDS, ..Default::default() };
+        if send(list, LVM_GETITEMRECT, last as usize, &mut r as *mut RECT as LPARAM) == 0 {
+            return;
+        }
+        if r.bottom < area.bottom {
+            theme::fill(hdc, &RECT { top: r.bottom.max(area.top), ..area }, surface);
+        }
+        if r.right < area.right {
+            theme::fill(hdc, &RECT { left: r.right.max(area.left), ..area }, surface);
+        }
+    }
+
+    /// 清單空著時在中間（欄位標題下面、略偏上）畫說明：「這個資料夾是空的」、「沒有符合『圖片』的項目」
+    /// 加上「清除篩選」按鈕（按鈕的位置記在 `empty_clear`，點擊在 list_subclass 處理）。
+    unsafe fn paint_empty_message(&mut self, side: Side, hdc: HDC) {
+        let si = side.index();
+        self.empty_clear[si] = None;
+        let Some((text, clear)) = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(empty_message) else { return };
+        let area = self.list_body_rect(self.lists[si]);
+        let p = self.theme.pal;
+        let font = self.theme.fonts.body;
+        let width = (area.width() - self.s(48)).max(self.s(80));
+        let text_h = theme::text_height(hdc, &text, font, width, DT_WORDBREAK | DT_CENTER).max(theme::line_height(font));
+        let button_h = self.s(32);
+        let total = text_h + if clear { self.s(14) + button_h } else { 0 };
+        // 略偏上：看起來在清單的視覺中心
+        let top = area.top + ((area.height() - total) * 2 / 5).max(self.s(24));
+        let r = RECT { left: area.left + (area.width() - width) / 2, top, right: area.left + (area.width() - width) / 2 + width, bottom: top + text_h };
+        theme::draw_text(hdc, &text, &r, font, p.muted, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        if clear {
+            let label = tr!("清除篩選", "Clear filters");
+            let w = theme::text_width(hdc, label, font) + self.s(36);
+            let b = RECT { left: area.left + (area.width() - w) / 2, top: r.bottom + self.s(14), right: area.left + (area.width() - w) / 2 + w, bottom: r.bottom + self.s(14) + button_h };
+            theme::round_rect(hdc, &b, button_h, Some(p.surface), Some(p.line));
+            theme::draw_text(hdc, label, &b, font, p.accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            self.empty_clear[si] = Some(b);
+        }
+    }
+
+    /// 點在清單空著時的「清除篩選」按鈕上
+    pub(super) fn empty_clear_hit(&self, side: Side, lparam: LPARAM) -> bool {
+        let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
+        self.empty_clear[side.index()].is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
     }
 
     /// 選取改了：狀態列、快速預覽、選擇器的檔名跟著更新。
@@ -1071,6 +1309,8 @@ impl App {
             self.picker_selection_changed(side);
         }
         if self.active_side() == side {
+            // 有沒有選取：剪下、複製、刪除等按鈕跟著能不能按
+            self.update_action_states();
             self.update_selection_footer();
             // 快速預覽開著時跟著換項目
             if preview::is_open(&self.preview) {
@@ -1102,7 +1342,7 @@ impl App {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
         let tab_search = tab.is_some_and(|t| t.search_mode);
         let folder = tab.map(|t| t.path.clone()).unwrap_or_default();
-        let can_paste = super::clipboard::has_files();
+        let can_paste = super::clipboard::has_files() || super::clipboard::has_content();
         // 選取的資料夾中，哪些已釘選在常用位置、哪些還沒有
         let dirs: Vec<String> = entries.iter().filter(|e| e.is_dir).map(Entry::full_path).collect();
         let (pinned, unpinned): (Vec<String>, Vec<String>) = if entries.is_empty() {
@@ -1151,6 +1391,10 @@ impl App {
                 },
                 Cmd::new(id::DELETE, tr!("刪除\tDelete", "Delete\tDelete"), glyph::DELETE),
             ];
+            // 建一個新資料夾、把選取的項目搬進去，接著幫資料夾取名（搜尋結果的項目不在同一個資料夾）
+            if !tab_search {
+                organize.push(Cmd::new(id::MOVE_TO_NEW_FOLDER, tr!("移到新資料夾…", "Move to new folder…"), glyph::NEW_FOLDER));
+            }
             organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C"), glyph::LINK));
             let paths: Vec<String> = entries.iter().map(Entry::full_path).collect();
             let shell = shellmenu::ShellMenu::for_items(self.hwnd, &paths);
@@ -1403,48 +1647,114 @@ impl App {
     /// 移到別格、離開清單、捲動、點擊、按鍵時收起。提示在格子下方，不會蓋住滑鼠，懸停預覽照常。
     fn update_location_tip(&mut self, side: Side, pt: POINT) {
         match self.location_tip_target(side, pt) {
-            Some((row, text, cell)) => {
-                if self.loc_tip_at != Some((side, row)) {
-                    self.show_location_tip(side, row, &text, cell);
+            Some((row, col, text, cell)) => {
+                if self.loc_tip_at != Some((side, row, col)) {
+                    self.show_location_tip(side, row, col, &text, cell);
                 }
             }
             None => self.hide_location_tip(),
         }
     }
 
-    /// 滑鼠下是被截斷的所在位置格子：回傳列、完整位置與格子的範圍（清單用戶區座標）
-    fn location_tip_target(&self, side: Side, pt: POINT) -> Option<(usize, String, RECT)> {
+    /// 滑鼠下是被截斷的格子：回傳列、欄、完整文字與格子的範圍（清單用戶區座標）。
+    /// - 所在位置：被截斷，或顯示的是相對位置時，提示完整位置。
+    /// - 名稱：被截斷時提示完整名稱（取代清單自己的 LVS_EX_LABELTIP：詳細資料檢視的滑鼠移動不交給清單，
+    ///   見 set_list_hot）。只在需要名稱提示的時候（懸停預覽關著、預覽沒開，見 sync_label_tips）。
+    fn location_tip_target(&self, side: Side, pt: POINT) -> Option<(usize, usize, String, RECT)> {
         if self.loc_tip == 0 || self.view[side.index()] != ViewMode::Details {
             return None;
         }
         let list = self.lists[side.index()];
-        let col = LOCATION_COL;
-        if send(list, LVM_GETCOLUMNWIDTH, col, 0) <= 0 {
-            return None;
-        }
         let mut ht = LVHITTESTINFO { pt, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
         let index = send(list, LVM_SUBITEMHITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM);
-        if index < 0 || ht.iSubItem != col as i32 || ht.flags & LVHT_ONITEM == 0 {
+        if index < 0 || ht.flags & LVHT_ONITEM == 0 {
             return None;
         }
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
-        let text = tab.row(index as usize)?.dir.to_string();
+        let e = tab.row(index as usize)?;
+        let col = ht.iSubItem.max(0) as usize;
+        if col == 0 {
+            if self.hover.label_tips != Some(true) {
+                return None;
+            }
+            let text = e.display_name(self.settings.show_extensions).to_string();
+            let mut cell = RECT { left: LVIR_LABEL, ..Default::default() };
+            if send(list, LVM_GETITEMRECT, index as usize, &mut cell as *mut RECT as LPARAM) == 0 {
+                return None;
+            }
+            return (self.list_text_width(list, &text) + self.s(8) > cell.width()).then_some((index as usize, 0, text, cell));
+        }
+        if col != LOCATION_COL || send(list, LVM_GETCOLUMNWIDTH, col, 0) <= 0 {
+            return None;
+        }
+        let text = e.dir.to_string();
+        let shown = location_text(tab, e);
         let mut cell = RECT { left: LVIR_BOUNDS, top: col as i32, right: 0, bottom: 0 };
         if send(list, LVM_GETSUBITEMRECT, index as usize, &mut cell as *mut RECT as LPARAM) == 0 {
             return None;
         }
+        // 欄裡顯示的是相對路徑：一律提示完整位置
+        if shown != text {
+            return Some((index as usize, col, text, cell));
+        }
         // 清單左右各留約 6 像素：放得下就沒有被截斷，不必提示
-        let text_w = unsafe {
-            let hdc = GetDC(list);
-            let font = send(list, WM_GETFONT, 0, 0) as HFONT;
-            let w = theme::text_width(hdc, &text, if font != 0 { font } else { self.theme.fonts.body });
-            ReleaseDC(list, hdc);
-            w
-        };
-        (text_w + self.s(12) > cell.width()).then_some((index as usize, text, cell))
+        (self.list_text_width(list, &text) + self.s(12) > cell.width()).then_some((index as usize, col, text, cell))
     }
 
-    fn show_location_tip(&mut self, side: Side, row: usize, text: &str, cell: RECT) {
+    /// 清單裡這段文字的寬度（清單的字型）
+    fn list_text_width(&self, list: HWND, text: &str) -> i32 {
+        unsafe {
+            let hdc = GetDC(list);
+            let font = send(list, WM_GETFONT, 0, 0) as HFONT;
+            let w = theme::text_width(hdc, text, if font != 0 { font } else { self.theme.fonts.body });
+            ReleaseDC(list, hdc);
+            w
+        }
+    }
+
+    /// 詳細資料檢視：滑鼠下的那一列換了（-1 是不在任何項目上）。懸停由 Stillfeather 自己追蹤，滑鼠沒按著時的
+    /// 移動不交給清單（list_subclass）：清單自己換懸停項目時，Stillfeather 是作用中的視窗的話，會先直接在畫面上
+    /// 畫一格只有系統懸停底色、沒有文字的列，再等之後重畫才補上，看起來那一列就閃一下（錄影逐格看得到）。
+    /// 這裡只把新舊兩列標成要重畫，懸停底色的淡入淡出照常由 list_fx 畫。
+    pub(super) fn set_list_hot(&mut self, side: Side, row: i32) {
+        let si = side.index();
+        let new = (row >= 0).then_some(row as usize);
+        if self.list_hot[si] == new {
+            return;
+        }
+        let old = std::mem::replace(&mut self.list_hot[si], new);
+        let list = self.lists[si];
+        for r in [old, new].into_iter().flatten() {
+            let mut rc = RECT { left: LVIR_BOUNDS, ..Default::default() };
+            if send(list, LVM_GETITEMRECT, r, &mut rc as *mut RECT as LPARAM) != 0 {
+                unsafe {
+                    InvalidateRect(list, &rc, 0);
+                }
+            }
+        }
+    }
+
+    /// 依目前的滑鼠位置重新判斷懸停的那一列（捲動、內容換了之後：滑鼠沒動，底下的項目卻換了）
+    pub(super) fn refresh_list_hot(&mut self, side: Side) {
+        if self.view[side.index()] != ViewMode::Details {
+            self.list_hot[side.index()] = None;
+            return;
+        }
+        let list = self.lists[side.index()];
+        let mut pt = POINT::default();
+        let row = unsafe {
+            GetCursorPos(&mut pt);
+            if WindowFromPoint(pt) != list {
+                -1
+            } else {
+                ScreenToClient(list, &mut pt);
+                self.hover_row(side, pt)
+            }
+        };
+        self.set_list_hot(side, row);
+    }
+
+    fn show_location_tip(&mut self, side: Side, row: usize, col: usize, text: &str, cell: RECT) {
         let list = self.lists[side.index()];
         let mut buf = wide(text);
         let info = TOOLINFOW {
@@ -1481,7 +1791,7 @@ impl App {
             send(self.loc_tip, TTM_TRACKPOSITION, 0, ((at.y as u32 & 0xFFFF) << 16 | (at.x as u32 & 0xFFFF)) as LPARAM);
             send_ptr(self.loc_tip, TTM_TRACKACTIVATE, 1, &info);
         }
-        self.loc_tip_at = Some((side, row));
+        self.loc_tip_at = Some((side, row, col));
     }
 
     /// 收起所在位置的提示
@@ -1804,6 +2114,11 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 a.hide_location_tip();
                 a.cancel_hover();
                 a.activate(side);
+                // 清單空著時中間的「清除篩選」
+                if msg == WM_LBUTTONDOWN && a.empty_clear_hit(side, lparam) {
+                    a.clear_filters();
+                    return 0;
+                }
                 // 詳細資料檢視按在空白處（項目旁邊、最後一列下面）：框選、點一下取消選取、右鍵是空白處的選單（見 marquee.rs）
                 if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && a.marquee_press(side, wparam, lparam) {
                     return 0;
@@ -1827,7 +2142,15 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 if a.marquee_move(side, lparam) {
                     return 0;
                 }
-                a.on_list_mouse_move(side, lparam)
+                a.on_list_mouse_move(side, lparam);
+                // 詳細資料檢視：懸停自己追蹤，滑鼠沒按著時的移動不交給清單（見 set_list_hot）。
+                // 按著時照常交給清單（拖曳等）
+                if a.view[side.index()] == ViewMode::Details && wparam as u32 & (MK_LBUTTON | MK_RBUTTON | 0x10 /* MK_MBUTTON */) == 0 {
+                    let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+                    let row = a.hover_row(side, pt);
+                    a.set_list_hot(side, row);
+                    return 0;
+                }
             }
             WM_LBUTTONUP => {
                 if a.marquee_release(side) {
@@ -1839,7 +2162,21 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 a.marquee_tick(side);
                 return 0;
             }
-            WM_MOUSELEAVE => a.on_list_mouse_leave(side),
+            WM_MOUSELEAVE => {
+                a.on_list_mouse_leave(side);
+                a.set_list_hot(side, -1);
+            }
+            // 「清除篩選」按鈕上是手形游標
+            WM_SETCURSOR if wparam as HWND == hwnd => {
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt);
+                ScreenToClient(hwnd, &mut pt);
+                let at = ((pt.y as u32 & 0xFFFF) << 16 | (pt.x as u32 & 0xFFFF)) as LPARAM;
+                if a.empty_clear_hit(side, at) {
+                    SetCursor(load_cursor(IDC_HAND));
+                    return 1;
+                }
+            }
             WM_SETFOCUS => a.activate(side),
             WM_NOTIFY => {
                 // 欄位標題文字顏色跟隨主題（深色時預設是黑字）。
@@ -1851,7 +2188,50 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             _ => {}
         }
     }
-    (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
+    let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+    // 捲動後滑鼠下的項目換了（滑鼠沒動）：重新判斷懸停的那一列
+    if matches!(msg, WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN) {
+        if let Some(a) = app::app_opt() {
+            a.refresh_list_hot(side);
+        }
+    }
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_PAINT | WM_TIMER | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_KEYDOWN | WM_SETFOCUS | WM_KILLFOCUS) {
+        stop_list_animations(hwnd);
+    }
+    result
+}
+
+thread_local! {
+    /// 檢查清單有沒有在播放系統轉場動畫用的記憶體 DC（建立一次就一直用）
+    static PROBE_DC: std::cell::Cell<HDC> = const { std::cell::Cell::new(0) };
+    /// 正在停轉場、重畫（重畫時又會收到 WM_PAINT，不再檢查一次，免得一直重畫下去）
+    static STOPPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 清單主題自己的懸停、選取轉場（例如滑鼠離開一列時的淡出）一開始就停掉，並立刻照常重畫。
+/// Stillfeather 是作用中的視窗時，系統會播放這些轉場：第一格只畫一條底色、沒有文字（項目的文字與
+/// Stillfeather 自己的選取、懸停底色要等轉場結束才畫回來），看起來就是那一列閃一下。懸停與選取的
+/// 淡入淡出本來就由 Stillfeather 自己畫（list_fx），系統的轉場用不到。
+/// 在可能開始轉場的訊息（滑鼠、按鍵、焦點、重畫、計時器）處理完之後檢查；重畫是同步的，閃的那一格
+/// 來不及顯示到畫面上。
+unsafe fn stop_list_animations(list: HWND) {
+    let probe = PROBE_DC.with(|c| {
+        if c.get() == 0 {
+            c.set(CreateCompatibleDC(0));
+        }
+        c.get()
+    });
+    if probe == 0 || STOPPING.with(|f| f.get()) {
+        return;
+    }
+    // 有動畫在播放時才傳回 TRUE（畫進這個看不到的 DC，不影響畫面）
+    if BufferedPaintRenderAnimation(list, probe) != 0 {
+        BufferedPaintStopAllAnimations(list);
+        STOPPING.with(|f| f.set(true));
+        InvalidateRect(list, std::ptr::null(), 0);
+        UpdateWindow(list);
+        STOPPING.with(|f| f.set(false));
+    }
 }
 
 /// 右鍵選單的「在這裡開啟 PowerShell 視窗」（和檔案總管的同名項目相同；資料夾樹的選單也用）
@@ -1900,8 +2280,14 @@ mod tests {
     fn standard_layout_leaves_blank_space() {
         // 100%、1280×720 視窗的清單寬度：所在位置欄窄一點，右邊留約 1/6 的空白
         assert_eq!(widths(945, true, 100), [292, 78, 118, 140, 160]);
-        assert_eq!(widths(945, false, 100), [292, 78, 118, 140, 160]);
+        // 一般資料夾不顯示所在位置（每一列都一樣），空出來的給名稱欄
+        let w = widths(945, false, 100);
+        assert_eq!(w[4], 0);
+        assert!(w[0] > 292, "{w:?}");
         assert_eq!(widths(700, false, 100), [248, 78, 118, 140, 0]);
+        for avail in (300..3000).step_by(61) {
+            assert_eq!(widths(avail, false, 100)[4], 0, "{avail}");
+        }
         // 夠寬時右邊一定留下至少 1/6 的空白，可以點空白處取消選取、框選
         for pct in [100, 115, 130, 150] {
             for avail in (800..2400).step_by(53) {

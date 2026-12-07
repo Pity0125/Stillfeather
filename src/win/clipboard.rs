@@ -1,4 +1,5 @@
-//! 剪貼簿：檔案清單（CF_HDROP + Preferred DropEffect，與檔案總管互通）與純文字。
+//! 剪貼簿：檔案清單（CF_HDROP + Preferred DropEffect，與檔案總管互通）與純文字；
+//! 沒有檔案時可以貼成檔案的圖片與文字（見 [`content`]）。
 
 use super::sys::*;
 use super::util::*;
@@ -138,4 +139,94 @@ pub fn get_files(owner: HWND) -> Result<Option<(Vec<String>, bool)>, String> {
         }
         Ok(Some((files, moving)))
     }
+}
+
+const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
+/// 單一張圖最多讀多大（32768×32768 的上限之內也可能很大；超過就不貼）
+const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
+/// 文字最多讀多少（UTF-16 字元）
+const MAX_TEXT_CHARS: usize = 64 * 1024 * 1024;
+
+/// 「PNG」格式（截圖工具、瀏覽器、小畫家複製圖片時放的；有透明度，直接存就是 PNG 檔）
+fn png_format() -> u32 {
+    let name = wide("PNG");
+    unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+}
+
+fn available(format: u32) -> bool {
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) } != 0
+}
+
+/// 剪貼簿裡可以貼成檔案的內容
+pub enum Content {
+    /// PNG 檔的內容（直接寫入）
+    Png(Vec<u8>),
+    /// 裝置無關點陣圖（CF_DIB／CF_DIBV5：資訊標頭加像素；要用 WIC 編碼成 PNG）
+    Dib(Vec<u8>),
+    Text(String),
+}
+
+/// 剪貼簿有沒有可以貼成檔案的圖片或文字（「貼上」按鈕能不能按；不開啟剪貼簿，很快）
+pub fn has_content() -> bool {
+    available(png_format()) || available(CF_DIBV5) || available(CF_DIB) || available(CF_UNICODETEXT)
+}
+
+/// 剪貼簿裡會貼成哪一種：有 PNG 就是圖片；只有點陣圖時，同時有文字就當文字（Word、Excel 複製文字或儲存格時
+/// 也會附上一張點陣圖，那時要的是文字），沒有文字才是圖片（按 PrtScn 的截圖）。
+fn prefers_image() -> bool {
+    available(png_format()) || ((available(CF_DIBV5) || available(CF_DIB)) && !available(CF_UNICODETEXT))
+}
+
+unsafe fn global_bytes(h: HANDLE, limit: usize) -> Option<Vec<u8>> {
+    if h == 0 {
+        return None;
+    }
+    let size = GlobalSize(h);
+    if size == 0 || size > limit {
+        return None;
+    }
+    let p = GlobalLock(h) as *const u8;
+    if p.is_null() {
+        return None;
+    }
+    let v = std::slice::from_raw_parts(p, size).to_vec();
+    GlobalUnlock(h);
+    Some(v)
+}
+
+/// 讀出剪貼簿裡可以貼成檔案的內容（沒有時是 None）
+pub fn content(owner: HWND) -> Result<Option<Content>, String> {
+    if !has_content() {
+        return Ok(None);
+    }
+    let image = prefers_image();
+    let _cb = Clipboard::open(owner)?;
+    unsafe {
+        if image {
+            let png = png_format();
+            if available(png) {
+                if let Some(bytes) = global_bytes(GetClipboardData(png), MAX_IMAGE_BYTES).filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
+                    return Ok(Some(Content::Png(bytes)));
+                }
+            }
+            for format in [CF_DIBV5, CF_DIB] {
+                if available(format) {
+                    if let Some(bytes) = global_bytes(GetClipboardData(format), MAX_IMAGE_BYTES) {
+                        return Ok(Some(Content::Dib(bytes)));
+                    }
+                }
+            }
+        }
+        if available(CF_UNICODETEXT) {
+            if let Some(bytes) = global_bytes(GetClipboardData(CF_UNICODETEXT), MAX_TEXT_CHARS * 2) {
+                let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|u| *u != 0).collect();
+                let text = String::from_utf16_lossy(&units);
+                if !text.trim().is_empty() {
+                    return Ok(Some(Content::Text(text)));
+                }
+            }
+        }
+    }
+    Ok(None)
 }

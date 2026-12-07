@@ -9,6 +9,18 @@
 pub const WIN_E_ARG: &str = "--win-e";
 /// 使用者的選擇（`install::APP_KEY` 底下的值）："1" 開、"0" 關；沒有這個值表示沒選過，預設開啟
 pub const CHOICE_VALUE: &str = "WinEHook";
+/// 桌面與檔案總管的「檔案使用中」也用 Stillfeather 說明是哪個程式（同一個背景程序，見 `src/win/inuse.rs`）：
+/// 使用者的選擇，"1" 開、"0" 關；沒有這個值表示沒選過，預設開啟
+pub const IN_USE_CHOICE_VALUE: &str = "ExplorerInUse";
+/// 背景程序看到檔案總管的「檔案使用中」對話方塊時，啟動 `Stillfeather.exe --in-use=<視窗代碼>` 在它上面補充說明
+pub const IN_USE_ARG: &str = "--in-use=";
+
+/// 檔案總管「檔案使用中」「資料夾使用中」對話方塊的標題（繁體中文與英文的 Windows）
+pub fn is_in_use_title(title: &str) -> bool {
+    let t = title.trim();
+    ["檔案使用中", "資料夾使用中", "File In Use", "Folder In Use"].iter().any(|x| t.eq_ignore_ascii_case(x))
+}
+
 /// 登入時啟動：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 底下的值名稱
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_VALUE: &str = "Stillfeather";
@@ -113,6 +125,15 @@ impl WinE {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_use_titles() {
+        assert!(is_in_use_title("檔案使用中"));
+        assert!(is_in_use_title(" File in use "));
+        assert!(is_in_use_title("資料夾使用中"));
+        assert!(!is_in_use_title("取代或略過檔案"));
+        assert!(!is_in_use_title("檔案使用中的說明"));
+    }
 
     fn e(down: bool, time: u32, win: bool) -> KeyEvent {
         KeyEvent { vk: VK_E, down, time, win, ..Default::default() }

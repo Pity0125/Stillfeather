@@ -1593,6 +1593,10 @@ extern "system" {
     pub fn AllowSetForegroundWindow(pid: u32) -> BOOL;
     pub fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     pub fn GetForegroundWindow() -> HWND;
+    pub fn BringWindowToTop(hwnd: HWND) -> BOOL;
+    pub fn AddClipboardFormatListener(hwnd: HWND) -> BOOL;
+    pub fn RemoveClipboardFormatListener(hwnd: HWND) -> BOOL;
+    pub fn AttachThreadInput(attach: u32, to: u32, on: BOOL) -> BOOL;
     pub fn GetActiveWindow() -> HWND;
     pub fn EnumThreadWindows(thread: u32, func: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, lparam: LPARAM) -> BOOL;
     pub fn WindowFromPoint(pt: POINT) -> HWND;
@@ -1751,6 +1755,8 @@ extern "system" {
 #[cfg_attr(windows, link(name = "uxtheme", kind = "raw-dylib"))]
 extern "system" {
     pub fn SetWindowTheme(hwnd: HWND, app: *const u16, idlist: *const u16) -> HRESULT;
+    pub fn BufferedPaintRenderAnimation(hwnd: HWND, hdc: HDC) -> BOOL;
+    pub fn BufferedPaintStopAllAnimations(hwnd: HWND) -> HRESULT;
 }
 
 #[cfg_attr(windows, link(name = "dwmapi", kind = "raw-dylib"))]

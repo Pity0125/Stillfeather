@@ -564,6 +564,8 @@ impl App {
                             Some((name, header)) => Zone::BookmarkGroup { name, item: header },
                             None => Zone::None,
                         },
+                        // 最近使用的檔案不是資料夾，不能放東西進去
+                        NodeKind::Recent => Zone::None,
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }

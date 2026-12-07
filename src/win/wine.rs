@@ -1,4 +1,6 @@
 //! 背景攔截 Win+E（`Stillfeather.exe --win-e`）。為什麼需要、按鍵怎麼判斷，見 `feather_core::wine`。
+//! 同一個背景程序也看檔案總管有沒有跳出「檔案使用中」，有的話在上面補充說明是哪個程式（見 inuse.rs）；
+//! 兩個功能各自可以關掉，都關掉時背景程序結束。
 //!
 //! - 沒有視窗（只有一個訊息視窗），同一使用者、同一工作階段只執行一份（互斥鎖）。
 //! - 低階鍵盤攔截（WH_KEYBOARD_LL）掛在這個執行緒：攔截程序只做判斷、送出遮罩鍵，開啟 Stillfeather 交給另一個執行緒，
@@ -17,11 +19,15 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 /// 攔截到 Win+E：開啟 Stillfeather
 const WM_OPEN: u32 = WM_APP + 1;
+/// 主程式改了設定：馬上重新看要開哪些功能（不必等每分鐘的檢查）
+const WM_RECHECK: u32 = WM_APP + 2;
 const TIMER_CHECK: usize = 1;
 const CHECK_MS: u32 = 60 * 1000;
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
+/// 看檔案總管對話方塊的 WinEvent 攔截（見 inuse::start_watch）
+static WATCH: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static KEYS: RefCell<WinE> = RefCell::new(WinE::default());
@@ -89,7 +95,7 @@ unsafe fn message_loop(user: &str) -> i32 {
         return 1;
     }
     WINDOW.store(hwnd, Ordering::Relaxed);
-    if !hook() {
+    if !sync_features() {
         DestroyWindow(hwnd);
         return 1;
     }
@@ -102,7 +108,33 @@ unsafe fn message_loop(user: &str) -> i32 {
     if old != 0 {
         UnhookWindowsHookEx(old);
     }
+    super::inuse::stop_watch(WATCH.swap(0, Ordering::Relaxed));
     0
+}
+
+/// 依使用者的選擇開、關兩個功能：攔截 Win+E（開著時每次都重新掛上，見 hook）、看檔案總管的「檔案使用中」。
+/// 回傳是否至少有一個在作用
+unsafe fn sync_features() -> bool {
+    let keys = if shellreg::win_e_choice() {
+        hook()
+    } else {
+        let old = HOOK.swap(0, Ordering::Relaxed);
+        if old != 0 {
+            UnhookWindowsHookEx(old);
+        }
+        false
+    };
+    let watch = WATCH.load(Ordering::Relaxed);
+    let watching = if shellreg::in_use_choice() {
+        if watch == 0 {
+            WATCH.store(super::inuse::start_watch(), Ordering::Relaxed);
+        }
+        WATCH.load(Ordering::Relaxed) != 0
+    } else {
+        super::inuse::stop_watch(WATCH.swap(0, Ordering::Relaxed));
+        false
+    };
+    keys || watching
 }
 
 /// 掛上（或重新掛上）鍵盤攔截：先掛新的再拿掉舊的，中間不會漏掉按鍵
@@ -125,14 +157,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             std::thread::spawn(open_stillfeather);
             0
         }
-        WM_TIMER if wparam == TIMER_CHECK => {
-            // 選項關掉、預設檔案總管換成別的程式（或另一份 Stillfeather）：結束
-            if !should_run() {
+        WM_TIMER | WM_RECHECK if msg == WM_RECHECK || wparam == TIMER_CHECK => {
+            // 選項都關掉、預設檔案總管換成別的程式（或另一份 Stillfeather）：結束。
+            // Windows 在鍵盤攔截逾時後會悄悄拿掉它（不會通知）：每次檢查都重新掛上，失效最多一分鐘。
+            // 重掛幾乎沒有成本：先掛新的再拿掉舊的，失敗時舊的仍在
+            if !should_run() || !sync_features() {
                 DestroyWindow(hwnd);
-            } else {
-                // Windows 在攔截逾時後會悄悄拿掉它（不會通知）：每次檢查都重新掛上，失效最多一分鐘。
-                // 重掛幾乎沒有成本：先掛新的再拿掉舊的，失敗時舊的仍在
-                hook();
             }
             0
         }
@@ -237,6 +267,10 @@ pub fn maintain() {
         Some(exe) => {
             if hwnd != 0 {
                 if running_exe(hwnd).is_none_or(|p| install::same_path(&p, &exe)) {
+                    // 已經在執行：請它照新的選擇開、關功能
+                    unsafe {
+                        PostMessageW(hwnd, WM_RECHECK, 0, 0);
+                    }
                     return;
                 }
                 shellreg::stop_win_e(2000);

@@ -6,7 +6,8 @@
 //! Ctrl+C 複製對話方塊文字（與 MessageBox 相同）。
 //! 開啟與關閉沿用 Windows 視窗原生的淡入縮放動畫。
 //!
-//! 也可以帶輸入欄位（[`Field`]：日期用 Windows 內建的日期挑選器，文字用單行編輯框），以 [`Spec::show_form`] 開啟；
+//! 也可以帶輸入欄位（[`Field`]：日期用 Windows 內建的日期挑選器，文字用單行編輯框，勾選方塊用自繪的 Toggle），
+//! 以 [`Spec::show_form`] 開啟；
 //! 焦點在欄位裡時按鍵交給欄位（Enter 確認、Esc 取消、Tab 切換欄位與按鈕照常）。
 //!
 //! 文字與版面跟著「文字大小」放大（同設定視窗）：依比例建立自己的字型（[`DlgFonts`]），所有尺寸以
@@ -66,13 +67,19 @@ pub enum Field {
     Date { label: String, value: Option<Ymd>, optional: bool },
     /// 一行文字；`cue` 是空著時顯示的淡色提示
     Text { label: String, value: String, cue: String },
+    /// 勾選方塊（佔滿一整列，文字在方塊右邊）；`enabled` 為 false 時灰色、不能改
+    Check { label: String, checked: bool, enabled: bool },
 }
 
 impl Field {
     fn label(&self) -> &str {
         match self {
-            Field::Date { label, .. } | Field::Text { label, .. } => label,
+            Field::Date { label, .. } | Field::Text { label, .. } | Field::Check { label, .. } => label,
         }
+    }
+
+    fn is_check(&self) -> bool {
+        matches!(self, Field::Check { .. })
     }
 }
 
@@ -81,6 +88,7 @@ impl Field {
 pub enum FieldValue {
     Date(Option<Ymd>),
     Text(String),
+    Check(bool),
 }
 
 /// 對話方塊內容。以 `Spec::new` 建立後串接設定，最後呼叫 `show`。
@@ -97,6 +105,8 @@ pub struct Spec {
     width: i32,
     /// 開啟時焦點所在的按鈕 id（None：主要按鈕）
     focus: Option<i32>,
+    /// 開著時不停用擁有者（擁有者是別的程式的視窗時：這個程式萬一當掉，那個視窗也不會一直不能按）
+    keep_owner_enabled: bool,
 }
 
 impl Spec {
@@ -113,6 +123,7 @@ impl Spec {
             cancel: 1,
             width: 440,
             focus: None,
+            keep_owner_enabled: false,
         }
     }
 
@@ -148,6 +159,12 @@ impl Spec {
     pub fn buttons(mut self, buttons: Vec<Button>, cancel: i32) -> Spec {
         self.buttons = buttons;
         self.cancel = cancel;
+        self
+    }
+
+    /// 開著時不停用擁有者（擁有者是別的程式的視窗時用）
+    pub fn keep_owner_enabled(mut self) -> Spec {
+        self.keep_owner_enabled = true;
         self
     }
 
@@ -316,7 +333,12 @@ fn compute_layout(spec: &Spec, f: &DlgFonts, hdc: HDC) -> Layout {
     let s = |v: i32| f.k(v);
     let pad = s(26);
     let icon_d = s(44);
-    let width = s(spec.width);
+    // 按鈕放不進一列時先把對話方塊加寬（最多 640），還是放不下才換列（見下面的按鈕）。
+    // 以前按鈕一律從右邊往左排，按鈕多、字長時最左邊的會排到視窗外面看不到。
+    let gap = s(10);
+    let widths: Vec<i32> = spec.buttons.iter().map(|b| (theme::text_width(hdc, &b.label, f.body_bold) + s(44)).max(s(100))).collect();
+    let total: i32 = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
+    let width = (total + pad * 2).clamp(s(spec.width), s(640).max(s(spec.width)));
     let x0 = pad + icon_d + s(16);
     let tw = width - x0 - pad;
     let mut l = Layout { width, icon: RECT::new(pad, pad, icon_d, icon_d), ..Default::default() };
@@ -353,15 +375,23 @@ fn compute_layout(spec: &Spec, f: &DlgFonts, hdc: HDC) -> Layout {
     }
     if !spec.fields.is_empty() {
         y += s(16);
-        let label_w = (spec.fields.iter().map(|fd| theme::text_width(hdc, fd.label(), f.body)).max().unwrap_or(0) + s(14)).min(tw / 2);
+        let label_w = (spec.fields.iter().filter(|fd| !fd.is_check()).map(|fd| theme::text_width(hdc, fd.label(), f.body)).max().unwrap_or(0) + s(14)).min(tw / 2);
         let row_h = s(42).max(f.line + s(20));
         let frame_h = s(34).max(f.line + s(14));
+        let check_h = s(34).max(f.line + s(12));
         for fd in &spec.fields {
+            if fd.is_check() {
+                // 勾選方塊佔滿一整列（往左多一點，方塊和上面的文字對齊）
+                let r = RECT { left: x0 - s(6), top: y, right: x0 + tw, bottom: y + check_h };
+                l.fields.push((RECT { left: x0, top: y, right: x0, bottom: y + check_h }, r, r));
+                y += check_h;
+                continue;
+            }
             let label = RECT { left: x0, top: y, right: x0 + label_w, bottom: y + row_h };
             let frame = RECT { left: x0 + label_w, top: y + (row_h - frame_h) / 2, right: x0 + tw, bottom: y + (row_h - frame_h) / 2 + frame_h };
             let control = match fd {
-                // 日期挑選器自己有框線，填滿外框
-                Field::Date { .. } => frame,
+                // 日期挑選器自己有框線，填滿外框（勾選方塊在上面另外排，不會到這裡）
+                Field::Date { .. } | Field::Check { .. } => frame,
                 // 編輯框沒有框線：放在外框裡、垂直置中，框線由這裡畫
                 Field::Text { .. } => {
                     let eh = f.line + s(2);
@@ -381,16 +411,41 @@ fn compute_layout(spec: &Spec, f: &DlgFonts, hdc: HDC) -> Layout {
     y = y.max(pad + icon_d);
     y += s(28);
     let bh = s(36);
-    let widths: Vec<i32> = spec.buttons.iter().map(|b| (theme::text_width(hdc, &b.label, f.body_bold) + s(44)).max(s(100))).collect();
-    let gap = s(10);
-    let total: i32 = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
-    let mut x = width - pad - total;
-    for w in widths {
-        l.buttons.push(RECT::new(x, y, w, bh));
-        x += w + gap;
+    let rows = button_rows(&widths, width - pad * 2, gap);
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            y += bh + gap;
+        }
+        // 每一列靠右；太寬的單一按鈕縮到可用寬度
+        let ws: Vec<i32> = row.clone().map(|i| widths[i].min(width - pad * 2)).collect();
+        let row_total: i32 = ws.iter().sum::<i32>() + gap * (ws.len() as i32 - 1).max(0);
+        let mut x = width - pad - row_total;
+        for w in ws {
+            l.buttons.push(RECT::new(x, y, w, bh));
+            x += w + gap;
+        }
     }
     l.height = y + bh + s(22);
     l
+}
+
+/// 把按鈕分成幾列（每列是按鈕的索引範圍，依原本的順序）：從最後一個往前放，放不下就換到上面一列，
+/// 所以最後的按鈕（通常是主要按鈕與取消）一定在最下面一列。
+fn button_rows(widths: &[i32], avail: i32, gap: i32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut end = widths.len();
+    while end > 0 {
+        let mut start = end - 1;
+        let mut used = widths[start];
+        while start > 0 && used + gap + widths[start - 1] <= avail {
+            start -= 1;
+            used += gap + widths[start];
+        }
+        rows.push(start..end);
+        end = start;
+    }
+    rows.reverse();
+    rows
 }
 
 unsafe fn state<'a>(hwnd: HWND) -> Option<&'a mut State> {
@@ -406,6 +461,14 @@ unsafe fn create_field(dlg: HWND, i: usize, field: &Field, r: RECT, fonts: &DlgF
     let (class, style) = match field {
         Field::Date { optional, .. } => (DATETIMEPICK_CLASS, DTS_SHORTDATEFORMAT | if *optional { DTS_SHOWNONE } else { 0 }),
         Field::Text { .. } => ("Edit", ES_AUTOHSCROLL),
+        Field::Check { label, checked, enabled } => {
+            let h = controls::create(dlg, FIRST_FIELD_ID + i as u16, Kind::Toggle, label, Surface::Card, true);
+            controls::set_fonts(h, fonts.body, fonts.body_bold);
+            controls::set_checked(h, *checked);
+            controls::set_enabled(h, *enabled);
+            move_window(h, r);
+            return h;
+        }
     };
     let class = wide(class);
     let h = CreateWindowExW(
@@ -446,6 +509,7 @@ unsafe fn create_field(dlg: HWND, i: usize, field: &Field, r: RECT, fonts: &DlgF
                 SendMessageW(h, EM_SETCUEBANNER, 1, w.as_ptr() as LPARAM);
             }
         }
+        Field::Check { .. } => {}
     }
     h
 }
@@ -462,6 +526,7 @@ unsafe fn field_value(field: &Field, h: HWND) -> FieldValue {
             FieldValue::Date(if r as usize == GDT_VALID { Ymd::new(st.wYear as i32, st.wMonth as u32, st.wDay as u32) } else { None })
         }
         Field::Text { value, .. } => FieldValue::Text(if h == 0 { value.clone() } else { window_text(h) }),
+        Field::Check { checked, .. } => FieldValue::Check(if h == 0 { *checked } else { controls::is_checked(h) }),
     }
 }
 
@@ -571,11 +636,12 @@ fn show(owner: HWND, spec: Spec) -> (i32, Vec<FieldValue>) {
             .unwrap_or(0);
         let mut pop = Tween::new(0.0).with_ease(Ease::OutBack);
         pop.retarget(1.0, anim::now(), anim::dur(POP_MS));
-        let first_input = inputs.iter().copied().find(|h| *h != 0);
+        // 指定了焦點按鈕時焦點在按鈕上（例如「重試」），否則在第一個欄位
+        let first_input = inputs.iter().copied().find(|h| *h != 0).filter(|_| spec.focus.is_none());
         let raw = Box::into_raw(Box::new(State { spec, fonts, layout, buttons, inputs, result: cancel, done: false, pop }));
         SetWindowLongPtrW(dlg, GWLP_USERDATA, raw as isize);
 
-        let owner_was_enabled = owner != 0 && IsWindowEnabled(owner) != 0;
+        let owner_was_enabled = owner != 0 && !(*raw).spec.keep_owner_enabled && IsWindowEnabled(owner) != 0;
         if owner_was_enabled {
             EnableWindow(owner, 0);
         }
@@ -816,6 +882,10 @@ unsafe fn paint(hwnd: HWND, st: &State) {
         }
         let focus = GetFocus();
         for (i, ((label, frame, _), field)) in l.fields.iter().zip(&st.spec.fields).enumerate() {
+            // 勾選方塊的文字由方塊自己畫
+            if field.is_check() {
+                continue;
+            }
             theme::draw_text(dc, field.label(), label, f.body, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             if matches!(field, Field::Text { .. }) {
                 let focused = st.inputs.get(i).is_some_and(|h| *h != 0 && *h == focus);
@@ -827,4 +897,19 @@ unsafe fn paint(hwnd: HWND, st: &State) {
         }
     }
     EndPaint(hwnd, &ps);
+}
+
+#[cfg(test)]
+mod button_layout_tests {
+    use super::button_rows;
+
+    #[test]
+    fn rows_fill_from_the_end() {
+        assert_eq!(button_rows(&[100, 100], 400, 10), vec![0..2]);
+        assert_eq!(button_rows(&[200, 160, 100, 100], 400, 10), vec![0..1, 1..4]);
+        assert_eq!(button_rows(&[300, 300, 300], 400, 10), vec![0..1, 1..2, 2..3]);
+        // 單一按鈕比可用寬度還寬：自己一列
+        assert_eq!(button_rows(&[500, 100], 400, 10), vec![0..1, 1..2]);
+        assert!(button_rows(&[], 400, 10).is_empty());
+    }
 }

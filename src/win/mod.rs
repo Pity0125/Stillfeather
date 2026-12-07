@@ -20,6 +20,9 @@ pub mod fs;
 pub mod icons;
 pub mod instance;
 pub mod keylist;
+pub mod inuse;
+pub mod locks;
+pub mod msaa;
 pub mod marquee;
 pub mod media;
 pub mod menu;
@@ -28,6 +31,7 @@ pub mod pane;
 pub mod perf;
 pub mod picker;
 pub mod preview;
+pub mod recent;
 pub mod rescue;
 pub mod settings_dialog;
 pub mod shellmenu;
@@ -43,6 +47,7 @@ pub mod util;
 pub mod viewmenu;
 pub mod thumbs;
 pub mod watch;
+pub mod wic;
 pub mod wine;
 
 use sys::*;
@@ -194,6 +199,10 @@ pub fn entry() -> i32 {
     };
     unsafe {
         (comctl().init_common_controls_ex)(&icc);
+    }
+    // 檔案總管的「檔案使用中」：背景程序看到時啟動這個，在上面補充說明是哪個程式（見 inuse.rs）。不佔用單一實例
+    if let Some(target) = args.first().and_then(|a| a.strip_prefix(feather_core::wine::IN_USE_ARG)) {
+        return inuse::run_helper(target);
     }
     // 選擇器：其他程式要開啟檔案或選擇資料夾時（見 picker.rs）。另一個程序，不佔用單一實例
     if args.first().map(String::as_str) == Some(feather_core::picker::PICK_ARG) {

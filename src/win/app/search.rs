@@ -12,28 +12,145 @@ pub(super) const RECENT_KEY_MARK: LPARAM = 0x5346_5253;
 /// 選單上的搜尋文字最多顯示幾個字
 const RECENT_TITLE_MAX: usize = 60;
 
+/// 搜尋框「範圍 ▾」的三個選項
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ScopeChoice {
+    Here,
+    Subfolders,
+    Computer,
+}
+
+impl ScopeChoice {
+    /// 選單上的文字
+    fn menu_label(self) -> &'static str {
+        match self {
+            ScopeChoice::Here => tr!("只搜這個資料夾", "This folder only"),
+            ScopeChoice::Subfolders => tr!("含子資料夾", "Include subfolders"),
+            ScopeChoice::Computer => tr!("整台電腦", "Whole PC"),
+        }
+    }
+
+    /// 按鈕上的文字（目前的範圍）
+    fn short_label(self) -> &'static str {
+        match self {
+            ScopeChoice::Here => tr!("這個資料夾", "This folder"),
+            ScopeChoice::Subfolders => tr!("含子資料夾", "Subfolders"),
+            ScopeChoice::Computer => tr!("整台電腦", "Whole PC"),
+        }
+    }
+
+    fn glyph(self) -> char {
+        match self {
+            ScopeChoice::Here => glyph::FOLDER,
+            ScopeChoice::Subfolders => glyph::FOLDER_FILL,
+            ScopeChoice::Computer => glyph::MONITOR,
+        }
+    }
+}
+
 impl App {
-    /// 搜尋框空著時的淡色提示跟著範圍變：搜尋整台電腦、在「下載」及子資料夾中、只在「下載」中
+    /// 目前的搜尋範圍。範圍選了整台電腦，或作用中分頁沒有資料夾（例如「本機」）時是整台電腦；
+    /// 共用資料夾清單（\\server）沒辦法搜尋，算成 None。
+    pub(super) fn search_scope(&self) -> Option<ScopeChoice> {
+        let tab = self.active_tab();
+        if self.search_global || tab.is_none_or(|t| t.path.is_empty()) {
+            return Some(ScopeChoice::Computer);
+        }
+        let t = tab?;
+        if paths::unc_server(&t.path).is_some() {
+            return None;
+        }
+        Some(if t.recursive { ScopeChoice::Subfolders } else { ScopeChoice::Here })
+    }
+
+    /// 搜尋框空著時的淡色提示跟著範圍變：搜尋整台電腦、在「下載」及子資料夾中、只在「下載」中。
+    /// 搜尋框裡的「範圍 ▾」按鈕也在這裡跟著換文字與圖示。
     pub(in crate::win) fn sync_search_cue(&mut self) {
-        let cue = if self.search_global {
-            tr!("搜尋整台電腦…", "Search the whole PC…").to_string()
-        } else {
-            match self.active_tab() {
-                Some(t) if !t.path.is_empty() && paths::unc_server(&t.path).is_none() => {
-                    let name = paths::tab_title(&t.path);
-                    if t.recursive {
-                        trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…")
-                    } else {
-                        trf!("只在「{name}」中搜尋…", "Search only in “{name}”…")
-                    }
-                }
-                _ => tr!("搜尋檔名…", "Search file names…").to_string(),
-            }
+        let scope = self.search_scope();
+        let name = self.active_tab().map(|t| paths::tab_title(&t.path)).unwrap_or_default();
+        let cue = match scope {
+            Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…").to_string(),
+            Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…"),
+            Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…"),
+            None => tr!("搜尋檔名…", "Search file names…").to_string(),
         };
         if cue != self.search_cue {
             let w = wide(&cue);
             send_ptr(self.query, EM_SETCUEBANNER, 1, w.as_ptr());
             self.search_cue = cue;
+        }
+        let choice = scope.unwrap_or(ScopeChoice::Subfolders);
+        let label = choice.short_label();
+        if window_text(self.scope_btn) != label {
+            set_window_text(self.scope_btn, label);
+            invalidate(self.scope_btn);
+            // 文字長短不同，按鈕跟著變寬變窄
+            if self.layout.top_row.width() > 0 {
+                self.place_top_row();
+            }
+        }
+        controls::set_menu_glyph(self.scope_btn, choice.glyph());
+    }
+
+    /// 「範圍 ▾」按鈕的寬度：圖示、目前範圍的文字、箭頭
+    pub(super) fn scope_button_width(&self) -> i32 {
+        let label = window_text(self.scope_btn);
+        let tw = unsafe {
+            let hdc = GetDC(self.hwnd);
+            let w = theme::text_width(hdc, &label, self.theme.fonts.ui);
+            ReleaseDC(self.hwnd, hdc);
+            w
+        };
+        self.s(22) + tw + self.s(18) + self.s(24)
+    }
+
+    /// 搜尋框裡的「範圍 ▾」：只搜這個資料夾、含子資料夾、整台電腦（原本分在搜尋框的「全域搜尋」與篩選籤列的
+    /// 「含子資料夾」，集中到這裡）。已經有搜尋結果（或正在搜尋）時用新的範圍重新搜尋。
+    pub(super) fn scope_menu(&mut self) {
+        self.hide_preview();
+        let current = self.search_scope();
+        // 沒有資料夾（本機、共用資料夾清單）時只能搜整台電腦
+        let folder = self.active_tab().is_some_and(|t| !t.path.is_empty() && paths::unc_server(&t.path).is_none());
+        let item = |c: ScopeChoice, id: u16| menu::Item::Command {
+            id,
+            text: c.menu_label(),
+            glyph: Some(c.glyph()),
+            mark: menu::Mark::Radio,
+            on: current == Some(c),
+            enabled: folder || c == ScopeChoice::Computer,
+        };
+        let items = [
+            item(ScopeChoice::Here, id::SCOPE_HERE),
+            item(ScopeChoice::Subfolders, id::SCOPE_SUBFOLDERS),
+            item(ScopeChoice::Computer, id::SCOPE_COMPUTER),
+        ];
+        let Some(cmd) = menu::drop_down(self.hwnd, self.scope_btn, &items) else { return };
+        let choice = match cmd {
+            id::SCOPE_HERE => ScopeChoice::Here,
+            id::SCOPE_SUBFOLDERS => ScopeChoice::Subfolders,
+            id::SCOPE_COMPUTER => ScopeChoice::Computer,
+            _ => return,
+        };
+        self.set_search_scope(choice);
+    }
+
+    fn set_search_scope(&mut self, choice: ScopeChoice) {
+        let before = self.search_scope();
+        self.search_global = choice == ScopeChoice::Computer;
+        if choice != ScopeChoice::Computer {
+            if let Some(t) = self.active_tab_mut() {
+                t.recursive = choice == ScopeChoice::Subfolders;
+            }
+        }
+        // 已經有搜尋（或正在搜尋）就用新的範圍重新搜尋（最近使用的檔案不是搜尋）
+        let rerun = before != Some(choice)
+            && self.active_tab().is_some_and(|t| (t.search_mode || t.searching) && !t.recent && (!window_text(self.query).trim().is_empty() || t.has_chip_conditions()));
+        if rerun {
+            self.start_search();
+        }
+        self.update_chrome();
+        unsafe {
+            SetFocus(self.query);
         }
     }
 
@@ -132,7 +249,6 @@ impl App {
             t.query = r.text.clone();
         }
         self.search_global = r.global;
-        controls::set_checked(self.global_btn, r.global);
         self.suppress_query_change = true;
         set_window_text(self.query, &r.text);
         self.suppress_query_change = false;
@@ -160,9 +276,6 @@ impl App {
             }
         }
         self.place_top_row();
-        // 「搜尋含子資料夾」跟著搜尋框出現、收起
-        invalidate(self.chips);
-        self.sync_action_labels();
     }
 
     /// 依目前狀態展開或收合搜尋。
@@ -191,7 +304,8 @@ impl App {
     pub(super) fn start_search(&mut self) {
         let id = self.active_tab_id();
         let text = window_text(self.query);
-        let global = self.search_global;
+        // 沒有資料夾（例如「本機」）時搜尋整台電腦
+        let global = self.search_scope() == Some(ScopeChoice::Computer);
         if !global {
             let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
             if self.refuse_share_list(&here) {
@@ -239,6 +353,7 @@ impl App {
         };
         let filter = Filter::new(&query, query_time(&query)).with_taken(query_taken(&query)).and(baked.size, baked.time);
         let recursive = tab.recursive;
+        tab.recent = false;
         tab.query = text;
         tab.search_global = global;
         let (generation, cancel) = tab.begin_work();
@@ -287,6 +402,87 @@ impl App {
             }
         }
         self.remember_search(id, rerun);
+        self.update_chrome();
+    }
+
+    /// 「最近使用的檔案」（側欄常用位置的第一項）：在這個分頁顯示 Windows 的最近清單裡還在的檔案（見 recent.rs），
+    /// 用搜尋結果的清單（有「所在位置」欄，依使用時間由新到舊；離開時回到原本的資料夾）。在背景讀，讀好時 on_recent。
+    pub(in crate::win) fn show_recent(&mut self, id: TabId) {
+        let active = self.active_tab_id() == id;
+        let Some(tab) = self.tabs.get_mut(&id) else { return };
+        let (generation, cancel) = tab.begin_work();
+        tab.work_started = Some(std::time::Instant::now());
+        tab.loading = false;
+        tab.searching = true;
+        if !tab.search_mode {
+            tab.saved_sort = Some((tab.sort_col, tab.desc));
+        }
+        tab.sort_col = sorting::COL_RELEVANCE;
+        tab.desc = false;
+        tab.search_mode = true;
+        tab.recent = true;
+        tab.search_global = true;
+        tab.query.clear();
+        tab.filter = Category::All;
+        tab.date = None;
+        tab.size = None;
+        tab.entries.clear();
+        tab.scores.clear();
+        tab.scorer = None;
+        tab.baked = Baked::default();
+        tab.truncated = false;
+        tab.refilter();
+        tab.resummarize();
+        tab.view = ViewState::default();
+        tab.status = tr!("正在讀取最近使用的檔案…", "Reading recent files…").into();
+        std::thread::spawn(move || {
+            unsafe {
+                CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            }
+            let entries = crate::win::recent::recent_files(&cancel);
+            unsafe {
+                CoUninitialize();
+            }
+            post(WorkerMsg::Recent { tab: id, generation, entries });
+        });
+        if active {
+            set_window_text(self.query, "");
+        }
+        self.hide_preview();
+        if let Some(side) = self.ws.side_of(id) {
+            if self.bound[side.index()] == Some(id) {
+                self.refresh_list(side, true);
+            }
+        }
+        self.update_chrome();
+    }
+
+    /// 最近使用的檔案讀好了：由新到舊（「使用時間」排序的分數就是順序）
+    pub(super) fn on_recent(&mut self, id: TabId, generation: u64, entries: Vec<Entry>) {
+        let folders_on_top = self.settings.folders_on_top;
+        let Some(tab) = self.tabs.get_mut(&id) else { return };
+        if tab.generation != generation || !tab.recent {
+            return;
+        }
+        tab.searching = false;
+        tab.work_started = None;
+        let n = entries.len();
+        tab.scores = (0..n as u32).collect();
+        tab.entries = entries;
+        tab.resort(folders_on_top);
+        tab.refilter();
+        tab.resummarize();
+        tab.status = if n == 0 {
+            tr!("Windows 的最近清單裡沒有還在的檔案", "There are no existing files in Windows' recent list").into()
+        } else {
+            trn!(n; "{} 個檔案 · Windows 的最近清單（所有程式開過的檔案）", "{} file · Windows' recent list (files opened in any program)", "{} files · Windows' recent list (files opened in any program)", group_digits(n as u64))
+        };
+        if let Some(side) = self.ws.side_of(id) {
+            if self.bound[side.index()] == Some(id) {
+                self.refresh_list(side, true);
+                self.fit_columns(side);
+            }
+        }
         self.update_chrome();
     }
 
@@ -378,7 +574,7 @@ impl App {
             self.remember_search(id, true);
         }
         let Some(tab) = self.tabs.get(&id) else { return };
-        if tab.search_mode && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
+        if tab.search_mode && !tab.recent && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
             let only_filters = Query::parse(&tab.query).is_ok_and(|q| q.is_empty());
             if only_filters && !tab.has_chip_conditions() {
                 // 只靠篩選條件搜尋，條件又全部清掉了：回到資料夾
@@ -413,7 +609,7 @@ impl App {
     }
 
     /// 狀態列的「清除篩選」：類型、日期、大小都回到不限
-    pub(super) fn clear_filters(&mut self) {
+    pub(in crate::win) fn clear_filters(&mut self) {
         let id = self.active_tab_id();
         let Some(t) = self.tabs.get_mut(&id) else { return };
         if !t.has_chip_conditions() {
@@ -599,7 +795,7 @@ impl App {
         }
     }
 
-    /// 篩選籤列：類型篩選、日期與大小、搜尋含子資料夾。
+    /// 篩選籤列：類型篩選、日期與大小。
     pub(super) fn chip_action(&mut self, wparam: WPARAM) {
         let value = wparam >> 8;
         match wparam & 0xFF {
@@ -623,11 +819,6 @@ impl App {
                     Some(chips::Which::Date) => self.set_date_condition(id, None),
                     Some(chips::Which::Size) => self.set_size_condition(id, None),
                     None => {}
-                }
-            }
-            chips::ACTION_RECURSIVE => {
-                if let Some(t) = self.active_tab_mut() {
-                    t.recursive = !t.recursive;
                 }
             }
             _ => {}

@@ -303,10 +303,19 @@ pub fn set_win_e_choice(on: bool) -> Result<(), String> {
     set_string(install::APP_KEY, wine::CHOICE_VALUE, if on { "1" } else { "0" })
 }
 
-/// 背景攔截 Win+E 要不要執行、由哪一份 Stillfeather 執行：使用者沒關掉（預設開啟），
-/// 而且預設檔案總管是某一份 Stillfeather（程式還在）。回傳那一份的路徑。
+/// 桌面與檔案總管的「檔案使用中」也用 Stillfeather 說明是哪個程式（沒選過時預設開啟，見 inuse.rs）
+pub fn in_use_choice() -> bool {
+    wine::wanted(read_string(install::APP_KEY, wine::IN_USE_CHOICE_VALUE).as_deref())
+}
+
+pub fn set_in_use_choice(on: bool) -> Result<(), String> {
+    set_string(install::APP_KEY, wine::IN_USE_CHOICE_VALUE, if on { "1" } else { "0" })
+}
+
+/// 背景程序（攔截 Win+E、檔案總管的「檔案使用中」）要不要執行、由哪一份 Stillfeather 執行：
+/// 兩個功能至少開了一個（都預設開啟），而且預設檔案總管是某一份 Stillfeather（程式還在）。回傳那一份的路徑。
 pub fn win_e_hook_exe() -> Option<String> {
-    if !win_e_choice() {
+    if !win_e_choice() && !in_use_choice() {
         return None;
     }
     let exe = default_fm_program()?;

@@ -12,9 +12,11 @@
 //! - 關於與更新：目前版本、檢查更新、啟動時提醒更新
 //!
 //! 所有分類的控制項一次建立，切換分類只是顯示或隱藏，還沒儲存的修改都留著；底部固定「儲存」「取消」，
-//! 一次儲存全部分類。「還原『某分類』的預設值」只填入目前分類的預設值，按「儲存」才套用（常用位置不受影響）。
-//! 文字大小和「檢視 › 文字大小」是同一個設定（`Settings::text_size`）；這個視窗的文字也跟著它放大，
-//! 儲存後清單、側欄、分頁立即換成新的大小，下次開啟設定也是。
+//! 一次儲存全部分類。點選會影響外觀的設定（主題、深淺色、文字大小、自訂顏色、側欄、清單…）時，主視窗立刻
+//! 套用看效果（`live_preview` → `App::preview_settings`，還沒寫進設定檔），按「取消」或關掉時改回原本的設定，
+//! 按「儲存」才寫入。語言要重新開啟才換，不預覽。「還原『某分類』的預設值」只填入目前分類的預設值（一樣先預覽），
+//! 按「儲存」才寫入（常用位置不受影響）。
+//! 文字大小和「檢視 › 文字大小」是同一個設定（`Settings::text_size`）；這個視窗的文字在開啟時依它放大。
 
 use super::app;
 use super::controls::{self, Kind, Surface};
@@ -51,6 +53,7 @@ const T_DEFAULT_FM: u16 = 35;
 const T_REMINDERS: u16 = 36;
 const T_PICKER: u16 = 37;
 const T_WIN_E: u16 = 38;
+const T_IN_USE: u16 = 34;
 const T_RESTORE: u16 = 39;
 const RESET: u16 = 40;
 const CHECK_UPDATES: u16 = 41;
@@ -147,11 +150,13 @@ pub struct Integration {
     pub win_e: bool,
     /// 其他程式開啟或儲存檔案時也用 Stillfeather
     pub picker: bool,
+    /// 桌面與檔案總管的「檔案使用中」也用 Stillfeather 說明是哪個程式（只在設為預設檔案總管時有作用）
+    pub in_use: bool,
 }
 
 impl Integration {
     /// 「還原預設值」填入的值：和第一次執行時相同（設為預設檔案總管、攔截 Win+E 開啟，開檔視窗關閉）
-    const DEFAULT: Integration = Integration { default_fm: true, win_e: true, picker: false };
+    const DEFAULT: Integration = Integration { default_fm: true, win_e: true, picker: false, in_use: true };
 }
 
 /// 這個視窗用的字型：跟著文字大小放大（視窗太大放不進螢幕時縮小一點），關閉時刪除
@@ -216,6 +221,8 @@ struct State {
     default_fm: HWND,
     win_e: HWND,
     win_e_note: HWND,
+    in_use: HWND,
+    in_use_note: HWND,
     picker: HWND,
     reminders: HWND,
     reset: HWND,
@@ -237,6 +244,8 @@ struct State {
     logo_current: Option<Logo>,
     /// 這次要怎麼處理圖示（按「儲存」才寫入）
     logo_choice: std::cell::RefCell<LogoChoice>,
+    /// 上次套用到主視窗預覽的設定（一樣就不再套用一次）
+    previewed: std::cell::RefCell<Option<Settings>>,
 }
 
 /// 側欄圖示這次要怎麼處理
@@ -313,6 +322,30 @@ pub fn update_failed(error: &str) -> bool {
     true
 }
 
+/// 點選後立即在主視窗預覽：目前填的設定都有效時套用到主視窗（還沒寫進設定檔）；輸入到一半、還不是有效的
+/// 值（例如正在打的顏色）就先不動。語言要重新開啟才換，這裡不預覽。
+/// 主視窗換了顏色後，這個視窗和裡面的控制項也照新的顏色重畫（它們都用主視窗的主題）。
+fn live_preview(dlg: HWND, st: &State) {
+    let Ok(mut s) = collect(st) else { return };
+    s.language = st.base.language;
+    if st.previewed.borrow().as_ref() == Some(&s) {
+        return;
+    }
+    let logo = st.effective_logo();
+    *st.previewed.borrow_mut() = Some(s.clone());
+    if let Some(a) = app::app_opt() {
+        a.preview_settings(s, logo);
+    }
+    unsafe {
+        InvalidateRect(dlg, std::ptr::null(), 0);
+        let mut child = FindWindowExW(dlg, 0, std::ptr::null(), std::ptr::null());
+        while child != 0 {
+            InvalidateRect(child, std::ptr::null(), 1);
+            child = FindWindowExW(dlg, child, std::ptr::null(), std::ptr::null());
+        }
+    }
+}
+
 /// 「儲存」：檢查輸入，沒問題就記下結果並關閉設定；有誤時切到那個分類、說明原因，留在設定裡
 fn save(hwnd: HWND, st: &mut State) -> bool {
     match collect(st) {
@@ -338,6 +371,7 @@ fn save(hwnd: HWND, st: &mut State) -> bool {
                 default_fm: controls::is_checked(st.default_fm),
                 win_e: controls::is_checked(st.win_e),
                 picker: controls::is_checked(st.picker),
+                in_use: controls::is_checked(st.in_use),
             };
             st.done = true;
             true
@@ -476,6 +510,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
         P_WINDOWS => {
             controls::set_checked(st.default_fm, integration.default_fm);
             controls::set_checked(st.win_e, integration.win_e);
+            controls::set_checked(st.in_use, integration.in_use);
             win_e_changed(st);
             controls::set_checked(st.picker, integration.picker);
         }
@@ -487,10 +522,19 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
     }
 }
 
-/// 攔截 Win+E 只在設為預設檔案總管時有作用：停用時在它下面說明原因
+/// 攔截 Win+E、檔案總管的「檔案使用中」只在設為預設檔案總管時有作用：停用時在下面說明原因
 fn win_e_changed(st: &State) {
     let on = controls::is_checked(st.default_fm);
     controls::set_enabled(st.win_e, on);
+    controls::set_enabled(st.in_use, on);
+    set_window_text(
+        st.in_use_note,
+        if on {
+            tr!("桌面上刪除、搬移時檔案被程式開著：列出是哪個程式，可以勾選結束、略過或重試（和攔截 Win+E 同一個背景小程式）。", "When a delete or move on the desktop hits a file that's open: lists the programs so you can close them, skip or try again (the same background helper as Win+E).")
+        } else {
+            tr!("要先勾選上面的「設為預設檔案總管」才能使用。", "Turn on “Set as default file manager” above first.")
+        },
+    );
     set_window_text(
         st.win_e_note,
         if on {
@@ -902,6 +946,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         default_fm: 0,
         win_e: 0,
         win_e_note: 0,
+        in_use: 0,
+        in_use_note: 0,
         picker: 0,
         reminders: 0,
         reset: 0,
@@ -917,6 +963,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         logo_preview: RECT::default(),
         logo_current: if current.custom_logo { app::load_logo(current) } else { None },
         logo_choice: std::cell::RefCell::new(LogoChoice::Keep),
+        previewed: std::cell::RefCell::new(None),
     });
     let (f_normal, f_small, f_heading) = (st.fonts.normal, st.fonts.small, st.fonts.heading);
     let bar_top = ch - k(BAR_H);
@@ -1186,7 +1233,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let nx = ix + t.s(34);
         st.win_e_note = note(dlg, "", RECT::new(nx, y - k(8) + row_h + t.s(2), right - nx, note_h * 2), f_small);
         st.pages[p].push(st.win_e_note);
-        let y = y - k(8) + row_h + note_h * 2 + k(18);
+        let y = y - k(8) + row_h + note_h * 2 + k(10);
+        // 桌面與檔案總管的「檔案使用中」：一樣屬於「設為預設檔案總管」（同一個背景程序）
+        let h = button(dlg, T_IN_USE, Kind::Toggle, tr!("桌面的「檔案使用中」也說出是哪個程式", "Name the program in the desktop's “File In Use” too"), RECT::new(ix, y, right - ix, row_h), &st.fonts);
+        st.in_use = h;
+        st.pages[p].push(h);
+        st.in_use_note = note(dlg, "", RECT::new(nx, y + row_h + t.s(2), right - nx, note_h * 2), f_small);
+        st.pages[p].push(st.in_use_note);
+        let y = y + row_h + note_h * 2 + k(18);
         let (h, _) = toggle(
             &mut st,
             p,
@@ -1499,6 +1553,18 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 c if c == IDCANCEL as u16 => st.done = true,
                 _ => {}
+            }
+            // 改了會影響外觀的設定：主視窗立刻套用看效果（按「取消」時改回去）。換分類、語言、快速鍵、
+            // 檢查更新、Windows 整合不必預覽；文字框只在內容改了時
+            let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
+            let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
+                || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
+                || matches!(cid, LANG_SYSTEM | LANG_CHINESE | LANG_ENGLISH | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_RESTORE)
+                || cid == IDOK as u16
+                || cid == IDCANCEL as u16
+                || (edit_box && code != EN_CHANGE);
+            if !skip && !st.done {
+                live_preview(hwnd, st);
             }
             return 0;
         }

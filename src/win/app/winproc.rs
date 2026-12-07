@@ -52,7 +52,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                     SetCursor(load_cursor(IDC_SIZEWE));
                     return 1;
                 }
-                if a.footer_link.is_some_and(|r| r.contains(p.x, p.y)) {
+                if [a.footer_link, a.whats_new_link, a.welcome_close].iter().flatten().any(|r| r.contains(p.x, p.y)) {
                     SetCursor(load_cursor(IDC_HAND));
                     return 1;
                 }
@@ -70,6 +70,14 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             }
             if a.footer_link.is_some_and(|r| r.contains(x, y)) {
                 a.clear_filters();
+                return 0;
+            }
+            if a.whats_new_link.is_some_and(|r| r.contains(x, y)) {
+                a.open_whats_new();
+                return 0;
+            }
+            if a.welcome_close.is_some_and(|r| r.contains(x, y)) {
+                a.dismiss_welcome();
                 return 0;
             }
             for i in 0..2 {
@@ -142,8 +150,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             if wparam == preview::TIMER_ID {
                 preview::on_timer(&mut a.preview, hwnd);
             } else if wparam == TIMER_DRIVES {
-                KillTimer(hwnd, TIMER_DRIVES);
-                a.refresh_drives();
+                a.on_drive_timer();
             } else if wparam == TIMER_SELECTION {
                 a.on_selection_timer();
             } else if wparam == TIMER_FOOTER_HOT {
@@ -191,10 +198,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             return 0;
         }
         crate::win::shellwin::WM_SHELL_FRONT => {
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
-            }
-            if SetForegroundWindow(hwnd) == 0 {
+            if !bring_to_front(hwnd) {
                 crate::win::shellwin::log("無法把視窗拉到前面（Windows 不允許）");
             }
             return 0;
@@ -226,6 +230,9 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::NotFolder { tab, generation, path, kind } => a.on_not_folder(tab, generation, path, kind),
                 WorkerMsg::AutoDir { tab, generation, path, result, gone_to } => a.on_auto_dir(tab, generation, path, result, gone_to),
                 WorkerMsg::SearchBatch { tab, generation, entries, scanned, skipped } => a.on_search_batch(tab, generation, entries, scanned, skipped),
+                WorkerMsg::Recent { tab, generation, entries } => a.on_recent(tab, generation, entries),
+                WorkerMsg::FolderSize { path, size } => a.on_folder_size(path, size),
+                WorkerMsg::DriveSpace { root, space, last } => a.on_drive_space(root, space, last),
                 WorkerMsg::SearchDone { tab, generation, result } => a.on_search_done(tab, generation, result),
                 WorkerMsg::Tree { item, token, result } => a.on_tree_children(item, token, result),
                 WorkerMsg::CrumbMenu { token, result } => crumbmenu::on_loaded(&mut a.crumb_menu, token, result, &a.theme, a.icons.icon_px),
@@ -297,11 +304,22 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 None => 0,
             };
         }
+        // 剪貼簿的內容換了（任何程式複製、剪下）：「貼上」跟著能不能按
+        0x031D /* WM_CLIPBOARDUPDATE */ => {
+            a.update_action_states();
+            return 0;
+        }
         WM_DEVICECHANGE => {
             if matches!(wparam, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | 7) {
-                SetTimer(hwnd, TIMER_DRIVES, 500, std::ptr::null());
+                a.schedule_drive_check();
             }
             return 1;
+        }
+        // 殼層的磁碟通知（插拔隨身碟、放入或退出光碟）
+        crate::win::watch::WM_APP_DRIVE_EVENT => {
+            crate::win::watch::ack_drive_event(wparam, lparam);
+            a.schedule_drive_check();
+            return 0;
         }
         WM_SYSCOMMAND => {
             // Alt＋字母（或單按 Alt、F10）在沒有選單列的視窗會發出提示音；只保留 Alt+空白鍵的系統選單。
@@ -333,6 +351,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 }
             } else if hiword(wparam) == 0 {
                 a.reload_shared_preferences();
+                // 切回視窗：磁碟可能插拔過、空間可能被別的程式改了（剩餘空間最多每 30 秒讀一次）
+                if !a.refresh_drives() {
+                    a.refresh_drive_space(false);
+                }
                 a.restore_focus();
                 return 0;
             }
@@ -371,6 +393,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         }
         WM_DESTROY => {
             crate::win::crashlog::crumb("主視窗：WM_DESTROY");
+            RemoveClipboardFormatListener(hwnd);
+            a.stop_drive_events();
             crate::win::shellwin::stop();
             a.stop_watching();
             for h in [a.lists[0], a.lists[1], a.tree, a.crumbs, a.strips[0], a.strips[1]] {

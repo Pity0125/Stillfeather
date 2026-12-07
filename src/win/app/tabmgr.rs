@@ -315,13 +315,8 @@ impl App {
     /// 開啟要求的路徑（命令列、另一個 Stillfeather 轉過來的、Win+E）。`restored`：啟動時已經還原了上次的分頁，
     /// 要求的路徑開在新分頁（已經開著同一個位置就切過去），沒有要求時就維持還原的分頁。
     pub(in crate::win) fn open_paths(&mut self, requested: Vec<String>, startup: bool, restored: bool) {
-        if !startup {
-            unsafe {
-                if IsIconic(self.hwnd) != 0 {
-                    ShowWindow(self.hwnd, SW_RESTORE);
-                }
-                SetForegroundWindow(self.hwnd);
-            }
+        if !startup && !bring_to_front(self.hwnd) {
+            crate::win::crashlog::crumb("開啟要求：無法把視窗拉到前面");
         }
         // Win+E：啟動時開首頁；已經開著就在新分頁開首頁（像檔案總管每次開新視窗）
         let home = requested.iter().any(|p| p == feather_core::install::HOME_MARKER);

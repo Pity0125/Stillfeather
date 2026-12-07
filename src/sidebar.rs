@@ -4,6 +4,8 @@
 //! 順序存在 `SidebarOrder`：標籤名稱，常用位置、磁碟用 [`FAVORITES`]、[`DRIVES`]。
 //! 順序裡沒列到的照預設的位置補上，列了但已經不存在的略過，所以順序永遠是完整、不重複的。
 
+use crate::paths;
+
 /// 順序裡代表「常用位置」的名稱
 pub const FAVORITES: &str = "::favorites";
 /// 順序裡代表「磁碟」的名稱
@@ -101,6 +103,69 @@ pub fn name_error(name: &str, groups: &[&str], except: Option<usize>) -> Option<
     None
 }
 
+/// 預設釘選的資料夾（使用者、桌面、文件、下載…）放到常用位置最前面：還沒釘選的才加，已經釘選的留在原處
+/// （可能在別的標籤裡）。總數不超過 `max`。第一次開啟（或從還沒有預設釘選的版本更新上來）時用一次，
+/// 之後就和自己釘選的一樣，可以拖曳排序、移到其他標籤、取消釘選。
+pub fn seed_pins(favorites: &[String], defaults: &[String], max: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in defaults {
+        let taken = |p: &String| paths::eq_ignore_case(p, d);
+        if !favorites.iter().any(taken) && !out.iter().any(taken) && favorites.len() + out.len() < max {
+            out.push(d.clone());
+        }
+    }
+    out.extend(favorites.iter().cloned());
+    out
+}
+
+fn group_of(groups: &[(String, Vec<String>)], path: &str) -> Option<usize> {
+    groups.iter().position(|(_, members)| members.iter().any(|m| paths::eq_ignore_case(m, path)))
+}
+
+/// 某個大標籤（`group` 是自訂標籤的索引，None 是常用位置）裡顯示的釘選，依側欄上的順序
+pub fn pins_in(favorites: &[String], groups: &[(String, Vec<String>)], group: Option<usize>) -> Vec<String> {
+    favorites.iter().filter(|f| group_of(groups, f) == group).cloned().collect()
+}
+
+/// 在側欄拖曳釘選：把 `path` 放到 `group`（None 是常用位置）的第 `slot` 個縫——照目前側欄上的順序，
+/// 包含它自己（0 是最上面，超過就是最後面）。還沒釘選的會釘選；已經釘選的搬過去（可以換到別的標籤）。
+/// 位置沒變、標籤不存在時回傳 false，什麼都不改。
+pub fn place_pin(favorites: &mut Vec<String>, groups: &mut [(String, Vec<String>)], path: &str, group: Option<usize>, slot: usize) -> bool {
+    if group.is_some_and(|g| g >= groups.len()) {
+        return false;
+    }
+    let shown = pins_in(favorites, groups, group);
+    let here = shown.iter().position(|f| paths::eq_ignore_case(f, path));
+    let mut index = slot.min(shown.len());
+    if let Some(p) = here {
+        if index == p || index == p + 1 {
+            return false;
+        }
+        if index > p {
+            index -= 1;
+        }
+    }
+    let path = match favorites.iter().position(|f| paths::eq_ignore_case(f, path)) {
+        Some(i) => favorites.remove(i),
+        None => path.to_string(),
+    };
+    for (_, members) in groups.iter_mut() {
+        members.retain(|m| !paths::eq_ignore_case(m, &path));
+    }
+    // 依同一個標籤裡其他釘選的位置決定插在 favorites 的哪裡
+    let members: Vec<usize> = favorites.iter().enumerate().filter(|(_, f)| group_of(groups, f) == group).map(|(i, _)| i).collect();
+    let at = match (members.get(index), members.last()) {
+        (Some(&i), _) => i,
+        (None, Some(&last)) => last + 1,
+        (None, None) => favorites.len(),
+    };
+    favorites.insert(at, path.clone());
+    if let Some((_, members)) = group.and_then(|g| groups.get_mut(g)) {
+        members.push(path);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +230,46 @@ mod tests {
         // 改名時可以維持原名（只改大小寫）
         assert!(name_error("photos", &groups, Some(1)).is_none());
         assert!(name_error("專案", &groups, None).is_none());
+    }
+
+    #[test]
+    fn default_pins_are_added_once() {
+        let defaults = names(&[r"C:\Users\a", r"C:\Users\a\Desktop", r"C:\Users\a\Music"]);
+        // 已經釘選的（大小寫不同也算）留在原處，其他的放最前面
+        let seeded = seed_pins(&names(&[r"D:\工作", r"c:\users\a\desktop"]), &defaults, 100);
+        assert_eq!(seeded, names(&[r"C:\Users\a", r"C:\Users\a\Music", r"D:\工作", r"c:\users\a\desktop"]));
+        assert_eq!(seed_pins(&seeded, &defaults, 100), seeded);
+        // 不超過上限
+        assert_eq!(seed_pins(&names(&[r"D:\x"]), &defaults, 2), names(&[r"C:\Users\a", r"D:\x"]));
+    }
+
+    #[test]
+    fn pins_are_placed_by_slot() {
+        let mut favs = names(&[r"C:\a", r"C:\b", r"C:\c", r"C:\g"]);
+        let mut groups = vec![("工作".to_string(), names(&[r"C:\g"]))];
+        // 常用位置裡往下拖：a 放到 c 後面
+        assert!(place_pin(&mut favs, &mut groups, r"C:\a", None, 3));
+        assert_eq!(pins_in(&favs, &groups, None), names(&[r"C:\b", r"C:\c", r"C:\a"]));
+        // 原來的位置（自己的前後）不算移動
+        assert!(!place_pin(&mut favs, &mut groups, r"C:\c", None, 1));
+        assert!(!place_pin(&mut favs, &mut groups, r"C:\c", None, 2));
+        // 移到自訂標籤的最前面
+        assert!(place_pin(&mut favs, &mut groups, r"C:\b", Some(0), 0));
+        assert_eq!(pins_in(&favs, &groups, Some(0)), names(&[r"C:\b", r"C:\g"]));
+        assert_eq!(pins_in(&favs, &groups, None), names(&[r"C:\c", r"C:\a"]));
+        assert_eq!(groups[0].1.len(), 2);
+        // 還沒釘選的：釘選到標籤的最後面
+        assert!(place_pin(&mut favs, &mut groups, r"D:\新", Some(0), usize::MAX));
+        assert_eq!(pins_in(&favs, &groups, Some(0)), names(&[r"C:\b", r"C:\g", r"D:\新"]));
+        // 移回常用位置的最前面
+        assert!(place_pin(&mut favs, &mut groups, r"c:\g", None, 0));
+        assert_eq!(pins_in(&favs, &groups, None), names(&[r"C:\g", r"C:\c", r"C:\a"]));
+        assert_eq!(favs.len(), 5);
+        // 空的標籤
+        groups.push(("空".into(), Vec::new()));
+        assert!(place_pin(&mut favs, &mut groups, r"C:\a", Some(1), 0));
+        assert_eq!(pins_in(&favs, &groups, Some(1)), names(&[r"C:\a"]));
+        // 不存在的標籤
+        assert!(!place_pin(&mut favs, &mut groups, r"C:\a", Some(9), 0));
     }
 }

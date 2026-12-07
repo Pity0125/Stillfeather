@@ -42,6 +42,10 @@ impl App {
         if vk == VK_ESCAPE && self.cancel_section_drag() {
             return true;
         }
+        // 在側欄拖曳資料夾中按 Esc：取消，什麼都不改
+        if vk == VK_ESCAPE && self.cancel_pin_drag() {
+            return true;
+        }
         // 麵包屑的子資料夾選單開著：方向鍵、Enter、Esc 與打字交給選單，其他按鍵不作用在後面的清單上
         if crumbmenu::is_open(&self.crumb_menu) {
             match crumbmenu::key(&mut self.crumb_menu, vk, ctrl, alt) {

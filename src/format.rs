@@ -28,6 +28,16 @@ pub fn format_size(size: Option<u64>) -> String {
     }
 }
 
+/// 磁碟的剩餘空間：「剩 45.2 GB」
+pub fn free_space(free: u64) -> String {
+    trf!("剩 {}", "{} free", format_size(Some(free)))
+}
+
+/// 剩餘空間低於一成（側欄的用量條與文字變成紅色，同 Windows 的磁碟用量條）
+pub fn low_space(free: u64, total: u64) -> bool {
+    total > 0 && free.saturating_mul(10) < total
+}
+
 pub fn format_date(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> String {
     format!("{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}")
 }
@@ -61,5 +71,13 @@ mod tests {
     fn dates() {
         assert_eq!(format_date(2026, 10, 27, 18, 53), "2026/10/27 18:53");
         assert_eq!(format_date(2026, 1, 2, 3, 4), "2026/01/02 03:04");
+    }
+
+    #[test]
+    fn disk_space() {
+        assert!(low_space(9, 100));
+        assert!(!low_space(10, 100));
+        assert!(!low_space(0, 0));
+        assert!(free_space(48_535_150_182).contains("45.2 GB"));
     }
 }

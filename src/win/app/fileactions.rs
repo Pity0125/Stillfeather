@@ -4,6 +4,30 @@
 
 use super::*;
 
+/// 檔案有沒有被其他程式開著（見 resolve_in_use）
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::win) enum InUse {
+    /// 沒有被擋住（或找不到是哪個程式）：照常進行
+    NotLocked,
+    /// 被擋住過，使用者關掉檔案、結束程式或按了重試，現在沒被擋住了
+    Released,
+    /// 使用者選「略過」：這些項目（本身或裡面有檔案被佔用）不處理，其他照常
+    Skip(Vec<String>),
+    /// 使用者取消（或切換到那個程式去關檔案）
+    Cancelled,
+}
+
+/// 「略過」之後還要處理的項目；沒有剩下的時候在狀態列說明，回傳 None
+fn without_skipped(app: &mut App, sources: Vec<String>, skipped: &[String]) -> Option<Vec<String>> {
+    let rest: Vec<String> = sources.into_iter().filter(|s| !skipped.iter().any(|k| paths::same_path(k, s))).collect();
+    if rest.is_empty() {
+        app.set_footer(tr!("全部的項目都被其他程式使用中，沒有處理", "Every item is in use by another program; nothing was done").into());
+        return None;
+    }
+    app.set_footer(trn!(skipped.len(); "已略過被佔用的 {} 個項目", "Skipped {} item in use", "Skipped {} items in use", skipped.len()));
+    Some(rest)
+}
+
 impl App {
     /// 批次重新命名（選多個項目按 F2）：對話方塊見 batchrename.rs。改好的記成一個復原操作，按一次 Ctrl+Z 全部改回來。
     pub(in crate::win) fn batch_rename(&mut self, side: Side, sel: Vec<usize>) {
@@ -109,6 +133,71 @@ impl App {
             }
             Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}")),
         }
+    }
+
+    /// 右鍵選單的「移到新資料夾…」：在目前的資料夾建一個新資料夾，把選取的項目搬進去（同一個資料夾底下，
+    /// 直接改路徑，不經 Windows 的複製對話方塊），接著選取新資料夾並進入改名。記成一筆復原：按一次 Ctrl+Z
+    /// 全部搬回來、刪掉資料夾（建好後馬上取的名字也算在同一筆，見 undo.rs）。
+    pub(super) fn move_to_new_folder(&mut self) {
+        if self.op_busy {
+            return;
+        }
+        let side = self.active_side();
+        let id = self.active_tab_id();
+        let Some(tab) = self.tabs.get(&id) else { return };
+        if tab.path.is_empty() || tab.working() || tab.search_mode {
+            return;
+        }
+        let dir = tab.path.clone();
+        if self.refuse_share_list(&dir) {
+            return;
+        }
+        // 只搬直接在這個資料夾裡的項目
+        let sources: Vec<String> = self.selected_paths(side).into_iter().filter(|p| paths::parent(p).is_some_and(|d| paths::same_path(&d, &dir))).collect();
+        if sources.is_empty() {
+            self.set_footer(tr!("請先選取要搬進新資料夾的項目", "First select the items to move into a new folder").into());
+            return;
+        }
+        // 被其他程式開著的：先說出是哪個程式（見 locks.rs）；略過的不搬
+        let sources = match self.resolve_in_use(&sources, sources.len() > 1) {
+            InUse::Cancelled => return,
+            InUse::Skip(skipped) => match without_skipped(self, sources, &skipped) {
+                Some(rest) => rest,
+                None => return,
+            },
+            InUse::NotLocked | InUse::Released => sources,
+        };
+        crate::win::crashlog::crumb("移到新資料夾");
+        let folder = match fileops::create_new_folder(&dir) {
+            Ok(p) => p,
+            Err(e) => {
+                self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}"));
+                return;
+            }
+        };
+        let mut moved: Vec<String> = Vec::new();
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for src in &sources {
+            let name = paths::file_name(src).to_string();
+            match fileops::rename(src, &paths::join(&folder, &name)) {
+                Ok(()) => moved.push(name),
+                Err(e) => failed.push((src.clone(), e)),
+            }
+        }
+        if moved.is_empty() {
+            fileops::remove_empty_dir(&folder);
+            let (src, e) = &failed[0];
+            self.show_error(&trf!("無法移到新資料夾：{}：{e}", "Couldn't move to a new folder: {}: {e}", paths::file_name(src)));
+            return;
+        }
+        self.history.push(feather_core::undo::Action::NewFolder { dir: dir.clone(), folder: folder.clone(), names: moved.clone() });
+        if let Some((src, e)) = failed.first() {
+            self.set_footer(trf!("{} 個項目無法搬進去：{}：{e}", "{} items couldn't be moved in: {}: {e}", failed.len(), paths::file_name(src)));
+        }
+        if let Some(t) = self.tabs.get_mut(&id) {
+            t.pending_rename = true;
+        }
+        self.navigate(id, &dir, NavKind::NoHistory, vec![folder]);
     }
 
     /// 把剛建立的項目加進分頁的清單（已經有了就不重複）。類型篩選會把它藏起來時換回「全部」。
@@ -243,10 +332,101 @@ impl App {
                     self.paste_cut = cut;
                 }
             }
-            Ok(_) => {
-                self.set_footer(tr!("剪貼簿中沒有檔案", "There are no files on the clipboard").into());
-            }
+            // 沒有檔案：圖片或文字直接存成檔案
+            Ok(_) => self.paste_content(&dest),
             Err(e) => self.show_error(&e),
+        }
+    }
+
+    /// 剪貼簿裡沒有檔案、但有圖片或文字：存成檔案，選取它並進入改名。圖片存成「螢幕擷取畫面 2026-12-06 160212.png」
+    /// （用 Win+Shift+S 截圖後直接貼進資料夾；剪貼簿有 PNG 就照原樣寫入，只有點陣圖時用 WIC 編碼），
+    /// 一個網址存成網際網路捷徑（youtube.com.url），其他文字存成「貼上的文字 2026-12-06 160212.txt」（UTF-8）。
+    fn paste_content(&mut self, dest: &str) {
+        use crate::win::clipboard::Content;
+        use feather_core::pastefile::{self, TextKind};
+        let content = match crate::win::clipboard::content(self.hwnd) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                self.set_footer(tr!("剪貼簿是空的（沒有檔案、圖片或文字）", "The clipboard is empty (no files, images or text)").into());
+                return;
+            }
+            Err(e) => {
+                self.show_error(&e);
+                return;
+            }
+        };
+        let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetLocalTime(&mut st);
+        }
+        let stamp = |prefix: &str| pastefile::stamped(prefix, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        // (檔名, 副檔名, 內容；圖片要編碼時內容是空的)
+        let (base, ext, bytes, pixels) = match content {
+            Content::Png(bytes) => (stamp(tr!("螢幕擷取畫面", "Screenshot")), "png", bytes, None),
+            Content::Dib(dib) => match pastefile::dib_to_bgra(&dib) {
+                Some(p) => (stamp(tr!("螢幕擷取畫面", "Screenshot")), "png", Vec::new(), Some(p)),
+                None => {
+                    self.show_error(tr!("剪貼簿裡的圖片格式不支援（只支援 24 與 32 位元的點陣圖）。", "The image format on the clipboard isn't supported (only 24- and 32-bit bitmaps are)."));
+                    return;
+                }
+            },
+            Content::Text(text) => match pastefile::classify_text(&text) {
+                TextKind::Url(url) => (pastefile::url_base_name(&url), "url", pastefile::url_file(&url).into_bytes(), None),
+                TextKind::Text => (stamp(tr!("貼上的文字", "Pasted text")), "txt", pastefile::text_file(&text), None),
+            },
+        };
+        crate::win::crashlog::crumb("貼上：剪貼簿內容存成檔案");
+        // 先佔住名稱（已經有同名的就加上「 (2)」），再寫入內容
+        let mut target = None;
+        for n in 1..1000 {
+            let path = paths::join(dest, &pastefile::candidate(&base, ext, n));
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(paths::to_long_path(&path)) {
+                Ok(f) => {
+                    target = Some((path, f));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}"));
+                    return;
+                }
+            }
+        }
+        let Some((path, mut file)) = target else {
+            self.show_error(tr!("無法決定檔案名稱。", "Couldn't pick a file name."));
+            return;
+        };
+        let written = match pixels {
+            Some(p) => {
+                drop(file);
+                crate::win::wic::save_png(&path, &p)
+            }
+            None => {
+                use std::io::Write;
+                let r = file.write_all(&bytes).map_err(|e| e.to_string());
+                drop(file);
+                r
+            }
+        };
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(paths::to_long_path(&path));
+            self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}"));
+            return;
+        }
+        let id = self.active_tab_id();
+        self.set_footer(trf!("已把剪貼簿的內容存成「{}」", "Saved the clipboard as “{}”", paths::file_name(&path)));
+        if self.tabs.get(&id).is_some_and(|t| t.search_mode) {
+            // 正在看搜尋結果：回到資料夾清單，讀好時選取並改名（同新增資料夾）
+            if let Some(t) = self.tabs.get_mut(&id) {
+                t.pending_rename = true;
+            }
+            self.navigate(id, dest, NavKind::NoHistory, vec![path]);
+            return;
+        }
+        self.add_new_item(id, &path);
+        let msg = Box::into_raw(Box::new(NewItem { tab: Some(id), path, edit: true }));
+        if unsafe { PostMessageW(self.hwnd, WM_APP_BEGIN_RENAME, 0, msg as LPARAM) } == 0 {
+            drop(unsafe { Box::from_raw(msg) });
         }
     }
 
@@ -329,6 +509,65 @@ impl App {
         self.run_operation(OpKind::Delete, files, None)
     }
 
+    /// 刪除、搬移或改名前：有檔案被其他程式開著、擋住這個操作時，說出是哪些程式（Windows 自己的訊息只說「在另一個程式中
+    /// 開啟」，不說是哪個）。只算真的擋住的（見 locks.rs）；Stillfeather 自己的快速預覽開著那個檔案時先關掉預覽再看一次。
+    ///
+    /// 對話方塊一次列出所有擋住的程式（同名的程序併成一列），每個程式前面有勾選方塊：勾選要結束的，按「結束勾選的程式」
+    /// （先再確認一次）；只有一個程式而且找得到視窗時可以「切換到」它去關檔案。`can_skip`（不只一個項目時）另有「略過」：
+    /// 被佔用的項目（本身或裡面有檔案被佔用）全部不處理，其他照常；所有被佔用的項目一次列出，所以一個「略過」就是全部略過。
+    pub(in crate::win) fn resolve_in_use(&mut self, items: &[String], can_skip: bool) -> InUse {
+        use crate::win::inuse::{self, Answer, Ask};
+        use crate::win::locks;
+        let mut asked = false;
+        let mut closed_preview = false;
+        // 上一輪勾選的程式（重試、結束後再出現時保留勾選）
+        let mut ticked: Vec<String> = Vec::new();
+        loop {
+            let (files, partial) = locks::locked_files(items);
+            if files.is_empty() {
+                return if asked { InUse::Released } else { InUse::NotLocked };
+            }
+            let lockers = locks::lockers(&files);
+            if lockers.iter().any(|l| l.ours) && !closed_preview {
+                crate::win::crashlog::crumb("使用中：Stillfeather 自己開著，先關掉預覽");
+                self.hide_preview();
+                closed_preview = true;
+                // 預覽的工作程式要一下子才會停（每 25 毫秒檢查一次）
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                continue;
+            }
+            // 找不到是哪個程式：交給 Windows 自己的訊息
+            if lockers.is_empty() {
+                return if asked { InUse::Released } else { InUse::NotLocked };
+            }
+            asked = true;
+            // 被佔用的項目（本身被佔用，或資料夾裡有檔案被佔用）
+            let blocked: Vec<String> = items.iter().filter(|it| files.iter().any(|f| paths::is_same_or_descendant(it, f))).cloned().collect();
+            let skip = (can_skip && !blocked.is_empty()).then(|| {
+                trn!(blocked.len(); "按「略過」就不處理被佔用的 {} 個項目，其他照常。", " Skip leaves the {} item in use alone and handles the rest.", " Skip leaves the {} items in use alone and handles the rest.", blocked.len())
+            });
+            let a = Ask { files: &files, partial, lockers: &lockers, skip, skip_all: false, ticked: &ticked, foreign_owner: false };
+            let (answer, t) = inuse::ask(self.hwnd, &a);
+            ticked = t;
+            match answer {
+                Answer::Switch(window, name) => {
+                    bring_to_front(window);
+                    self.set_footer(trf!("在「{}」關閉檔案後再試一次", "Close the file in “{}”, then try again", name));
+                    return InUse::Cancelled;
+                }
+                Answer::Again => {}
+                Answer::Ended(all) => {
+                    if !all {
+                        self.set_footer(tr!("有些程式沒有結束（可能在等你存檔，或不回應）", "Some programs didn't close (they may be waiting for you to save, or not responding)").into());
+                    }
+                }
+                Answer::Skip | Answer::SkipAll => return InUse::Skip(blocked),
+                Answer::Retry => {}
+                Answer::Cancel => return InUse::Cancelled,
+            }
+        }
+    }
+
     /// 開始背景檔案作業；回傳是否真的開始了。移動不再先確認（剪下貼上、拖放都是明確的動作，
     /// 完成後狀態列提示可以 Ctrl+Z 復原）；目的地已有同名項目時 Windows 仍會詢問。
     fn run_operation(&mut self, kind: OpKind, sources: Vec<String>, dest: Option<String>) -> bool {
@@ -347,6 +586,19 @@ impl App {
             .into());
             return false;
         }
+        // 刪除、搬移前：被其他程式開著的檔案先說出是哪個程式；略過的不處理
+        let sources = if kind == OpKind::Copy {
+            sources
+        } else {
+            match self.resolve_in_use(&sources, sources.len() > 1) {
+                InUse::Cancelled => return false,
+                InUse::Skip(skipped) => match without_skipped(self, sources, &skipped) {
+                    Some(rest) => rest,
+                    None => return false,
+                },
+                InUse::NotLocked | InUse::Released => sources,
+            }
+        };
         self.op_busy = true;
         self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", kind.verb(), sources.len()));
         self.prepare_undo(kind, &sources, dest.as_deref());
@@ -395,6 +647,9 @@ impl App {
 
     pub(super) fn on_file_op(&mut self, report: OpReport) {
         self.op_busy = false;
+        // 資料夾大小、磁碟空間都可能變了
+        self.folder_sizes_clear();
+        self.refresh_drive_space(true);
         let sources = std::mem::take(&mut self.op_sources);
         let dest = self.op_dest.take();
         let paste_cut = self.paste_cut.take();

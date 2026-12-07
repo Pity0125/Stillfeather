@@ -168,6 +168,48 @@ pub fn message_box(owner: HWND, text: &str, kind: u32) -> i32 {
     unsafe { MessageBoxW(owner, t.as_ptr(), c.as_ptr(), kind) }
 }
 
+/// 把 Stillfeather 的視窗拉到最前面並取得焦點（縮到最小時先還原；開著強制回應的對話方塊時是那個對話方塊）。
+///
+/// Windows 只讓「前景程式、它啟動的程式、最後收到輸入的程式」把視窗拉到前面，其他時候只讓工作列的按鈕閃。
+/// 已經開著的 Stillfeather 收到另一個程式交來的開啟要求時常常不符合這些條件，所以：
+/// 1. 先照一般的方式 `SetForegroundWindow`；
+/// 2. 沒有成功時，暫時把這個執行緒的輸入佇列接到目前前景視窗的執行緒（`AttachThreadInput`），
+///    在同一個輸入佇列裡切換前景是允許的，切完馬上接回來。
+///
+/// 回傳視窗是否真的到了前面。轉交開啟要求的那個程序（見 instance.rs）也會在交出去之後呼叫，
+/// 它通常是剛被前景程式啟動的，第一步就會成功。
+pub fn bring_to_front(hwnd: HWND) -> bool {
+    unsafe {
+        if hwnd == 0 {
+            return false;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        // 開著強制回應的對話方塊（設定、確認…）時拉的是那個對話方塊，和 Alt+Tab 一樣
+        let popup = GetLastActivePopup(hwnd);
+        let target = if popup != 0 && IsWindowVisible(popup) != 0 && IsWindowEnabled(popup) != 0 { popup } else { hwnd };
+        if GetForegroundWindow() == target {
+            return true;
+        }
+        if SetForegroundWindow(target) != 0 && GetForegroundWindow() == target {
+            return true;
+        }
+        let fg = GetForegroundWindow();
+        let me = GetCurrentThreadId();
+        let other = if fg != 0 { GetWindowThreadProcessId(fg, std::ptr::null_mut()) } else { 0 };
+        if other != 0 && other != me && AttachThreadInput(me, other, 1) != 0 {
+            BringWindowToTop(target);
+            SetForegroundWindow(target);
+            AttachThreadInput(me, other, 0);
+        } else {
+            BringWindowToTop(target);
+            SetForegroundWindow(target);
+        }
+        GetForegroundWindow() == target
+    }
+}
+
 /// 強制回應的對話方塊開著時點到被停用的視窗：系統預設會發出提示音（DefWindowProc 呼叫 MessageBeep）。
 /// 這裡改成安靜地讓對話方塊的標題列閃兩下並移到前面。在 WM_SETCURSOR 呼叫，回傳 true 表示已處理。
 pub fn swallow_modal_click(hwnd: HWND, lparam: LPARAM) -> bool {

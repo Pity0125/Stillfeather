@@ -1,7 +1,8 @@
 //! 篩選籤列（參考圖的「All 15 · Pop 3 · Lo-fi 5…」）：依類型篩選目前清單
 //! （全部／資料夾／圖片／文件／影音／壓縮檔／其他，附數量與色點），和動作按鈕放在同一列（見 App::relayout）。
 //! 類型篩選籤之後是「日期 ▾」「大小 ▾」兩個下拉按鈕（選單由主視窗開，見 App::date_menu）：選了條件時按鈕
-//! 顯示條件（「本週 ×」），按 × 清除。搜尋時右側多一個「含子資料夾」。
+//! 顯示條件（「本週 ×」），按 × 清除。搜尋範圍（這個資料夾／含子資料夾／整台電腦）集中在搜尋框裡的「範圍」選單，
+//! 原本搜尋時右側的「含子資料夾」已併過去。
 //! 排序原本也在這裡（A–Z／最新／大小），和「排序」選單重複，已併入選單。
 //! 操作以 PostMessage 交給主視窗處理。
 
@@ -17,7 +18,6 @@ pub const CHIPS_CLASS: &str = "FeatherFiles.Chips";
 pub const WM_APP_CHIP: u32 = WM_APP + 11;
 
 pub const ACTION_FILTER: usize = 0;
-pub const ACTION_RECURSIVE: usize = 2;
 /// 開啟「日期」或「大小」選單（value 是 [`Which`]）
 pub const ACTION_MENU: usize = 3;
 /// 按了「日期」或「大小」按鈕上的 ×
@@ -50,9 +50,6 @@ impl Which {
 pub struct Model {
     pub counts: [usize; category::COUNT],
     pub filter: Category,
-    pub recursive: bool,
-    /// 顯示「含子資料夾」：搜尋框展開或正在顯示搜尋結果時
-    pub show_recursive: bool,
     /// 「日期」「大小」按鈕目前的條件（「本週」「> 1 GB」）；None 是不限
     pub conditions: [Option<String>; 2],
 }
@@ -61,7 +58,6 @@ pub struct Model {
 enum Hit {
     None,
     Filter(Category),
-    Recursive,
     Menu(Which),
     Clear(Which),
 }
@@ -74,8 +70,6 @@ struct Data {
     /// 各類型篩選籤的「作用中」與懸停程度
     active: [Tween; category::COUNT],
     hover: [Tween; category::COUNT],
-    rec_check: Tween,
-    rec_hover: Tween,
     /// 「日期」「大小」按鈕：有條件（實心）、懸停
     drop_active: [Tween; 2],
     drop_hover: [Tween; 2],
@@ -87,8 +81,6 @@ struct Layout {
     filters: Vec<(Category, RECT)>,
     /// 「日期」「大小」按鈕，與有條件時的 ×
     drops: Vec<(Which, RECT, Option<RECT>)>,
-    /// 「含子資料夾」（沒顯示時是 None）
-    recursive: Option<RECT>,
 }
 
 pub fn register(hinst: HINSTANCE) {
@@ -102,8 +94,6 @@ pub fn create(parent: HWND) -> HWND {
         ready: false,
         active: [Tween::new(0.0); category::COUNT],
         hover: [Tween::new(0.0); category::COUNT],
-        rec_check: Tween::new(0.0),
-        rec_hover: Tween::new(0.0),
         drop_active: [Tween::new(0.0); 2],
         drop_hover: [Tween::new(0.0); 2],
         menu_open: None,
@@ -152,15 +142,6 @@ fn chip_widths(model: &Model, hdc: HDC) -> Vec<(Category, i32)> {
         .collect()
 }
 
-fn recursive_label() -> &'static str {
-    tr!("含子資料夾", "Include subfolders")
-}
-
-fn recursive_width(hdc: HDC) -> i32 {
-    let t = app::theme();
-    theme::text_width(hdc, recursive_label(), t.fonts.body) + t.s(44)
-}
-
 /// 下拉按鈕的文字：有條件時是條件，否則是「日期」「大小」
 fn drop_text(model: &Model, w: Which) -> &str {
     model.conditions[w as usize].as_deref().unwrap_or(w.label())
@@ -178,16 +159,15 @@ fn drop_width(model: &Model, w: Which, hdc: HDC) -> i32 {
     t.s(14) + theme::text_width(hdc, drop_text(model, w), font) + t.s(6) + drop_glyph_width() + t.s(12)
 }
 
-/// 全部篩選籤（與搜尋時的「含子資料夾」）不必省略時需要的寬度：主視窗用來決定同一列的動作按鈕要不要只顯示圖示
+/// 全部篩選籤不必省略時需要的寬度：主視窗用來決定同一列的動作按鈕要不要只顯示圖示
 pub fn natural_width(hwnd: HWND, model: &Model) -> i32 {
     let t = app::theme();
     unsafe {
         let hdc = GetDC(hwnd);
         let chips: i32 = chip_widths(model, hdc).iter().map(|(_, w)| w + t.s(8)).sum();
         let drops: i32 = [Which::Date, Which::Size].iter().map(|w| drop_width(model, *w, hdc) + t.s(8)).sum();
-        let rec = if model.show_recursive { recursive_width(hdc) + t.s(12) } else { 0 };
         ReleaseDC(hwnd, hdc);
-        chips + drops + rec
+        chips + drops
     }
 }
 
@@ -197,13 +177,8 @@ fn layout(hwnd: HWND, model: &Model, hdc: HDC) -> Layout {
     // 文字大小放大時籤也跟著加高
     let h = t.s(32).max(t.fonts.body_height + t.s(10)).min(r.height());
     let y = (r.height() - h) / 2;
-    // 搜尋時右側是「搜尋含子資料夾」
-    let recursive = model.show_recursive.then(|| {
-        let w = recursive_width(hdc);
-        RECT { left: r.right - w, top: y, right: r.right, bottom: y + h }
-    });
-    // 左側：類型篩選籤，放不下的省略；後面一定留「日期」「大小」的位置
-    let limit = recursive.map_or(r.right, |rr| rr.left - t.s(12));
+    // 類型篩選籤，放不下的省略；後面一定留「日期」「大小」的位置
+    let limit = r.right;
     let drop_ws: Vec<(Which, i32)> = [Which::Date, Which::Size].into_iter().map(|w| (w, drop_width(model, w, hdc))).collect();
     let drops_total: i32 = drop_ws.iter().map(|(_, w)| w + t.s(8)).sum();
     let mut filters = Vec::new();
@@ -225,7 +200,7 @@ fn layout(hwnd: HWND, model: &Model, hdc: HDC) -> Layout {
         drops.push((which, rect, clear));
         x += w + t.s(8);
     }
-    Layout { filters, drops, recursive }
+    Layout { filters, drops }
 }
 
 /// 「日期」「大小」按鈕在螢幕上的位置（選單開在它下面）
@@ -270,9 +245,6 @@ fn hit_test(l: &Layout, x: i32, y: i32) -> Hit {
         if r.contains(x, y) {
             return Hit::Menu(*w);
         }
-    }
-    if l.recursive.is_some_and(|r| r.contains(x, y)) {
-        return Hit::Recursive;
     }
     Hit::None
 }
@@ -328,7 +300,6 @@ unsafe extern "system" fn chips_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
         WM_LBUTTONUP => {
             match current_hit(hwnd, x, y) {
                 Hit::Filter(c) => post(ACTION_FILTER, c.index()),
-                Hit::Recursive => post(ACTION_RECURSIVE, 0),
                 Hit::Menu(w) => post(ACTION_MENU, w as usize),
                 Hit::Clear(w) => post(ACTION_CLEAR, w as usize),
                 Hit::None => {}
@@ -376,7 +347,6 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         let first = !d.ready;
         d.ready = true;
         let mut busy = false;
-        let soft_hover = theme::blend(p.ink, p.background, 0.05);
 
         // 類型篩選籤：作用中的籤以深色實心淡入
         for c in category::ALL {
@@ -442,25 +412,6 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
             }
         }
 
-        // 含子資料夾（搜尋時才顯示）：勾選框交叉淡化
-        if let Some(rr) = l.recursive {
-            let h = step(&mut d.rec_hover, (d.hot == Hit::Recursive) as u8 as f32, anim::HOVER_MS, first, &mut busy);
-            let ck = step(&mut d.rec_check, model.recursive as u8 as f32, anim::TOGGLE_MS, first, &mut busy).clamp(0.0, 1.0);
-            if h > 0.001 {
-                theme::round_rect(dc, &rr, rr.height(), Some(anim::mix(p.background, soft_hover, h)), None);
-            }
-            let gr = RECT { left: rr.left + t.s(8), right: rr.left + t.s(32), ..rr };
-            if ck < 1.0 {
-                theme::draw_text(dc, &glyph::CHECKBOX.to_string(), &gr, t.fonts.icon, anim::mix(p.background, p.muted, 1.0 - ck), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            if ck > 0.0 {
-                theme::draw_text(dc, &glyph::CHECKBOX_CHECKED.to_string(), &gr, t.fonts.icon, anim::mix(p.background, p.accent, ck), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            let tr = RECT { left: gr.right + t.s(2), ..rr };
-            theme::draw_text(dc, recursive_label(), &tr, t.fonts.body, p.muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        } else {
-            d.rec_check.snap(model.recursive as u8 as f32);
-        }
         if busy {
             anim::request_frame(hwnd);
         }

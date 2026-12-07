@@ -4,7 +4,9 @@
 //! - 快速鍵：從快速鍵表（`feather_core::keymap::Keymap::help_sections`）產生，依分頁、檢視、移動與搜尋、檔案分段；
 //!   快速預覽的按鍵依目前的設定（懸停預覽或空白鍵預覽）；另有滑鼠的操作
 //! - 搜尋：範圍、篩選條件、搜尋語法（`searchquery::syntax_rows`，和 README 的表相同）、相關性排序、限制
-//! - 快速預覽、檔案與資料夾、檢視與版面、關於
+//! - 快速預覽、檔案與資料夾、檢視與版面
+//! - 新功能：最近幾版加的功能（更新後第一次開啟時，狀態列的「看看新功能」開在這一頁，見 whatsnew.rs）
+//! - 關於
 //!
 //! 只開一個：已經開著時換成新的內容（設定可能改了）並切到要看的分類。文字跟著「文字大小」放大（同設定視窗，
 //! 放不進螢幕時縮小，最小 100%）；顏色跟著主題。按鍵：↑↓／PgUp／PgDn／Home／End 捲動，Ctrl+Tab／Ctrl+PgDn
@@ -52,6 +54,8 @@ pub struct Page {
 pub enum Topic {
     Shortcuts = 0,
     Search = 1,
+    /// 新功能（在「關於」前面）
+    WhatsNew = 5,
 }
 
 /// 開著的說明頁（只開一個）
@@ -486,6 +490,60 @@ unsafe fn paint(hwnd: HWND, st: &State) {
 // ---------------------------------------------------------------- 內容
 
 /// 說明頁的內容（依目前的設定與快速鍵表）
+/// 「新功能」：最近幾版加的功能，一版一段，最新的在上面。只挑使用者不看更新紀錄就不會發現的；完整的在 CHANGELOG
+fn whats_new_page() -> Page {
+    let s = |v: &str| v.to_string();
+    let current = env!("CARGO_PKG_VERSION");
+    let heading = |v: &str| if v == current { trf!("{v}（這一版）", "{v} (this version)") } else { v.to_string() };
+    let mut blocks = vec![Block::Text(s(tr!(
+        "Stillfeather 最近幾版加了這些功能。完整的更新紀錄在 GitHub 的 CHANGELOG。",
+        "Here's what's new in recent versions of Stillfeather. The full list is in the CHANGELOG on GitHub."
+    )))];
+    let versions: [(&str, Vec<(&str, &str)>); 3] = [
+        (
+            "0.2.0",
+            vec![
+                ("剪貼簿的圖片或文字直接貼成檔案：Win+Shift+S 截圖後，在資料夾按 Ctrl+V 就存成 PNG；網址存成捷徑、文字存成 .txt。", "Paste a picture or text as a file: after Win+Shift+S, press Ctrl+V in a folder to save a PNG; a web address becomes a shortcut, other text a .txt."),
+                ("側欄「最近使用的檔案」：Windows 記下的、任何程式最近開過的檔案。", "Recent files in the sidebar: the files any program opened lately, from Windows' own list."),
+                ("檔案正在使用中、刪不掉時，說出是哪個程式開著它，可以切換過去或請它結束。", "When a file is in use, Stillfeather says which program has it open, and can switch to it or ask it to close."),
+                ("右鍵「移到新資料夾…」：把選取的項目放進一個新資料夾，按一次 Ctrl+Z 全部復原。", "Right-click › Move to new folder…: put the selected items in a new folder; one Ctrl+Z undoes it all."),
+                ("選取資料夾時狀態列顯示它的大小；側欄的磁碟顯示剩餘空間，快滿時變紅色。", "Selecting a folder shows its size in the status bar; drives in the sidebar show free space and turn red when nearly full."),
+                ("側欄可以直接拖曳資料夾：換順序、移到其他標籤，或把子資料夾、磁碟釘選進去；桌面、文件、音樂、影片、OneDrive 等預設就釘選好。", "Drag folders within the sidebar to reorder pins, move them between sections, or pin subfolders and drives; Desktop, Documents, Music, Videos, OneDrive and more are pinned by default."),
+                ("按「上一頁」「下一頁」回到剛才的資料夾時，原本選取的項目和捲動位置都還在。", "Back and Forward return to the items you had selected and where you had scrolled."),
+                ("搜尋框裡的範圍按鈕（寫著目前的範圍）：只搜這個資料夾、含子資料夾或整台電腦。", "The scope button in the search box (it shows the current scope): this folder only, including subfolders, or the whole PC."),
+                ("「所在位置」欄只在搜尋結果出現，寫成從搜尋起點開始的位置，滑鼠停在格子上看完整路徑。", "The Location column appears only in search results, showing the path from where the search started; hover for the full path."),
+                ("清單空著時直接寫出原因；篩選後沒有項目時，清單中間就有「清除篩選」。", "An empty list says why; when filters hide everything, “Clear filters” is right in the list."),
+                ("工具列按鈕依情況變灰：沒有選取時不能剪下、複製、刪除，剪貼簿沒有可以貼的東西時不能貼上。", "Toolbar buttons gray out when they can't be used: nothing selected, or nothing to paste."),
+                ("設定裡點選主題、文字大小等就馬上看得到效果，按「取消」改回去。", "Settings show their effect as you click (themes, text size and more); Cancel puts things back."),
+                ("Stillfeather 已經開著時從其他地方開資料夾，視窗會跳到最前面。", "Opening a folder from elsewhere brings Stillfeather to the front when it's already open."),
+            ],
+        ),
+        (
+            "0.1.8",
+            vec![
+                ("相片資料夾的詳細資料多出「拍攝日期」「尺寸」「長度」；搜尋可以用 taken:2024-07 依拍攝日期找。", "Photo folders get Date taken, Dimensions and Length columns; search by date taken with taken:2024-07."),
+                ("批次重新命名：選多個檔案按 F2，可以尋找取代、加上編號。", "Rename several files at once: select them and press F2 to find and replace or add numbers."),
+                ("側欄左上角的圖示可以換成自己的圖片（設定 › 側欄圖示）。", "Use your own picture as the sidebar logo (Settings › Sidebar logo)."),
+                ("路徑列按 Shift+Enter 只開啟所在的資料夾並選取那個項目，不執行。", "Shift+Enter in the path bar opens the containing folder and selects the item instead of running it."),
+            ],
+        ),
+        (
+            "0.1.7",
+            vec![
+                ("中鍵點資料夾在新分頁開啟（清單、側欄、路徑列都可以）。", "Middle-click a folder to open it in a new tab (in the list, the sidebar or the path bar)."),
+                ("路徑列可以執行程式，效果同 Win+R，例如輸入 cmd 就在這裡開命令提示字元。", "Run programs from the path bar, like Win+R; type cmd to open a command prompt here."),
+                ("側欄可以自訂標籤：在側欄按右鍵選「新增標籤…」，把資料夾拖到標籤的標題上。", "Make your own sidebar sections: right-click the sidebar, choose “New section…”, and drag folders onto its heading."),
+                ("在搜尋框按 ↓ 列出最近的搜尋，連篩選條件一起記。", "Press ↓ in the search box for your recent searches, filters included."),
+            ],
+        ),
+    ];
+    for (version, items) in versions {
+        blocks.push(Block::Section(heading(version)));
+        blocks.push(Block::Bullets(items.into_iter().map(|(zh, en)| s(tr!(zh, en))).collect()));
+    }
+    Page { title: s(tr!("新功能", "What's new")), glyph: glyph::STAR, blocks }
+}
+
 pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     let s = |v: &str| v.to_string();
     let rows = |list: &[(&str, &str)]| list.iter().map(|(k, d)| (k.to_string(), d.to_string())).collect::<Vec<_>>();
@@ -532,8 +590,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         glyph: glyph::SEARCH,
         blocks: vec![
             Block::Text(s(tr!(
-                "按 Ctrl+F 或右上角的放大鏡，輸入檔名後按 Enter。預設搜尋目前的資料夾（勾選「含子資料夾」時連子資料夾一起）；勾選搜尋框裡的「全域搜尋」會搜尋整台電腦的本機與卸除式磁碟。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。",
-                "Press Ctrl+F or the magnifier at the top right, type a file name and press Enter. Search covers the current folder (and its subfolders when “Include subfolders” is checked); check “Whole PC” in the search box to search every local and removable drive. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel."
+                "按 Ctrl+F 或右上角的放大鏡，輸入檔名後按 Enter。搜尋框右邊的範圍按鈕（寫著目前的範圍，例如「含子資料夾 ▾」）決定搜尋哪裡：只搜這個資料夾、含子資料夾（預設），或整台電腦的本機與卸除式磁碟；已經有結果時換範圍會重新搜尋。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。搜尋結果多一欄「所在位置」，搜尋目前的資料夾時寫成從這個資料夾開始的相對位置，滑鼠停在格子上看完整路徑。",
+                "Press Ctrl+F or the magnifier at the top right, type a file name and press Enter. The scope button in the search box (it shows the current scope, such as “Subfolders ▾”) sets where to look: this folder only, including subfolders (the default), or every local and removable drive on the PC; changing it re-runs a search that's already showing. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel. Search results get a Location column; when searching the current folder it shows the path from that folder, and hovering shows the full path."
             ))),
             Block::Section(s(tr!("最近搜尋", "Recent searches"))),
             Block::Text(s(tr!(
@@ -542,8 +600,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("篩選條件", "Filters"))),
             Block::Text(s(tr!(
-                "篩選籤列可以只看資料夾、圖片、文件、影音或壓縮檔；後面的「日期」可選今天、昨天、本週、本月、今年或自訂範圍，「大小」可選小於 1 MB、1～100 MB、100 MB～1 GB、大於 1 GB 或自訂。選了的條件顯示在按鈕上，按 × 清除，底部狀態列的「清除篩選」一次清掉。條件一改，現有的結果馬上跟著篩選，不必重新搜尋；有大小條件時不顯示資料夾。",
-                "The filter row shows only folders, images, documents, media or archives. After it, “Date” offers today, yesterday, this week, this month, this year or a custom range, and “Size” offers under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB or custom. A chosen condition shows on its button; click × to clear it, or “Clear filters” in the status bar to clear them all. Changing a condition filters the current results right away, without searching again. Folders are hidden while a size condition is set."
+                "篩選籤列可以只看資料夾、圖片、文件、影音或壓縮檔；後面的「日期」可選今天、昨天、本週、本月、今年或自訂範圍，「大小」可選小於 1 MB、1～100 MB、100 MB～1 GB、大於 1 GB 或自訂。選了的條件顯示在按鈕上，按 × 清除，底部狀態列的「清除篩選」一次清掉；篩選後沒有項目時，清單中間也有「清除篩選」按鈕。條件一改，現有的結果馬上跟著篩選，不必重新搜尋；有大小條件時不顯示資料夾。",
+                "The filter row shows only folders, images, documents, media or archives. After it, “Date” offers today, yesterday, this week, this month, this year or a custom range, and “Size” offers under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB or custom. A chosen condition shows on its button; click × to clear it, or “Clear filters” in the status bar to clear them all; when nothing matches, the empty list has a “Clear filters” button too. Changing a condition filters the current results right away, without searching again. Folders are hidden while a size condition is set."
             ))),
             Block::Text(s(tr!(
                 "搜尋框空著也可以搜尋，只要選了篩選條件：例如在「下載」選「文件」「本週」後按 Enter，就列出這週的文件。只寫條件、不寫檔名也可以（例如 ext:pdf dm:thisweek）。",
@@ -613,9 +671,13 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Bullets(vec![
                 s(tr!("在側欄的空白處或標籤的標題按右鍵，選「新增標籤…」，就多一個和「常用位置」「磁碟」同一層的標籤（例如「工作」「照片」）。", "Right-click empty space in the sidebar or a section heading and choose “New section…” to add a section alongside Favorites and Drives (for example Work or Photos).")),
                 s(tr!("把資料夾拖到標籤的標題上就放進那個標籤；已經釘選的資料夾按右鍵「移到其他標籤…」可以換位置。", "Drag a folder onto a section heading to add it there; right-click a pinned folder and choose “Move to another section…” to move it.")),
+                s(tr!("在側欄裡直接拖曳：釘選的資料夾拖到同一個標籤的其他位置就換順序，拖到別的標籤就移過去；沒釘選的資料夾（子資料夾、磁碟）拖到標籤裡就釘選在那裡。放開的位置有一條線標示；拖出側欄或按 Esc 取消。只改釘選，不會搬動資料夾。", "Drag within the sidebar: drag a pinned folder to another spot in its section to reorder it, or into another section to move it; drag any other folder (a subfolder or drive) into a section to pin it there. A line shows where it will go; drag outside the sidebar or press Esc to cancel. Only the pins change; no folder is moved.")),
+                s(tr!("使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive 預設釘選在「常用位置」，和自己釘選的一樣可以排序、移走或取消釘選。", "User, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to Favorites by default; you can reorder, move or unpin them like your own pins.")),
                 s(tr!("點標籤的標題收起或展開（下次開啟時照樣）；收起來時標題後面有「›」。", "Click a section heading to collapse or expand it (it stays that way next time); a collapsed section shows “›” after its name.")),
                 s(tr!("按住標籤的標題上下拖曳可以調整順序（常用位置與磁碟也可以），也可以在標題按右鍵選「往上移」「往下移」。", "Drag a section heading up or down to reorder it (Favorites and Drives too), or right-click it and choose “Move up” or “Move down”.")),
                 s(tr!("自訂標籤可以重新命名、刪除；刪除時裡面的資料夾移回「常用位置」，資料夾本身不會刪除。", "Your own sections can be renamed or deleted; deleting one moves its folders back to Favorites, and the folders themselves aren't deleted.")),
+                s(tr!("「常用位置」最前面的「最近使用的檔案」列出 Windows 記下的、任何程式最近開過的檔案（由新到舊，最多 150 個；刪掉、搬走的不列出）。", "“Recent files” at the top of Favorites lists the files any program opened lately, as Windows records them (newest first, up to 150; deleted or moved files are left out).")),
+                s(tr!("磁碟下面的細條是用量，右邊寫剩多少空間，剩不到一成時變紅色。選取一個資料夾時，狀態列顯示它的大小。", "The thin bar under each drive shows how full it is, with the free space beside it; it turns red below 10%. Select a folder to see its size in the status bar.")),
             ]),
             Block::Section(s(tr!("批次重新命名", "Renaming several items"))),
             Block::Bullets(vec![
@@ -629,7 +691,18 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("Delete 送到資源回收筒；要不要先確認照 Windows 資源回收筒「內容」裡的設定。", "Delete sends items to the Recycle Bin; whether it asks first follows the Recycle Bin's own setting in Windows.")),
                 s(tr!("Shift+Delete 永久刪除，一定先確認，無法復原。", "Shift+Delete deletes permanently; it always asks first and can't be undone.")),
                 s(tr!("Ctrl+Z 復原最近 30 個重新命名、移動與刪除；原位置已經有同名檔案時不會覆蓋它。", "Ctrl+Z undoes your last 30 renames, moves and deletes; it never overwrites a file of the same name.")),
+                s(tr!("右鍵「移到新資料夾…」把選取的項目搬進一個新資料夾並直接改名；按一次 Ctrl+Z 全部搬回原處、刪掉那個資料夾。", "Right-click › Move to new folder… puts the selected items in a new folder and lets you name it; one Ctrl+Z moves them all back and removes the folder.")),
             ]),
+            Block::Section(s(tr!("正在使用中的檔案", "Files in use"))),
+            Block::Text(s(tr!(
+                "刪除、搬移或重新命名時，要是有檔案被其他程式開著、擋住了，Stillfeather 會列出是哪些程式（用 Windows 內建的 Restart Manager 查）。勾選要結束的程式按「結束勾選的程式」（會先再問一次，像登出時一樣請程式自己關，還沒存的內容程式可能先問你），或在程式裡關掉檔案後按「重試」；只有一個程式時可以「切換到」它。處理好幾個項目時可以按「略過」：被佔用的項目都不處理，其他照常。選到資料夾時會檢查裡面的檔案（最多 600 個）。Stillfeather 自己的快速預覽開著那個檔案時，會先關掉預覽再試。桌面上刪除、搬移時 Windows 跳出的「檔案使用中」，Stillfeather 也會在上面列出是哪些程式（設定 › Windows 整合可以關掉）。",
+                "When a delete, move or rename is blocked because another program has a file open, Stillfeather lists the programs (using Windows' built-in Restart Manager). Tick the ones to close and choose “Close ticked programs” (you're asked first; each is asked to close as at sign-out, so it may offer to save), or close the files yourself and choose Try again; with a single program you can switch to it. With several items, Skip leaves every item in use alone and handles the rest. For folders, the files inside are checked (up to 600). If Stillfeather's own quick preview has the file open, the preview closes first. When Windows shows its own “File In Use” for a delete or move on the desktop, Stillfeather lists the programs on top of it too (turn this off in Settings › Windows integration)."
+            ))),
+            Block::Section(s(tr!("把剪貼簿貼成檔案", "Pasting the clipboard as a file"))),
+            Block::Text(s(tr!(
+                "剪貼簿裡沒有檔案、但有圖片或文字時，按 Ctrl+V（或「貼上」）直接存成檔案，存好就進入改名：圖片存成「螢幕擷取畫面 2026-12-06 160212.png」（用 Win+Shift+S 截圖後直接貼進資料夾），一個網址存成網際網路捷徑（.url，雙擊用瀏覽器開啟），其他文字存成 .txt（UTF-8）。Word、Excel 複製的文字會附一張圖，這時存成文字。",
+                "When the clipboard has a picture or text instead of files, Ctrl+V (or Paste) saves it as a file and lets you name it: a picture becomes “Screenshot 2026-12-06 160212.png” (take one with Win+Shift+S and paste it right into a folder), a single web address becomes an internet shortcut (.url, opens in your browser), and other text becomes a .txt file (UTF-8). Text copied from Word or Excel also carries a picture; it's saved as text."
+            ))),
             Block::Section(s(tr!("路徑與網路位置", "Paths and network locations"))),
             Block::Text(s(tr!(
                 "按路徑列的任何一層直接前往，按每一層右邊的箭頭列出那一層的子資料夾。Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（..、子資料夾名稱）或檔案路徑（開啟所在資料夾並選取它）。輸入 \\\\電腦名稱 列出那台電腦或 NAS 分享的資料夾，需要帳號密碼時會跳出 Windows 的登入視窗。",
@@ -665,8 +738,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%."
             ))),
             Block::Text(s(tr!(
-                "設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
-                "Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
+                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
             ))),
             Block::Section(s(tr!("拍攝日期、尺寸、長度", "Date taken, dimensions and length"))),
             Block::Text(s(tr!(
@@ -675,11 +748,15 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("分頁與雙欄", "Tabs and panes"))),
             Block::Text(s(tr!(
-                "左右兩欄各自有分頁和上一頁／下一頁紀錄；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
-                "Each pane has its own tabs and back/forward history; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
+                "左右兩欄各自有分頁和上一頁／下一頁紀錄，按上一頁回到剛才的資料夾時，原本選取的項目與捲動位置都還原；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
+                "Each pane has its own tabs and back/forward history, and going back to a folder restores the items you had selected and where you had scrolled; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
             ))),
         ],
     });
+
+    // ---- 新功能（頁的位置要和 Topic::WhatsNew 一致）
+    debug_assert_eq!(pages.len(), Topic::WhatsNew as usize);
+    pages.push(whats_new_page());
 
     // ---- 關於
     pages.push(Page {
@@ -695,4 +772,18 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         ],
     });
     pages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 狀態列的「看看新功能」開在「新功能」那一頁：Topic::WhatsNew 要對得上頁的位置
+    #[test]
+    fn whats_new_topic_points_at_its_page() {
+        let keymap = Keymap::with_overrides(&[]).0;
+        let pages = pages(&Settings::default(), &keymap);
+        assert_eq!(pages[Topic::WhatsNew as usize].glyph, glyph::STAR);
+        assert_eq!(pages[Topic::Search as usize].glyph, glyph::SEARCH);
+    }
 }

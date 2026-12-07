@@ -28,6 +28,21 @@ pub(in crate::win) struct ViewState {
     pub top: i32,
 }
 
+/// 離開一個資料夾時的選取與捲動位置（完整路徑）：按上一頁、下一頁回到這個資料夾時還原，同檔案總管
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::win) struct HistoryView {
+    pub selected: Vec<String>,
+    /// 有焦點的項目
+    pub focused: Option<String>,
+    /// 最上面那一列的項目（捲動位置）
+    pub top: Option<String>,
+}
+
+/// 每個分頁記住幾個資料夾的選取與捲動位置
+const HISTORY_VIEWS_MAX: usize = 64;
+/// 每個資料夾最多記住幾個選取的項目（全選了很大的資料夾時不必全部記）
+pub(in crate::win) const HISTORY_SELECT_MAX: usize = 5000;
+
 pub(in crate::win) struct Tab {
     pub path: String,
     pub requested: String,
@@ -62,10 +77,16 @@ pub(in crate::win) struct Tab {
     pub recursive: bool,
     /// 這次搜尋是整台電腦（全域搜尋）
     pub search_global: bool,
+    /// 顯示的是「最近使用的檔案」（`search_mode` 也是 true，用搜尋結果的清單顯示；見 search.rs 的 `show_recent`）
+    pub recent: bool,
     pub status: String,
     pub generation: u64,
     pub cancel: Arc<AtomicBool>,
     pub view: ViewState,
+    /// 離開過的資料夾的選取與捲動位置（小寫路徑 → 狀態，最近的在後面）
+    pub history_views: Vec<(String, HistoryView)>,
+    /// 上一頁、下一頁回到的資料夾讀好後要還原的焦點與捲動位置（選取放在 `pending_select`）
+    pub pending_history: Option<HistoryView>,
     pub pending_select: Vec<String>,
     pub pending_rename: bool,
     /// 隱藏中的分頁設定變更後需要重新讀取（切回時才讀，背景分頁不掃描）。
@@ -113,10 +134,13 @@ impl Tab {
             query: String::new(),
             recursive: true,
             search_global: false,
+            recent: false,
             status: tr!("選擇資料夾開始瀏覽", "Select a folder to start browsing").into(),
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             view: ViewState::default(),
+            history_views: Vec::new(),
+            pending_history: None,
             pending_select: Vec::new(),
             pending_rename: false,
             stale: false,
@@ -128,6 +152,24 @@ impl Tab {
             skipped: 0,
             notice: None,
         }
+    }
+
+    /// 記下離開 `folder` 時的選取與捲動位置（同一個資料夾只留最新的一份）
+    pub fn remember_view(&mut self, folder: &str, view: HistoryView) {
+        let key = folder.to_lowercase();
+        self.history_views.retain(|(k, _)| *k != key);
+        if view != HistoryView::default() {
+            self.history_views.push((key, view));
+        }
+        if self.history_views.len() > HISTORY_VIEWS_MAX {
+            self.history_views.remove(0);
+        }
+    }
+
+    /// 回到 `folder` 時要還原的選取與捲動位置
+    pub fn recall_view(&self, folder: &str) -> Option<HistoryView> {
+        let key = folder.to_lowercase();
+        self.history_views.iter().rev().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
     }
 
     pub fn display_path(&self) -> String {
@@ -235,6 +277,7 @@ impl Tab {
 
     /// 離開搜尋結果（改顯示資料夾）：相關性分數不再需要，排序換回搜尋前的
     pub(super) fn leave_search(&mut self) {
+        self.recent = false;
         self.scores = Vec::new();
         self.scorer = None;
         self.baked = Baked::default();
@@ -264,5 +307,33 @@ impl Tab {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.generation += 1;
         (self.generation, self.cancel.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_views_are_remembered_per_folder() {
+        let mut t = Tab::new();
+        let v = |s: &str| HistoryView { selected: vec![s.to_string()], focused: Some(s.to_string()), top: None };
+        t.remember_view(r"C:\Data", v(r"C:\Data\a"));
+        t.remember_view(r"C:\Other", v(r"C:\Other\b"));
+        // 不分大小寫；同一個資料夾只留最新的
+        t.remember_view(r"c:\data", v(r"C:\Data\c"));
+        assert_eq!(t.recall_view(r"C:\DATA"), Some(v(r"C:\Data\c")));
+        assert_eq!(t.history_views.len(), 2);
+        assert_eq!(t.recall_view(r"C:\Missing"), None);
+        // 什麼都沒選、也沒捲動：不必記（舊的那一份也拿掉）
+        t.remember_view(r"C:\Other", HistoryView::default());
+        assert_eq!(t.recall_view(r"C:\Other"), None);
+        // 有上限，最舊的先丟
+        for i in 0..100 {
+            t.remember_view(&format!(r"C:\F{i}"), v("x"));
+        }
+        assert_eq!(t.history_views.len(), HISTORY_VIEWS_MAX);
+        assert_eq!(t.recall_view(r"C:\F0"), None);
+        assert!(t.recall_view(r"C:\F99").is_some());
     }
 }

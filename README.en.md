@@ -22,11 +22,11 @@
   <a href="#keyboard-shortcuts">Shortcuts</a>
 </p>
 
-**v0.1.8** adds photo columns such as Date taken and Dimensions, plus batch rename, and search can find photos by date taken with `taken:`. You can also replace the sidebar logo with your own picture. This version also brings a new color picker and restores tabs from detached windows. [Full 0.1.8 release notes](docs/release-v0.1.8.md#new-features)
+**v0.2.0** lets you paste clipboard pictures and text as files (press Ctrl+V after a screenshot to save a PNG), adds Recent files to the sidebar, and tells you which program has a file open when it's in use. Selected folders show their size, and sidebar drives show free space. This version also adds Move to new folder…, and Back returns to your selection and scroll position. [Full 0.2.0 release notes](docs/release-v0.2.0.md#new-features)
 
 ## Copy between folders in one window
 
-Press **Ctrl+\\** to split the window. Each pane has its own tabs and back/forward history, so you can drag files straight from one pane to the other, or use **Copy to other pane** on the toolbar. Moved something by mistake? Press **Ctrl+Z** and it goes back where it was.
+Press **Ctrl+\\** to split the window. Each pane has its own tabs and back/forward history (going back restores your selection and scroll position), so you can drag files straight from one pane to the other, or use **Copy to other pane** on the toolbar. Moved something by mistake? Press **Ctrl+Z** and it goes back where it was.
 
 ![Switching tabs in the left pane, dragging a photo from the right pane into the Project plan folder, then pressing Ctrl+Z to move it back](docs/demo-en.gif)
 
@@ -84,7 +84,7 @@ Select several files and press **F2** to find and replace text or add numbers (b
 
 ### Search
 
-Search file names in the current folder (optionally including subfolders) or across the whole PC; the search box's hint shows where it will look. Several threads search at once, results appear as they're found, and you can cancel at any time. Press ↓ in the search box to list your last 10 searches, with their filters. If the search couldn't finish (too many results, or folders it couldn't read), the results say so.
+Search file names in the current folder (optionally including subfolders) or across the whole PC: pick one with the scope button in the search box (it shows the current scope), and the box's hint shows where it will look. The Location column shows each result's path from where the search started; hover for the full path. Several threads search at once, results appear as they're found, and you can cancel at any time. Press ↓ in the search box to list your last 10 searches, with their filters. If the search couldn't finish (too many results, or folders it couldn't read), the results say so.
 
 ![Searching ext:docx;pdf;xlsx across the demo folder and its subfolders finds five documents, each with its location](docs/search-en.png)
 
@@ -136,18 +136,23 @@ For fully custom colors, check “Custom colors (advanced)” under Settings ›
 - **Per-folder views**: eight views, from extra-large icons to details. Switch one folder to large icons and the others stay as they were. The icon views (extra-large, large and medium icons, tiles, and content) show thumbnails for pictures and videos, and for PDFs, PSDs and more when a thumbnail handler is installed, just like File Explorer.
 - **Filter chips**: show only folders, images, documents, media or archives in one click, with a count for each.
 - **Room for your files**: the current folder is the last part of the path bar, the filter chips share one row with the common actions, and the bottom is a single status line (the item count, or “N items selected” with their size), so the list takes about 70% of the window.
-- **Sidebar sections**: right-click empty space in the sidebar to add a section alongside Favorites and Drives, then drop folders onto it to pin them; click a section's heading to collapse or expand it, or drag it to reorder sections. Right-click a pinned folder to move it to another section, or right-click a section to rename or delete it (its folders go back to Favorites).
+- **Sidebar sections**: right-click empty space in the sidebar to add a section alongside Favorites and Drives, then drop folders onto it to pin them; click a section's heading to collapse or expand it, or drag it to reorder sections. Drag folders within the sidebar to reorder pins, move them to another section, or pin a subfolder or drive into a section (only the pins change; no folder is moved); right-clicking a pinned folder also lets you move it. Right-click a section to rename or delete it (its folders go back to Favorites). User, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to Favorites by default, and can be moved or unpinned too.
 - **Custom shortcuts**: Settings › Shortcuts is split into five pages by function. Click a command and press the key combination you want (Esc cancels). You're asked before taking a combination from another command; Reset restores the default, No shortcut turns it off, and changes apply when you save.
 - **The full right-click menu**: alongside Stillfeather's own commands, you get the entries installed programs add (Open in Terminal, 7-Zip, Git, Send to…), with no "Show more options" step.
 - **Open PowerShell window here**: right-click empty space in a folder, a folder, or a folder in the sidebar, no Shift needed. Uses PowerShell 7 when it's installed, otherwise the PowerShell built into Windows.
 - **Box selection and empty space**: like File Explorer, the selection highlight stops at the last column. Press on the empty space beside the items or below the last one and drag to draw a box and select several items (hold Ctrl to toggle, or Shift to add to what's already selected); click the empty space to clear the selection. To drag files, drag them from the items as before.
 - **Explorer's drag-and-drop rules**: dragging within a drive moves, dragging across drives copies, and Ctrl/Shift/Alt switch to copy, move or create a shortcut. Hover over a tab while dragging to switch to it.
 - **Live file list**: when another program adds, deletes, renames or changes files in a folder you're viewing, the list and sidebar update by themselves without pressing F5, and your selection and scroll position stay put. If the folder you're in is renamed, Stillfeather follows it; if it's deleted, it goes up one level.
+- **Recent files**: the first item under Favorites reads Windows' own recent list, showing the files any program opened lately (newest first, up to 150), with a Location column like search results.
+- **Folder size and free space**: select a folder and the status bar works out its size and file count in the background. Each drive in the sidebar has a thin usage bar and "45 GB free", turning red below 10%; with nothing selected, the status bar shows the current drive's free space too.
+- **Paste the clipboard as a file**: when the clipboard has a picture or text instead of files, Ctrl+V saves it as a file and starts a rename. Take a screenshot with Win+Shift+S and paste it into a folder to get "Screenshot 2026-12-06 160212.png"; a web address becomes an internet shortcut and other text a .txt file.
+- **Move to new folder**: select a few items, right-click and choose "Move to new folder…" to create a folder, move them in and name it right away.
+- **See which program has a file open**: when a delete, move or rename hits a file that's in use, Stillfeather uses Windows' built-in Restart Manager to name the programs, and lets you tick the ones to close, skip, or try again. No more guessing. When Windows shows its own "File In Use" for a delete on the desktop, Stillfeather lists the programs on top of it too (you can turn this off in Settings).
 - **Help**: press F1 or click ? at the top right to open a separate Help window with your current shortcuts, the search syntax, quick preview, drag and drop, and undo.
 
 ### Mistakes are easy to undo
 
-Ctrl+Z reverses your last 30 renames (a batch rename is undone in one go), moves and deletes. Delete sends files to the Recycle Bin first, and undo moves them back to where they were. If a file with the same name is already there, it won't be overwritten. Shift+Delete deletes permanently: it asks first and can't be undone. Whether moving to the Recycle Bin asks first follows Windows' own "Display delete confirmation dialog" setting in the Recycle Bin's Properties.
+Ctrl+Z reverses your last 30 renames (a batch rename is undone in one go), moves, deletes and "Move to new folder" actions. Delete sends files to the Recycle Bin first, and undo moves them back to where they were. If a file with the same name is already there, it won't be overwritten. Shift+Delete deletes permanently: it asks first and can't be undone. Whether moving to the Recycle Bin asks first follows Windows' own "Display delete confirmation dialog" setting in the Recycle Bin's Properties.
 
 ## Install
 

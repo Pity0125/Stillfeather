@@ -1,5 +1,7 @@
 //! 單一主視窗：同一 Windows 使用者、同一互動登入工作階段只有一個主視窗。
 //! 第二次啟動以 WM_COPYDATA 把路徑交給既有視窗，得到確認（回傳 1）後才結束。
+//! 交出去之後由這個程序把既有視窗拉到前面：這個程序通常是使用者剛從檔案總管、桌面或其他程式開啟的，
+//! Windows 允許它切換前景；既有視窗自己拉常常只會讓工作列的按鈕閃（見 util::bring_to_front）。
 //! 視窗類別名稱與互斥鎖都含使用者名稱；Local\ 命名空間本身就以工作階段區隔。
 
 use super::shellreg::user_tag;
@@ -64,7 +66,12 @@ fn send_to(hwnd: HWND, payload: &[u16]) -> bool {
     };
     let mut result: usize = 0;
     let ok = unsafe { SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const COPYDATASTRUCT as LPARAM, SMTO_ABORTIFHUNG, 3000, &mut result) };
-    ok != 0 && result == 1
+    let accepted = ok != 0 && result == 1;
+    if accepted {
+        // 既有視窗收到後也會自己拉一次（它有權限時），兩邊都做不會衝突
+        bring_to_front(hwnd);
+    }
+    accepted
 }
 
 impl Drop for Instance {

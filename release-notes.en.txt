@@ -1,8 +1,8 @@
-Date taken column, batch rename, and your own sidebar logo:
-• Photo folders show Date taken, Dimensions and Length in Details view, and you can sort by date taken
-• Search photos and videos by date taken, for example taken:2024-07
-• Select several files and press F2 to rename them all with a live preview; one Ctrl+Z undoes it
-• Replace the sidebar logo with your own picture, or hide it along with the name
-• A new color picker with a much larger palette, plus hex, RGB and HSV fields
-• Tabs in detached windows are restored when you start again
-• Shift+Enter in the path bar opens the containing folder and selects the item instead of running it
+Paste as files, Recent files, and see which program has a file open:
+• After Win+Shift+S, press Ctrl+V in a folder to save the screenshot as a PNG; a web address becomes a shortcut, other text a .txt
+• Recent files at the top of Favorites lists the files any program opened lately
+• When a file is in use, Stillfeather says which program has it open, and can switch to it or ask it to close
+• Right-click › Move to new folder…; one Ctrl+Z undoes it all
+• Selecting a folder shows its size; sidebar drives show free space and turn red when nearly full
+• Drag folders within the sidebar to reorder them, move them between sections, or pin them
+• Back and Forward return to the items you had selected and where you had scrolled

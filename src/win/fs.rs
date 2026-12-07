@@ -870,6 +870,74 @@ pub fn reparse_in_ancestors(path: &str, leaf_may_be_missing: bool) -> Result<Opt
     Ok(None)
 }
 
+#[cfg_attr(windows, link(name = "kernel32", kind = "raw-dylib"))]
+extern "system" {
+    fn GetDiskFreeSpaceExW(dir: *const u16, available: *mut u64, total: *mut u64, total_free: *mut u64) -> BOOL;
+}
+
+/// 磁碟的剩餘空間與總容量（剩餘是目前使用者可以用的，同檔案總管；有配額時可能比實際剩的少）。
+/// 沒有放光碟、讀卡機沒插卡、網路磁碟斷線時是 None。
+pub fn disk_space(root: &str) -> Option<(u64, u64)> {
+    let w = wide(root);
+    let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut available, &mut total, &mut free) } != 0;
+    (ok && total > 0).then_some((available, total))
+}
+
+/// 資料夾的總大小（選取一個資料夾時在狀態列顯示，見 App::folder_size_text）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderSize {
+    pub bytes: u64,
+    pub files: u64,
+    pub folders: u64,
+    /// 項目太多或花太久，只算了一部分（實際的大小比 bytes 大）
+    pub partial: bool,
+}
+
+/// 最多看幾個項目、花多少時間（在背景算，但很大的資料夾，例如整個磁碟，算不完也沒關係）
+pub const FOLDER_SIZE_LIMIT: u64 = 400_000;
+pub const FOLDER_SIZE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// 算資料夾裡所有檔案的大小（含子資料夾、隱藏檔）。不跟著連結（junction、符號連結）走，避免重複計算或繞圈；
+/// 雲端檔案用它記錄的大小，不會下載。讀不到的子資料夾（沒有權限）略過。取消時回傳 None。
+pub fn folder_size(root: &str, cancel: &AtomicBool) -> Option<FolderSize> {
+    let started = std::time::Instant::now();
+    let mut total = FolderSize::default();
+    let mut seen = 0u64;
+    let mut pending = vec![root.to_string()];
+    while let Some(dir) = pending.pop() {
+        let Ok(Some(mut f)) = Finder::open(&dir) else { continue };
+        while let Next::Item = f.next() {
+            if f.is_dots() {
+                continue;
+            }
+            seen += 1;
+            if seen.is_multiple_of(512) {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                if seen >= FOLDER_SIZE_LIMIT || started.elapsed() > FOLDER_SIZE_BUDGET {
+                    total.partial = true;
+                    return Some(total);
+                }
+            }
+            if f.attrs() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                total.folders += 1;
+                if !f.is_link() {
+                    pending.push(paths::join(&dir, &f.name()));
+                }
+            } else {
+                total.files += 1;
+                total.bytes += f.size();
+            }
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(total)
+}
+
 /// 資料夾樹內是否含重新解析點；找到第一個就停止。
 pub fn reparse_in_tree(root: &str) -> Result<Option<String>, String> {
     let mut pending = vec![root.to_string()];

@@ -204,6 +204,15 @@ impl Brushes {
     }
 }
 
+/// 警示用的紅色（磁碟空間不足的用量條；同對話方塊的錯誤圖示）
+pub fn danger(dark: bool) -> COLORREF {
+    if dark {
+        rgb(240, 128, 120)
+    } else {
+        rgb(204, 78, 70)
+    }
+}
+
 pub struct Fonts {
     pub ui: HFONT,
     pub ui_bold: HFONT,
@@ -657,6 +666,10 @@ pub mod glyph {
     pub const HELP: char = '\u{E897}';
     /// 圓圈裡的問號（側欄標頭的說明按鈕）
     pub const HELP_CIRCLE: char = '\u{E9CE}';
+    /// 時鐘（最近使用的檔案）
+    pub const HISTORY: char = '\u{E81C}';
+    /// 星號（說明的「新功能」）
+    pub const STAR: char = '\u{E734}';
     pub const PROPERTIES: char = '\u{E946}';
     pub const ADD: char = '\u{E710}';
     pub const CLOSE: char = '\u{E8BB}';

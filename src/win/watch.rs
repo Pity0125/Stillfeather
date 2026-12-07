@@ -29,6 +29,8 @@ use std::time::Instant;
 pub const WM_APP_WATCH: u32 = WM_APP + 6;
 /// 到了預定重新讀取的時間
 pub const TIMER_WATCH: usize = 14;
+/// 殼層送來的磁碟通知（插拔隨身碟、放入光碟；見 register_drive_events）
+pub const WM_APP_DRIVE_EVENT: u32 = WM_APP + 21;
 
 const SHCNRF_INTERRUPT_LEVEL: i32 = 0x0001;
 const SHCNRF_SHELL_LEVEL: i32 = 0x0002;
@@ -43,6 +45,12 @@ const SHCNE_ATTRIBUTES: u32 = 0x0000_0800;
 const SHCNE_UPDATEDIR: u32 = 0x0000_1000;
 const SHCNE_UPDATEITEM: u32 = 0x0000_2000;
 const SHCNE_RENAMEFOLDER: u32 = 0x0002_0000;
+const SHCNE_MEDIAINSERTED: u32 = 0x0000_0020;
+const SHCNE_MEDIAREMOVED: u32 = 0x0000_0040;
+const SHCNE_DRIVEREMOVED: u32 = 0x0000_0080;
+const SHCNE_DRIVEADD: u32 = 0x0000_0100;
+const SHCNE_DRIVEADDGUI: u32 = 0x0001_0000;
+const DRIVE_EVENTS: u32 = SHCNE_MEDIAINSERTED | SHCNE_MEDIAREMOVED | SHCNE_DRIVEREMOVED | SHCNE_DRIVEADD | SHCNE_DRIVEADDGUI;
 /// 中斷層級（直接來自檔案系統）的通知會帶這個旗標
 const SHCNE_INTERRUPT: u32 = 0x8000_0000;
 const EVENTS: u32 =
@@ -165,6 +173,45 @@ fn register(hwnd: HWND, path: &str) -> Reg {
         reg.pidl = pidl;
     }
     reg
+}
+
+/// 桌面的項目識別碼（空的 ITEMIDLIST：只有結尾的 0）
+static DESKTOP_PIDL: [u16; 1] = [0];
+
+/// 向殼層註冊磁碟的增減（插拔隨身碟、放入或退出光碟）：和檔案總管的「本機」同一個來源。
+/// 只靠 WM_DEVICECHANGE 時，有些隨身碟插上後側欄沒有更新（廣播在磁碟代號指派前就送出，或沒送到）。
+/// 回傳註冊代號；0 表示沒有註冊成功（仍有 WM_DEVICECHANGE 與切回視窗時的檢查）。
+pub fn register_drive_events(hwnd: HWND) -> u32 {
+    let Some(api) = api() else { return 0 };
+    let entry = ShChangeNotifyEntry { pidl: DESKTOP_PIDL.as_ptr() as *const c_void, recursive: 1 };
+    let id = unsafe { (api.register)(hwnd, SHCNRF_INTERRUPT_LEVEL | SHCNRF_SHELL_LEVEL | SHCNRF_NEW_DELIVERY, DRIVE_EVENTS as i32, WM_APP_DRIVE_EVENT, 1, &entry) };
+    if id == 0 {
+        super::crashlog::crumb("側欄：註冊磁碟增減通知失敗");
+    }
+    id
+}
+
+pub fn unregister_drive_events(id: u32) {
+    if id != 0 {
+        if let Some(api) = api() {
+            unsafe {
+                (api.deregister)(id);
+            }
+        }
+    }
+}
+
+/// 收下殼層的磁碟通知（SHCNRF_NewDelivery 的通知要 Lock／Unlock 才會釋放）
+pub fn ack_drive_event(wparam: WPARAM, lparam: LPARAM) {
+    let Some(api) = api() else { return };
+    let mut pidls: *mut *mut c_void = std::ptr::null_mut();
+    let mut event: i32 = 0;
+    unsafe {
+        let lock = (api.lock)(wparam as HANDLE, lparam as u32, &mut pidls, &mut event);
+        if lock != 0 {
+            (api.unlock)(lock);
+        }
+    }
 }
 
 fn unregister(reg: Reg) {

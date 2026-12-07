@@ -196,7 +196,7 @@ pub fn start_undo(action: Action, owner: HWND) {
         let report = match action {
             Action::Move { items } => undo_moves(&items, owner),
             Action::Recycle { items, since, until } => undo_recycle(&items, since, until),
-            Action::Rename { .. } | Action::Renames { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true },
+            Action::Rename { .. } | Action::Renames { .. } | Action::NewFolder { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true },
         };
         unsafe {
             CoUninitialize();
@@ -398,6 +398,11 @@ pub fn create_new_folder(dir: &str) -> Result<String, String> {
         }
     }
     Err(tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.").into())
+}
+
+/// 刪掉空的資料夾（裡面還有東西就留著，回傳 false）
+pub fn remove_empty_dir(path: &str) -> bool {
+    std::fs::remove_dir(paths::to_long_path(path)).is_ok()
 }
 
 pub fn rename(from: &str, to: &str) -> Result<(), String> {

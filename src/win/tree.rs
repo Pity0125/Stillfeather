@@ -24,10 +24,37 @@ use feather_core::watch::{self, Step};
 use std::sync::atomic::AtomicBool;
 
 pub(super) const FAVORITES_KEY: &str = "::favorites";
+/// 側欄「最近使用的檔案」節點的 path（不是真的路徑）
+pub(super) const RECENT_KEY: &str = "::recent";
 const BOOKMARK_MOVE: u16 = 450;
+/// 樹狀圖偵測到用左鍵拖曳項目（TVN_FIRST - 56）
+const TVN_BEGINDRAGW: u32 = 0u32.wrapping_sub(456);
 const DRIVES_KEY: &str = "::drives";
 /// 自訂標籤標題節點的路徑：後面接 `BookmarkGroups` 的索引
 pub(super) const GROUP_PREFIX: &str = "::bookmark-group/";
+
+/// 在側欄拖曳資料夾：放進某個大標籤的某個位置（釘選，或把已經釘選的搬過去、換順序）。
+/// 樹狀圖偵測到拖曳（TVN_BEGINDRAG）時開始，由側欄自己追蹤滑鼠，不是 OLE 拖放：
+/// 拖出側欄放開就是取消，不會因為放錯地方而搬動真的資料夾。
+pub(super) struct PinDrag {
+    path: String,
+    /// 側欄上顯示的名稱（狀態列的訊息用）
+    label: String,
+    /// 放開後會放到哪裡（None：不在可以放的地方，或就是原來的位置）
+    target: Option<PinTarget>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct PinTarget {
+    /// 自訂標籤的索引；None 是「常用位置」
+    group: Option<usize>,
+    /// 這個標籤裡的第幾個縫（usize::MAX：最後面）
+    slot: usize,
+    /// 畫插入線的高度（放到收起來的標籤時是 None，改成標示標題）
+    y: Option<i32>,
+    /// 收起來的標籤的標題
+    header: HTREEITEM,
+}
 
 /// 側欄大標籤的拖曳排序：按住標題、移動超過拖曳距離後開始，放開時移到最近的縫
 pub(super) struct SectionDrag {
@@ -173,8 +200,9 @@ impl App {
         self.nodes.clear();
         self.tree_fx.clear();
         self.tree_top = 0;
-        // 拖曳標籤到一半側欄重建了（例如另一個視窗改了設定）：取消拖曳、放開滑鼠
+        // 拖曳標籤或資料夾到一半側欄重建了（例如另一個視窗改了設定）：取消拖曳、放開滑鼠
         self.cancel_section_drag();
+        self.cancel_pin_drag();
         let folder = self.icons.tree_blank;
         let favorites = self.settings.favorites.clone();
         let groups = self.settings.bookmark_groups.clone();
@@ -183,20 +211,11 @@ impl App {
             let header = match section {
                 Section::Favorites => {
                     let fav = self.insert_header(tr!("常用位置", "Favorites"), FAVORITES_KEY.into());
-                    let known = [
-                        (tr!("使用者", "User"), Some(fs::profile_dir())),
-                        (tr!("桌面", "Desktop"), fs::known_folder(&fs::FOLDERID_DESKTOP)),
-                        (tr!("文件", "Documents"), fs::known_folder(&fs::FOLDERID_DOCUMENTS)),
-                        (tr!("下載", "Downloads"), fs::known_folder(&fs::FOLDERID_DOWNLOADS)),
-                        (tr!("圖片", "Pictures"), fs::known_folder(&fs::FOLDERID_PICTURES)),
-                    ];
-                    for (label, path) in known {
-                        if let Some(p) = path {
-                            self.insert_node(fav, label, folder, true, false, Node { path: p, kind: NodeKind::Favorite { custom: false }, loaded: false, token: 0 });
-                        }
-                    }
+                    // 最近使用的檔案：Windows 自己的最近清單（任何程式開過的檔案），放在常用位置的最前面
+                    self.insert_node(fav, tr!("最近使用的檔案", "Recent files"), folder, false, false, Node { path: RECENT_KEY.into(), kind: NodeKind::Recent, loaded: true, token: 0 });
+                    // 使用者、桌面、文件…也是一般的釘選（第一次開啟時加進設定檔，見 default_pin_paths），可以拖曳、取消釘選
                     for p in favorites.iter().filter(|p| in_group(p).is_none()) {
-                        let label = paths::tab_title(p);
+                        let label = pin_label(p);
                         self.insert_node(fav, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
                     }
                     fav
@@ -206,7 +225,7 @@ impl App {
                     let node = self.insert_header(name, format!("{GROUP_PREFIX}{i}"));
                     let mut any = false;
                     for p in favorites.iter().filter(|p| in_group(p) == Some(i)) {
-                        let label = paths::tab_title(p);
+                        let label = pin_label(p);
                         self.insert_node(node, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
                         any = true;
                     }
@@ -226,6 +245,8 @@ impl App {
                 send(self.tree, TVM_EXPAND, TVE_EXPAND, header);
             }
         }
+        // 磁碟的用量條（插拔隨身碟後側欄也會重建）
+        self.refresh_drive_space(true);
     }
 
     /// 點大標籤的標題（或在標題上按 Enter）：收起或展開
@@ -306,17 +327,23 @@ impl App {
         }
     }
 
-    /// 插拔 USB 等裝置後更新磁碟清單。
-    pub(super) fn refresh_drives(&mut self) {
-        let Some(root) = self.root_by_key(DRIVES_KEY) else { return };
+    /// 插拔 USB 等裝置後更新磁碟清單；有變時回傳 true（也重新讀剩餘空間）。
+    pub(super) fn refresh_drives(&mut self) -> bool {
+        let Some(root) = self.root_by_key(DRIVES_KEY) else { return false };
         let current: Vec<String> = fs::drives().into_iter().map(|d| d.0).collect();
         let shown: Vec<String> = self.children_of(root).iter().filter_map(|c| self.nodes.get(c).map(|n| n.path.clone())).collect();
         if current == shown {
-            return;
+            return false;
         }
+        crate::win::crashlog::crumb("側欄：磁碟清單變了");
         self.delete_children(root);
         self.fill_drives(root);
-        send(self.tree, TVM_EXPAND, TVE_EXPAND, root);
+        // 收起來的「磁碟」標籤維持收起
+        if !self.settings.is_collapsed(Section::Drives) {
+            send(self.tree, TVM_EXPAND, TVE_EXPAND, root);
+        }
+        self.refresh_drive_space(true);
+        true
     }
 
     pub(super) fn tree_notify(&mut self, code: u32, lparam: LPARAM) -> LRESULT {
@@ -340,6 +367,12 @@ impl App {
                     if self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::Header) {
                         self.remember_section_state(item);
                     }
+                    0
+                }
+                // 拖曳資料夾：釘選到某個大標籤，或把釘選的換位置、移到別的標籤
+                TVN_BEGINDRAGW => {
+                    let nm = &*(lparam as *const NMTREEVIEWW);
+                    self.begin_pin_drag(nm.itemNew.hItem);
                     0
                 }
                 TVN_DELETEITEMW => {
@@ -370,7 +403,7 @@ impl App {
         }
     }
 
-    /// 參考圖的側欄：選取項目是浮起的白色膠囊，懸停是淡色膠囊（皆以短動畫淡入淡出）；
+    /// 參考圖的側欄：選取項目是平的淺色膠囊（不畫陰影），懸停是淡色膠囊（皆以短動畫淡入淡出）；
     /// 「常用位置」「磁碟」這類標題用小字次要色，像區段標籤。
     unsafe fn tree_custom_draw(&mut self, lparam: LPARAM) -> LRESULT {
         let cd = &mut *(lparam as *mut NMTVCUSTOMDRAW);
@@ -393,8 +426,8 @@ impl App {
                 CDRF_SKIPDEFAULT
             }
             CDDS_POSTPAINT => {
-                // 拖曳大標籤：放開後會移到的縫畫一條重點色的線
-                if let Some(y) = self.section_drop_y() {
+                // 拖曳大標籤或資料夾：放開後會放到的縫畫一條重點色的線
+                if let Some(y) = self.section_drop_y().or_else(|| self.pin_drop_y()) {
                     let c = client_rect(self.tree);
                     let bar = RECT { left: c.left + self.s(10), top: y - self.s(1), right: c.right - self.s(10), bottom: y + self.s(2) };
                     theme::round_rect(cd.nmcd.hdc, &bar, self.s(3), Some(self.theme.pal.accent), None);
@@ -524,7 +557,7 @@ impl App {
     }
 
     fn node_path(&self, item: HTREEITEM) -> Option<String> {
-        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info)).map(|n| n.path.clone())
+        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent)).map(|n| n.path.clone())
     }
 
     fn tree_navigate(&mut self, item: HTREEITEM) {
@@ -532,6 +565,11 @@ impl App {
             // 大標籤：收起或展開（按住可以拖曳調整順序）
             Some(NodeKind::Header) => self.toggle_section(item),
             Some(NodeKind::Info) | None => {}
+            Some(NodeKind::Recent) => {
+                send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
+                let id = self.active_tab_id();
+                self.show_recent(id);
+            }
             Some(_) => {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
                 if let Some(p) = self.node_path(item) {
@@ -562,10 +600,12 @@ impl App {
             let tr = RECT { left: row.left + self.s(16), top: row.top + self.s(6), ..row };
             let pill = RECT { left: row.left + self.s(4), top: row.top + self.s(4), right: row.right - self.s(4), bottom: row.bottom };
             let pin_here = self.drop_pin && self.nodes.get(&item).is_some_and(|n| n.path == FAVORITES_KEY);
-            if pin_here || (group && drop_target) {
+            // 在側欄拖曳資料夾到收起來的標籤上
+            let drag_here = self.pin_drop_header() == Some(item);
+            if pin_here || (group && drop_target) || drag_here {
                 // 拖曳資料夾到這裡：標題變成重點色並提示放開即可放進來
                 theme::round_rect(hdc, &pill, self.s(12), Some(theme::blend(p.accent, p.sidebar, 0.14)), Some(p.accent));
-                let hint = if pin_here { tr!("放開即可釘選到常用位置", "Release to pin to Favorites").to_string() } else { trf!("放開即可放進「{label}」", "Release to add to “{label}”") };
+                let hint = if pin_here || (drag_here && !group) { tr!("放開即可釘選到常用位置", "Release to pin to Favorites").to_string() } else { trf!("放開即可放進「{label}」", "Release to add to “{label}”") };
                 theme::draw_text(hdc, &hint, &tr, f.body_small_bold, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 return;
             }
@@ -609,10 +649,11 @@ impl App {
         if drop_target {
             // 拖放到這個資料夾：重點色外框
             theme::round_rect(hdc, &pill, self.s(14), Some(theme::blend(p.accent, p.sidebar, 0.16)), Some(p.accent));
-        } else if sv > 0.5 {
-            theme::card(hdc, &pill, self.s(14), fill, None, &p, self.theme.dpi);
         } else if fill != p.sidebar {
-            theme::round_rect(hdc, &pill, self.s(14), Some(fill), None);
+            // 選取的膠囊不畫陰影：陰影會超出這一列，下一列沒有重畫時被切成一條硬邊（看起來像奇怪的陰影），
+            // 而且淡入到一半才突然出現。淺色時加一圈很淡的框，和側欄的底色分得開。
+            let border = (!p.dark && sv > 0.0).then(|| theme::blend(p.sidebar_ink, fill, 0.08 * sv));
+            theme::round_rect(hdc, &pill, self.s(14), Some(fill), border);
         }
 
         // 展開箭頭：放在樹狀圖的按鈕區（圖示左邊一個縮排寬），點這裡就會展開或收合
@@ -628,13 +669,42 @@ impl App {
         }
 
         if let Some(place) = self.nodes.get(&item).and_then(place_of) {
-            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive));
+            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent));
             self.draw_place_icon(hdc, &icon, place, badge, fill);
         }
 
-        let text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
+        let mut text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
         let font = if selected { f.body_bold } else { f.body };
-        theme::draw_text(hdc, &label, &text, font, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        let space = (kind == Some(NodeKind::Drive)).then(|| self.nodes.get(&item).and_then(|n| paths::drive_root(&n.path)).and_then(|r| self.drive_space.get(&r).copied())).flatten();
+        // 側欄太窄（例如換文字大小、重新排版的途中，列的寬度可能是負的）就不畫用量條，只畫名稱
+        let room = row.right - self.s(14) - text.left;
+        if let Some((free, total)) = space.filter(|_| room >= self.s(40)) {
+            // 磁碟：名稱往上移一點，下面畫細的用量條，右邊「剩 45 GB」（剩不到一成時變紅色）
+            let low = feather_core::format::low_space(free, total);
+            let warn = theme::danger(p.dark);
+            let bar_h = self.s(3).max(2);
+            let bar = RECT { left: text.left, top: row.bottom - self.s(9), right: row.right - self.s(14), bottom: row.bottom - self.s(9) + bar_h };
+            text.bottom = bar.top - self.s(1);
+            text.top = row.top + self.s(2);
+            let free_text = feather_core::format::free_space(free);
+            let w = theme::text_width(hdc, &free_text, f.body_small);
+            // 右邊和用量條對齊；左邊從同一個右緣往回量（以前從名稱的右緣量，比用量條多 4 像素，「剩」字被裁掉）
+            let fr = RECT { left: (bar.right - w - self.s(1)).max(text.left), right: bar.right, ..text };
+            // 不裁切：量出來的寬度和畫出來的差一點（中文字由連結的字型畫）時也不會切掉「剩」
+            theme::draw_text(hdc, &free_text, &fr, f.body_small, if low { warn } else { p.sidebar_muted }, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | 0x100 /* DT_NOCLIP */);
+            text.right = fr.left - self.s(6);
+            let track = theme::blend(p.sidebar_muted, fill, if p.dark { 0.28 } else { 0.22 });
+            theme::round_rect(hdc, &bar, bar_h, Some(track), None);
+            let used = total.saturating_sub(free) as f64 / total as f64;
+            let filled = ((bar.width() as f64 * used).round() as i32).clamp(0, bar.width().max(0));
+            if filled > 0 {
+                let ur = RECT { right: bar.left + filled.max(bar_h), ..bar };
+                theme::round_rect(hdc, &ur, bar_h, Some(if low { warn } else { p.accent }), None);
+            }
+        }
+        if text.right > text.left {
+            theme::draw_text(hdc, &label, &text, font, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
     }
 
     /// 位置圖示：最上層（常用位置、磁碟）放在淡色圓角方塊裡，子資料夾只畫彩色圖形。
@@ -887,12 +957,184 @@ impl App {
         d.active
     }
 
+    // ---------------------------------------------------------------- 拖曳資料夾釘選
+
+    /// 樹狀圖偵測到拖曳（TVN_BEGINDRAG）：資料夾（釘選的、子資料夾、磁碟）可以拖到大標籤裡釘選或換位置
+    fn begin_pin_drag(&mut self, item: HTREEITEM) {
+        let Some(node) = self.nodes.get(&item) else { return };
+        if !matches!(node.kind, NodeKind::Favorite { .. } | NodeKind::Folder | NodeKind::Drive) {
+            return;
+        }
+        let path = node.path.clone();
+        let label = self.tree_item_text(item);
+        self.cancel_section_drag();
+        unsafe {
+            SetCapture(self.tree);
+        }
+        self.pin_drag = Some(PinDrag { path, label, target: None });
+        let mut p = cursor_pos();
+        unsafe {
+            ScreenToClient(self.tree, &mut p);
+        }
+        self.pin_move_to(p);
+    }
+
+    /// 可以放的位置：每個展開的大標籤（磁碟除外）裡，每個釘選的上緣與最後一個的下面；收起來的標籤放到最後面
+    fn pin_targets(&self) -> Vec<PinTarget> {
+        let headers = self.section_headers();
+        let mut out = Vec::new();
+        for (hi, &h) in headers.iter().enumerate() {
+            let group = match self.section_of(h) {
+                Some(Section::Favorites) => None,
+                Some(Section::Group(i)) => Some(i),
+                _ => continue,
+            };
+            let expanded = send(self.tree, TVM_GETITEMSTATE, h as usize, TVIS_EXPANDED as LPARAM) as u32 & TVIS_EXPANDED != 0;
+            let Some(hr) = self.tree_row_rect(h) else { continue };
+            if !expanded {
+                out.push(PinTarget { group, slot: usize::MAX, y: None, header: h });
+                continue;
+            }
+            let children = self.children_of(h);
+            let pins: Vec<HTREEITEM> = children.iter().copied().filter(|c| self.nodes.get(c).is_some_and(|n| matches!(n.kind, NodeKind::Favorite { .. }))).collect();
+            // 這個標籤的下緣：下一個標題的上緣，或最後一列的下緣
+            let end = headers.get(hi + 1).and_then(|n| self.tree_row_rect(*n)).map(|r| r.top).or_else(|| {
+                let last = send(self.tree, TVM_GETNEXTITEM, TVGN_LASTVISIBLE, 0) as HTREEITEM;
+                (last != 0).then(|| self.tree_row_rect(last)).flatten().map(|r| r.bottom)
+            });
+            for (k, p) in pins.iter().enumerate() {
+                if let Some(r) = self.tree_row_rect(*p) {
+                    out.push(PinTarget { group, slot: k, y: Some(r.top), header: h });
+                }
+            }
+            // 最後面：最後一個釘選（或「最近使用的檔案」、空標籤的提示）下面
+            let after = match (pins.last(), children.last()) {
+                (Some(_), _) => end,
+                // 空的標籤：插在「把資料夾拖到這裡」那一列上
+                (None, Some(c)) if self.nodes.get(c).is_some_and(|n| n.kind == NodeKind::Info) => self.tree_row_rect(*c).map(|r| r.top),
+                (None, Some(c)) => self.tree_row_rect(*c).map(|r| r.bottom),
+                (None, None) => Some(hr.bottom),
+            };
+            if let Some(y) = after {
+                out.push(PinTarget { group, slot: pins.len(), y: Some(y), header: h });
+            }
+        }
+        out
+    }
+
+    /// 拖曳中移動滑鼠：找最近的位置；在側欄外面就是沒有位置（放開是取消）
+    fn pin_move_to(&mut self, pt: POINT) {
+        let c = client_rect(self.tree);
+        let inside = pt.x >= c.left && pt.x < c.right && pt.y >= c.top - self.s(4) && pt.y < c.bottom + self.s(4);
+        if inside {
+            if pt.y < c.top + self.s(16) {
+                send(self.tree, WM_VSCROLL, SB_LINEUP, 0);
+            } else if pt.y > c.bottom - self.s(16) {
+                send(self.tree, WM_VSCROLL, SB_LINEDOWN, 0);
+            }
+        }
+        let target = if inside {
+            self.pin_targets()
+                .into_iter()
+                .min_by_key(|t| {
+                    let y = t.y.unwrap_or_else(|| self.tree_row_rect(t.header).map(|r| (r.top + r.bottom) / 2).unwrap_or(i32::MAX / 2));
+                    (y - pt.y).abs()
+                })
+                .filter(|t| self.pin_target_moves(t))
+        } else {
+            None
+        };
+        unsafe {
+            SetCursor(LoadCursorW(0, (if target.is_some() { IDC_ARROW } else { IDC_NO }) as *const u16));
+        }
+        let Some(d) = self.pin_drag.as_mut() else { return };
+        if d.target != target {
+            d.target = target;
+            invalidate(self.tree);
+        }
+    }
+
+    /// 放到這裡會不會改變什麼（拖回自己原來的位置不算）
+    fn pin_target_moves(&self, t: &PinTarget) -> bool {
+        let Some(d) = self.pin_drag.as_ref() else { return false };
+        let mut favorites = self.settings.favorites.clone();
+        let mut groups = self.settings.bookmark_groups.clone();
+        sidebar::place_pin(&mut favorites, &mut groups, paths::trim_end_sep(&d.path), t.group, t.slot)
+    }
+
+    fn pin_move(&mut self, lparam: LPARAM) -> bool {
+        if self.pin_drag.is_none() {
+            return false;
+        }
+        self.pin_move_to(POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) });
+        true
+    }
+
+    /// 放開：釘選到那個位置，或把已經釘選的搬過去
+    fn pin_release(&mut self) -> bool {
+        let Some(d) = self.pin_drag.take() else { return false };
+        unsafe {
+            if GetCapture() == self.tree {
+                ReleaseCapture();
+            }
+        }
+        invalidate(self.tree);
+        let Some(t) = d.target else { return true };
+        let path = paths::trim_end_sep(&d.path).to_string();
+        let pinned = self.is_pinned(&path);
+        if !pinned && (!fs::is_dir(&path) || !paths::is_fully_qualified(&path)) {
+            return true;
+        }
+        if !pinned && self.settings.favorites.len() >= feather_core::settings::MAX_FAVORITES {
+            self.set_footer(trf!("最多只能釘選 {} 個資料夾", "You can pin up to {} folders", feather_core::settings::MAX_FAVORITES));
+            return true;
+        }
+        let mut settings = self.settings.clone();
+        if !sidebar::place_pin(&mut settings.favorites, &mut settings.bookmark_groups, &path, t.group, t.slot) {
+            return true;
+        }
+        let target = t.group.and_then(|g| settings.bookmark_groups.get(g)).map(|(n, _)| n.clone()).unwrap_or_else(|| tr!("常用位置", "Favorites").into());
+        let title = if pinned { pin_label(&path) } else { d.label };
+        let message = if pinned && self.settings.group_of(&path) == t.group {
+            trf!("已移動「{title}」", "Moved “{title}”")
+        } else if pinned {
+            trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”")
+        } else {
+            trf!("已把「{title}」釘選到「{target}」", "Pinned “{title}” to “{target}”")
+        };
+        crate::win::crashlog::crumb("側欄：拖曳釘選");
+        self.save_sections(settings, message);
+        true
+    }
+
+    /// 滑鼠被搶走、按了 Esc：取消拖曳。有在拖曳時回傳 true
+    pub(super) fn cancel_pin_drag(&mut self) -> bool {
+        let Some(_) = self.pin_drag.take() else { return false };
+        unsafe {
+            if GetCapture() == self.tree {
+                ReleaseCapture();
+            }
+        }
+        invalidate(self.tree);
+        true
+    }
+
+    /// 拖曳資料夾時，放開後會插入的位置的高度
+    fn pin_drop_y(&self) -> Option<i32> {
+        self.pin_drag.as_ref().and_then(|d| d.target).and_then(|t| t.y)
+    }
+
+    /// 拖曳資料夾到收起來的標籤上：標示那個標題
+    fn pin_drop_header(&self) -> Option<HTREEITEM> {
+        self.pin_drag.as_ref().and_then(|d| d.target).filter(|t| t.y.is_none()).map(|t| t.header)
+    }
+
     /// 拖曳大標籤時，放開後會移到的縫的高度（放回原處時沒有）
     fn section_drop_y(&self) -> Option<i32> {
         let d = self.section_drag.as_ref().filter(|d| d.active)?;
         let slot = d.slot.filter(|s| *s != d.from && *s != d.from + 1)?;
         let c = client_rect(self.tree);
-        self.section_slots().get(slot).map(|y| (*y).clamp(c.top + self.s(2), c.bottom - self.s(2)))
+        self.section_slots().get(slot).map(|y| (*y).clamp(c.top + self.s(2), (c.bottom - self.s(2)).max(c.top + self.s(2))))
     }
 
     pub(super) fn tree_context_menu(&mut self, pt: POINT, keyboard: bool) {
@@ -989,7 +1231,7 @@ impl App {
                         let mut settings = self.settings.clone();
                         settings.move_bookmark(&path, group);
                         let target = group.and_then(|g| names.get(g).cloned()).unwrap_or_else(|| tr!("常用位置", "Favorites").into());
-                        let title = paths::tab_title(&path);
+                        let title = pin_label(&path);
                         self.save_sections(settings, trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”"));
                     }
                 }
@@ -1036,8 +1278,15 @@ unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             WM_LBUTTONDBLCLK if a.section_at(lparam) => return 0,
             WM_MOUSEMOVE if a.section_move(lparam) => return 0,
             WM_LBUTTONUP if a.section_release() => return 0,
+            // 拖曳資料夾到大標籤裡（TVN_BEGINDRAG 開始後由側欄追蹤滑鼠）
+            WM_MOUSEMOVE if a.pin_move(lparam) => return 0,
+            WM_LBUTTONUP if a.pin_release() => return 0,
             WM_CAPTURECHANGED => {
                 a.cancel_section_drag();
+                // 自己放開滑鼠（pin_release）時已經拿掉了；這裡是被別的視窗搶走
+                if lparam as HWND != hwnd {
+                    a.cancel_pin_drag();
+                }
             }
             _ => {}
         }
@@ -1070,6 +1319,7 @@ pub(super) enum Place {
     Videos,
     Cloud,
     Folder,
+    Recent,
     SystemDrive,
     Drive,
     Removable,
@@ -1091,12 +1341,36 @@ impl Place {
             Place::Videos => (glyph::VIDEO, rgb(140, 108, 206)),
             Place::Cloud => (glyph::CLOUD, rgb(56, 128, 220)),
             Place::Folder => (glyph::FOLDER_FILL, rgb(218, 160, 48)),
+            Place::Recent => (glyph::HISTORY, rgb(46, 146, 190)),
             Place::SystemDrive => (glyph::HARD_DRIVE, accent),
             Place::Drive => (glyph::HARD_DRIVE, rgb(112, 122, 140)),
             Place::Removable => (glyph::USB, rgb(212, 136, 56)),
             Place::NetworkDrive => (glyph::MAP_DRIVE, rgb(70, 128, 200)),
             Place::Disc => (glyph::HARD_DRIVE, rgb(150, 110, 190)),
         }
+    }
+}
+
+/// 預設釘選的資料夾（第一次開啟時加進常用位置，見 sidebar::seed_pins）：使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive，
+/// 存在的才加
+pub(super) fn default_pin_paths() -> Vec<String> {
+    known_places().iter().map(|(p, _)| paths::trim_end_sep(p).to_string()).filter(|p| fs::is_dir(p)).collect()
+}
+
+/// 釘選在側欄上的名稱：Windows 的常用資料夾用中文名稱（桌面、文件…，不管實際的資料夾名稱是不是 Desktop），
+/// 其他用資料夾名稱
+pub(super) fn pin_label(path: &str) -> String {
+    let known = known_places().iter().find(|(p, _)| paths::same_path(p, path)).map(|(_, place)| *place);
+    match known {
+        Some(Place::Home) => tr!("使用者", "User").into(),
+        Some(Place::Desktop) => tr!("桌面", "Desktop").into(),
+        Some(Place::Documents) => tr!("文件", "Documents").into(),
+        Some(Place::Downloads) => tr!("下載", "Downloads").into(),
+        Some(Place::Pictures) => tr!("圖片", "Pictures").into(),
+        Some(Place::Music) => tr!("音樂", "Music").into(),
+        Some(Place::Videos) => tr!("影片", "Videos").into(),
+        Some(Place::Cloud) => "OneDrive".into(),
+        _ => paths::tab_title(path),
     }
 }
 
@@ -1124,6 +1398,7 @@ fn known_places() -> &'static [(String, Place)] {
 fn place_of(node: &Node) -> Option<Place> {
     match node.kind {
         NodeKind::Header | NodeKind::Info => None,
+        NodeKind::Recent => Some(Place::Recent),
         NodeKind::Drive => {
             let w = wide(&node.path);
             let kind = unsafe { GetDriveTypeW(w.as_ptr()) };

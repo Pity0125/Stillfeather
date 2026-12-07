@@ -20,6 +20,9 @@ pub enum Action {
     Move { items: Vec<(String, String)> },
     /// 刪除到資源回收筒：原本的位置，以及操作期間（FILETIME，100 奈秒單位）
     Recycle { items: Vec<String>, since: u64, until: u64 },
+    /// 移到新資料夾：在 `dir` 建了 `folder`（完整路徑；建好後馬上改了名就跟著換，見 `History::renamed`），
+    /// 把 `names` 從 `dir` 搬進去。按一次 Ctrl+Z 全部搬回 `dir`，資料夾空了就刪掉
+    NewFolder { dir: String, folder: String, names: Vec<String> },
 }
 
 impl Action {
@@ -33,6 +36,7 @@ impl Action {
             Action::Move { items } => trf!("移動 {} 個項目", "move of {} items", items.len()),
             Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion").to_string(),
             Action::Recycle { items, .. } => trf!("刪除 {} 個項目", "deletion of {} items", items.len()),
+            Action::NewFolder { .. } => tr!("移到新資料夾", "move to a new folder").to_string(),
         }
     }
 }
@@ -49,6 +53,7 @@ impl History {
             Action::Rename { .. } => false,
             Action::Renames { items } | Action::Move { items } => items.is_empty(),
             Action::Recycle { items, .. } => items.is_empty(),
+            Action::NewFolder { names, .. } => names.is_empty(),
         };
         if empty {
             return;
@@ -57,6 +62,18 @@ impl History {
         if self.items.len() > MAX_UNDO {
             let extra = self.items.len() - MAX_UNDO;
             self.items.drain(..extra);
+        }
+    }
+
+    /// 剛「移到新資料夾」又把那個資料夾改了名（建好後直接進入改名）：記在同一筆裡，按一次 Ctrl+Z 就全部復原。
+    /// 是的話回傳 true（不必另外記一筆重新命名）。
+    pub fn renamed(&mut self, from: &str, to: &str) -> bool {
+        match self.items.last_mut() {
+            Some(Action::NewFolder { folder, .. }) if paths::eq_ignore_case(folder, from) => {
+                *folder = to.to_string();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -254,5 +271,19 @@ mod tests {
         let now = filetime_now();
         assert!(now > 132_223_104_000_000_000);
         assert!(now < 195_000_000_000_000_000);
+    }
+
+    #[test]
+    fn new_folder_follows_its_rename() {
+        let mut h = History::default();
+        h.push(Action::NewFolder { dir: "C:\\a".into(), folder: "C:\\a\\新增資料夾".into(), names: vec![] });
+        assert!(h.is_empty(), "沒有搬任何項目不記");
+        h.push(Action::NewFolder { dir: "C:\\a".into(), folder: "C:\\a\\新增資料夾".into(), names: vec!["x.txt".into()] });
+        assert!(h.renamed("C:\\A\\新增資料夾", "C:\\a\\報告"));
+        assert_eq!(h.last(), Some(&Action::NewFolder { dir: "C:\\a".into(), folder: "C:\\a\\報告".into(), names: vec!["x.txt".into()] }));
+        // 改的不是那個資料夾：照常另外記
+        assert!(!h.renamed("C:\\a\\x.txt", "C:\\a\\y.txt"));
+        assert_eq!(h.len(), 1);
+        assert!(!h.last().unwrap().label().is_empty());
     }
 }

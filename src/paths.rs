@@ -274,6 +274,24 @@ pub fn is_same_or_descendant(ancestor: &str, candidate: &str) -> bool {
     }
 }
 
+/// 搜尋結果的「所在位置」：相對於搜尋起點的路徑，比完整路徑短很多（完整位置在滑鼠停著時顯示）。
+/// 就在起點裡的項目顯示起點資料夾的名稱；起點之外（不應該發生）照樣顯示完整路徑。
+pub fn relative_location(root: &str, dir: &str) -> String {
+    let r = normalize_separators(root);
+    let d = normalize_separators(dir);
+    let r = trim_end_sep(&r);
+    let d = trim_end_sep(&d);
+    match starts_with_ignore_case(d, r) {
+        Some(end) if end == d.len() => {
+            let name = file_name(r);
+            if name.is_empty() { r.to_string() } else { name.to_string() }
+        }
+        Some(end) if r.ends_with('\\') => d[end..].to_string(),
+        Some(end) if d[end..].starts_with('\\') => d[end + 1..].to_string(),
+        _ => dir.to_string(),
+    }
+}
+
 /// 對外部開啟要求比對「相同路徑字串」：與 C# 版相同，只去掉結尾分隔符號後逐字比較。
 pub fn same_request_path(a: &str, b: &str) -> bool {
     trim_end_sep(a) == trim_end_sep(b)
@@ -414,6 +432,21 @@ pub fn segments(path: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relative_locations() {
+        use super::relative_location as rel;
+        assert_eq!(rel(r"C:\Users\pity0", r"C:\Users\pity0\下載\專案企劃"), r"下載\專案企劃");
+        assert_eq!(rel(r"C:\Users\pity0\", r"c:\users\PITY0\下載"), "下載");
+        // 就在起點裡：起點資料夾的名稱
+        assert_eq!(rel(r"C:\Users\pity0", r"C:\Users\pity0"), "pity0");
+        assert_eq!(rel(r"C:\", r"C:\"), r"C:\");
+        assert_eq!(rel(r"C:\", r"C:\Windows\System32"), r"Windows\System32");
+        assert_eq!(rel(r"\\nas\share", r"\\nas\share\相片\2024"), r"相片\2024");
+        // 名稱只是開頭相同的另一個資料夾、起點之外：完整路徑
+        assert_eq!(rel(r"C:\Data", r"C:\Database\x"), r"C:\Database\x");
+        assert_eq!(rel(r"D:\a", r"C:\a\b"), r"C:\a\b");
+    }
+
     use super::*;
 
     #[test]

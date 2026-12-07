@@ -119,6 +119,16 @@ pub fn create(parent: HWND, id: u16, kind: Kind, text: &str, surface: Surface, f
     }
 }
 
+/// 換掉下拉選單按鈕前面的圖示（搜尋框的「範圍」跟著目前的範圍換圖示）
+pub fn set_menu_glyph(hwnd: HWND, glyph: char) {
+    if let Some(d) = unsafe { data(hwnd) } {
+        if matches!(d.kind, Kind::Menu(g) if g != glyph) {
+            d.kind = Kind::Menu(glyph);
+            invalidate(hwnd);
+        }
+    }
+}
+
 /// 有勾選狀態的按鈕（核取方塊、分段選項）
 fn checkable(d: &Data) -> bool {
     matches!(d.kind, Kind::Toggle | Kind::Segment | Kind::Nav(_) | Kind::Swatch)

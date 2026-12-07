@@ -55,7 +55,10 @@ impl App {
         let mut items = Vec::new();
         // 搜尋結果：相關性（檔名完全相同的在前，再來是開頭相同、在詞的開頭出現、中間有出現）
         if searching {
-            items.push(Item::radio(id::SORT_RELEVANCE, tr!("相關性", "Relevance"), relevance));
+            // 最近使用的檔案：分數是使用的先後
+            let recent = self.active_tab().is_some_and(|t| t.recent);
+            let label = if recent { tr!("使用時間（最近的在前）", "Last used (newest first)") } else { tr!("相關性", "Relevance") };
+            items.push(Item::radio(id::SORT_RELEVANCE, label, relevance));
         }
         items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME));
         items.push(Item::radio(id::SORT_DATE, tr!("修改日期（新的在前）", "Date modified (newest first)"), col == sorting::COL_MODIFIED));

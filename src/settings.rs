@@ -136,6 +136,14 @@ pub struct Settings {
     pub show_brand: bool,
     /// 側欄的圖示換成自己的圖片（存在設定檔旁的 `brand::FILE_NAME`；Rust 版專用）
     pub custom_logo: bool,
+    /// 上次開啟的是哪一版（Rust 版專用）：更新後第一次開啟時提示新功能（見 whatsnew.rs）。舊的設定檔沒有
+    pub last_version: Option<String>,
+    /// 主視窗顯示「三個小技巧」卡片，按 × 關掉後不再顯示（Rust 版專用）。全新安裝是 true；
+    /// 舊的設定檔沒有這一項，當成已經看過（已經在用的人不再提示）
+    pub welcome_tips: bool,
+    /// 預設的資料夾（使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive）已經加進 `favorites`（Rust 版專用；
+    /// 見 sidebar::seed_pins）。沒有這一項時（全新安裝、舊的設定檔）開啟時加一次，之後可以自由排序、取消釘選
+    pub default_pins: bool,
 }
 
 impl Default for Settings {
@@ -170,6 +178,9 @@ impl Default for Settings {
             text_size: 100,
             show_brand: true,
             custom_logo: false,
+            last_version: None,
+            welcome_tips: true,
+            default_pins: false,
         }
     }
 }
@@ -454,6 +465,15 @@ impl Settings {
         }
         // 最近搜尋只是方便用的紀錄：看不懂的那一筆略過，不讓整個設定檔讀不進來
         s.recent_searches = recent::from_json(root.get("RecentSearches"));
+        // 沒有這一項（舊的設定檔）：已經在用的人，不再顯示小技巧
+        s.welcome_tips = matches!(root.get("WelcomeTips"), Some(Value::Bool(true)));
+        s.default_pins = matches!(root.get("DefaultPins"), Some(Value::Bool(true)));
+        // 上次開啟的版本只用來提示新功能：看不懂就當成沒有
+        if let Some(Value::Str(v)) = root.get("LastVersion") {
+            if !v.trim().is_empty() {
+                s.last_version = Some(v.trim().to_string());
+            }
+        }
         s.shortcuts = string_lists(&root, "Shortcuts")?;
         s.validate()?;
         Ok(s)
@@ -470,7 +490,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -494,6 +514,9 @@ impl Settings {
             self.text_size,
             self.show_brand,
             self.custom_logo,
+            opt(&self.last_version),
+            self.welcome_tips,
+            self.default_pins,
             encode_lists(&self.bookmark_groups),
             sidebar_order,
             collapsed,
@@ -571,6 +594,9 @@ mod tests {
             text_size: 130,
             show_brand: false,
             custom_logo: true,
+            last_version: Some("0.1.9".into()),
+            welcome_tips: false,
+            default_pins: true,
         };
         let text = s.to_json();
         assert!(text.contains("專案"));
@@ -592,6 +618,13 @@ mod tests {
         assert_eq!(s.text_size, 100);
         // 舊的設定檔沒有 ShowBrand、CustomLogo：顯示原本的圖示與名稱
         assert!(s.show_brand && !s.custom_logo);
+        // 舊的設定檔沒有 LastVersion：不知道上次開的是哪一版
+        assert!(s.last_version.is_none());
+        // 舊的設定檔沒有 WelcomeTips：已經在用的人，不顯示小技巧；全新安裝才顯示
+        assert!(!s.welcome_tips);
+        assert!(Settings::default().welcome_tips);
+        // 舊的設定檔沒有 DefaultPins：開啟時把預設的資料夾加進常用位置一次
+        assert!(!s.default_pins && !Settings::default().default_pins);
         // 舊的設定檔沒有 Theme：預設主題（自訂的重點色照樣保留，在「進階」）
         assert_eq!(s.theme, crate::themes::DEFAULT);
         assert_eq!(s.accent_color.as_deref(), Some("#005FB8"));

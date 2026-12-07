@@ -155,8 +155,11 @@ impl App {
                 return;
             }
         };
+        // 離開目前的資料夾：記下選取與捲動位置，之後按上一頁、下一頁回來時還原
+        self.remember_history_view(tab_id, &path);
         let Some(tab) = self.tabs.get_mut(&tab_id) else { return };
         let (generation, cancel) = tab.begin_work();
+        tab.pending_history = None;
         tab.work_started = Some(std::time::Instant::now());
         tab.loading = true;
         tab.searching = false;
@@ -294,11 +297,13 @@ impl App {
             Err(FsError::Cancelled) => {
                 tab.status = tr!("已取消讀取", "Cancelled reading").into();
                 tab.pending_select.clear();
+                tab.pending_history = None;
                 tab.pending_rename = false;
             }
             Err(FsError::Message(e)) => {
                 tab.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
                 tab.pending_select.clear();
+                tab.pending_history = None;
                 tab.pending_rename = false;
                 // 讀不到的是畫面上這個資料夾本身（重新整理、切回隱藏的分頁）：舊內容已經不對了，清空，只顯示原因。
                 // 換到別的資料夾失敗時（例如輸入了不存在的路徑），畫面上的仍是原本資料夾的內容，保留。
@@ -353,19 +358,31 @@ impl App {
         self.navigate(tab_id, &folder, kind, vec![path]);
     }
 
+    /// 上一頁：回到上一個資料夾，選取與捲動位置照離開時的樣子（同檔案總管）
     pub(in crate::win) fn go_back(&mut self) {
         let id = self.active_tab_id();
         let target = self.tabs.get(&id).and_then(|t| if t.loading { None } else { t.back.last().cloned() });
         if let Some(t) = target {
-            self.navigate(id, &t, NavKind::Back, vec![]);
+            self.go_history(id, &t, NavKind::Back);
         }
     }
 
+    /// 下一頁：同上一頁，也還原選取與捲動位置
     pub(in crate::win) fn go_forward(&mut self) {
         let id = self.active_tab_id();
         let target = self.tabs.get(&id).and_then(|t| if t.loading { None } else { t.forward.last().cloned() });
         if let Some(t) = target {
-            self.navigate(id, &t, NavKind::Forward, vec![]);
+            self.go_history(id, &t, NavKind::Forward);
+        }
+    }
+
+    fn go_history(&mut self, id: TabId, target: &str, kind: NavKind) {
+        let saved = self.tabs.get(&id).and_then(|t| t.recall_view(target));
+        let select = saved.as_ref().map(|v| v.selected.clone()).unwrap_or_default();
+        self.navigate(id, target, kind, select);
+        // 開始讀取了才交代要還原的焦點與捲動位置（讀好後由 refresh_list 套用）
+        if let Some(tab) = self.tabs.get_mut(&id).filter(|t| t.loading) {
+            tab.pending_history = saved;
         }
     }
 
@@ -381,6 +398,11 @@ impl App {
     /// 重新整理：回到目前資料夾清單，保留選取。
     pub(in crate::win) fn refresh_tab(&mut self, id: TabId) {
         let Some(tab) = self.tabs.get(&id) else { return };
+        // 最近使用的檔案：重新讀一次 Windows 的最近清單
+        if tab.recent {
+            self.show_recent(id);
+            return;
+        }
         if tab.path.is_empty() {
             return;
         }

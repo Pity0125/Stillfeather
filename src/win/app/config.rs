@@ -56,19 +56,30 @@ impl App {
             default_fm: exe.as_deref().is_some_and(shellreg::is_default_file_manager),
             win_e: shellreg::win_e_choice(),
             picker: shellreg::picker_choice(),
+            in_use: shellreg::in_use_choice(),
         };
-        if let Some((new, want)) = settings_dialog::show(self.hwnd, &current, was) {
+        let result = settings_dialog::show(self.hwnd, &current, was);
+        // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
+        let original = self.settings_backup.take();
+        if let Some((new, want)) = result {
             let english = new.language.english(system_ui_chinese());
-            if current != self.settings {
+            if current != *original.as_ref().unwrap_or(&self.settings) {
+                if let Some(o) = original {
+                    self.apply_settings(o);
+                }
                 self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values."));
                 return;
             }
             let saved = match write_settings(&new) {
                 Ok(()) => {
+                    // 預覽時已經是這個樣子：照樣套用一次（側欄圖示的檔案剛寫好，要重讀）
                     self.apply_settings(new);
                     true
                 }
                 Err(e) => {
+                    if let Some(o) = original {
+                        self.apply_settings(o);
+                    }
                     self.show_error(&trf!("設定未儲存，保留先前設定：{e}", "Settings weren't saved; the previous settings are kept: {e}"));
                     false
                 }
@@ -76,13 +87,16 @@ impl App {
             if want.win_e != was.win_e {
                 let _ = shellreg::set_win_e_choice(want.win_e);
             }
+            if want.in_use != was.in_use {
+                let _ = shellreg::set_in_use_choice(want.in_use);
+            }
             if want.default_fm != was.default_fm {
                 self.set_default_file_manager(want.default_fm);
             } else if want.win_e != was.win_e && want.default_fm {
                 self.set_footer(if want.win_e { tr!("Win+E 會開 Stillfeather（在背景攔截按鍵）", "Win+E opens Stillfeather (the key is intercepted in the background)").into() } else { tr!("已停止攔截 Win+E", "Stopped intercepting Win+E").into() });
             }
-            if want.default_fm != was.default_fm || want.win_e != was.win_e {
-                // 依「設為預設檔案總管」與「攔截 Win+E」啟動或停止背景攔截
+            if want.default_fm != was.default_fm || want.win_e != was.win_e || want.in_use != was.in_use {
+                // 依「設為預設檔案總管」「攔截 Win+E」「檔案使用中」啟動或停止背景程序（已經在執行時請它重新看要開哪些功能）
                 crate::win::wine::maintain();
             }
             if want.picker != was.picker {
@@ -92,6 +106,9 @@ impl App {
             if saved && english != feather_core::i18n::english() {
                 self.offer_language_restart(english);
             }
+        } else if let Some(o) = original {
+            // 取消：預覽過的設定改回原本的樣子
+            self.apply_settings(o);
         }
         // 在設定裡按「檢查更新」找到新版本：現在提醒
         self.after_settings_closed();
@@ -110,13 +127,7 @@ impl App {
             self.open_paths(vec![path], false, false);
             return;
         }
-        let front = unsafe {
-            if IsIconic(self.hwnd) != 0 {
-                ShowWindow(self.hwnd, SW_RESTORE);
-            }
-            SetForegroundWindow(self.hwnd) != 0
-        };
-        if !front {
+        if !bring_to_front(self.hwnd) {
             crate::win::shellwin::log("無法把視窗拉到前面（Windows 不允許）");
         }
         let Some(t) = self.tabs.get(&id) else { return };
@@ -207,6 +218,21 @@ impl App {
             Ok(()) if on => self.set_footer(tr!("已設為預設檔案總管：Win+E 與開啟資料夾都會使用 Stillfeather", "Set as the default file manager: Win+E and opening folders both use Stillfeather").into()),
             Ok(()) => self.set_footer(tr!("已改回 Windows 檔案總管", "Switched back to File Explorer").into()),
             Err(e) => self.show_error(&trf!("無法變更預設檔案總管：{e}", "Couldn't change the default file manager: {e}")),
+        }
+    }
+
+    /// 設定視窗裡點選了會改變外觀的設定（主題、深淺色、文字大小、自訂顏色、側欄、清單…）：先套用到主視窗
+    /// 看效果，還沒寫進設定檔。第一次預覽時記下原本的設定，按「取消」或關掉設定時由 open_settings 改回去，
+    /// 按「儲存」時才寫入。`logo`：設定裡選的側欄圖片（還沒存檔，不能從檔案讀）。
+    pub(in crate::win) fn preview_settings(&mut self, new: Settings, logo: Option<feather_core::brand::Logo>) {
+        if self.settings_backup.is_none() {
+            self.settings_backup = Some(self.settings.clone());
+        }
+        self.apply_settings(new);
+        self.logo = logo;
+        self.logo_gen = self.logo_gen.wrapping_add(1);
+        unsafe {
+            InvalidateRect(self.hwnd, std::ptr::null(), 0);
         }
     }
 

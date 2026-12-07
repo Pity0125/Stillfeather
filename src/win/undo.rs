@@ -1,4 +1,4 @@
-//! 復原（Ctrl+Z）：重新命名、移動（含拖放與剪下貼上）、刪除到資源回收筒。
+//! 復原（Ctrl+Z）：重新命名、移動（含拖放與剪下貼上）、刪除到資源回收筒、移到新資料夾。
 //!
 //! 操作完成時記下「做了什麼」（feather_core::undo::Action）；按 Ctrl+Z 時先檢查檔案系統的現況，
 //! 已經被別的程式改動、無法復原的紀錄直接略過，往前找下一個可以復原的。
@@ -55,6 +55,10 @@ impl App {
     }
 
     pub(super) fn record_rename(&mut self, from: &str, to: &str) {
+        // 剛「移到新資料夾」後直接幫那個資料夾取名：記在同一筆，按一次 Ctrl+Z 全部復原
+        if self.history.renamed(from, to) {
+            return;
+        }
         self.history.push(Action::Rename { from: from.to_string(), to: to.to_string() });
     }
 
@@ -124,6 +128,31 @@ impl App {
                             "Undid rename: {n} item is back to its old name",
                             "Undid rename: {n} items are back to their old names"
                         ));
+                    }
+                    return;
+                }
+                Action::NewFolder { dir, folder, names } => {
+                    // 還在新資料夾裡、原處也還空著的搬回去（同一個資料夾底下，直接改路徑）
+                    let back: Vec<(String, String)> = names
+                        .iter()
+                        .map(|n| (paths::join(&folder, n), paths::join(&dir, n)))
+                        .filter(|(inside, original)| exists(inside) && !exists(original))
+                        .collect();
+                    if back.is_empty() && !exists(&folder) {
+                        continue;
+                    }
+                    let results = fileops::rename_all(&back);
+                    let restored: Vec<String> = back.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|((_, original), _)| original.clone()).collect();
+                    let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+                    // 搬空了才刪掉資料夾（使用者另外放進去的東西不動）
+                    let removed = fileops::remove_empty_dir(&folder);
+                    self.refresh_after_undo(&restored);
+                    if let Some(e) = errors.first() {
+                        self.show_error(&trf!("已搬回 {} 個項目，{} 個無法搬回：{}", "Moved {} items back; {} couldn't be moved back: {}", restored.len(), errors.len(), e));
+                    } else if removed {
+                        self.set_footer(trn!(restored.len(); "已復原移到新資料夾：{} 個項目搬回原處，資料夾已刪除", "Undid move to a new folder: {} item is back and the folder was removed", "Undid move to a new folder: {} items are back and the folder was removed", restored.len()));
+                    } else {
+                        self.set_footer(trf!("已把 {} 個項目搬回原處；「{}」裡還有其他東西，沒有刪除", "Moved {} items back; “{}” still has other things in it, so it was kept", restored.len(), paths::file_name(&folder)));
                     }
                     return;
                 }
