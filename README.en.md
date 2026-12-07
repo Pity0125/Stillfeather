@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-24654e?style=for-the-badge" alt="Download for Windows"></a>
 </p>
-<p align="center">Windows 10 / 11 · GPL-3.0 · <a href="README.md">繁體中文</a> · <b>English</b></p>
+<p align="center">Windows 11 · GPL-3.0 · <a href="README.md">繁體中文</a> · <b>English</b></p>
 
 ![Stillfeather's main window, light on the left half and dark on the right: project documents in the left pane and trip photo thumbnails in the right pane](docs/main-window-en.png)
 

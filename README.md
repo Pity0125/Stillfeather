@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-24654e?style=for-the-badge" alt="下載 Windows 版"></a>
 </p>
-<p align="center">Windows 10 / 11 · GPL-3.0 · <b>繁體中文</b> · <a href="README.en.md">English</a></p>
+<p align="center">Windows 11 · GPL-3.0 · <b>繁體中文</b> · <a href="README.en.md">English</a></p>
 
 ![Stillfeather 主畫面，左半是淺色、右半是深色：左欄列出專案企劃的文件，右欄是旅行相片的縮圖](docs/main-window.png)
 
