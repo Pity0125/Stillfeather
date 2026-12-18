@@ -26,9 +26,53 @@ impl App {
         id
     }
 
+    /// 已經開著 `path` 這個資料夾的分頁（不分大小寫、結尾的反斜線不算；還沒讀取的分頁看它要開的位置；
+    /// 搜尋結果與「最近使用」不算）。作用中的分頁優先。
+    pub(in crate::win) fn tab_with_folder(&self, path: &str) -> Option<TabId> {
+        if path.is_empty() {
+            return None;
+        }
+        let same = |id: &TabId| self.tabs.get(id).is_some_and(|t| !t.search_mode && !t.recent && paths::same_path(&t.display_path(), path));
+        let active = self.active_tab_id();
+        if same(&active) {
+            return Some(active);
+        }
+        self.ws.all_tabs().find(|id| same(id))
+    }
+
+    /// 切到分頁 `id`（在看得到的欄位時和點分頁一樣淡入；在收起的右欄時先開雙欄）
+    pub(super) fn switch_to_tab(&mut self, id: TabId) {
+        match self.ws.side_of(id) {
+            Some(side) if side == Side::Left || self.ws.dual => {
+                if let Some(i) = self.ws.group(side).tabs.iter().position(|t| *t == id) {
+                    self.select_tab(side, i);
+                }
+            }
+            _ => {
+                self.show_tab(id);
+                self.update_chrome();
+            }
+        }
+    }
+
+    /// 在新分頁開啟資料夾（「在新分頁開啟」、一次開好幾個資料夾）；已經有分頁開著同一個資料夾就切過去，
+    /// 不重複開兩個一樣的。「新增分頁」（＋、Ctrl+T）與「複製分頁」是明確要多一個，不走這裡。
+    pub(in crate::win) fn open_tab(&mut self, side: Side, path: &str) -> TabId {
+        if let Some(id) = self.tab_with_folder(path) {
+            self.switch_to_tab(id);
+            self.set_footer(trf!("「{}」已經開著，切到那個分頁", "“{}” is already open; switched to its tab", paths::tab_title(path)));
+            return id;
+        }
+        self.new_tab(side, path)
+    }
+
     /// 中鍵點資料夾：在新分頁開啟。和瀏覽器一樣插在目前分頁的後面、不切過去（按著 Shift 時切過去），
-    /// 可以一口氣開好幾個；分頁切過去時才讀取。選擇器沒有分頁：在原地開啟。
+    /// 可以一口氣開好幾個；分頁切過去時才讀取。選擇器沒有分頁：在原地開啟。已經有分頁開著同一個資料夾就切過去。
     pub(in crate::win) fn open_in_background_tab(&mut self, side: Side, path: &str) {
+        if !self.picker_mode() && self.tab_with_folder(path).is_some() {
+            self.open_tab(side, path);
+            return;
+        }
         if self.picker_mode() || key_down(VK_SHIFT) {
             self.new_tab(side, path);
             return;
@@ -237,6 +281,7 @@ impl App {
                 self.tab_menu(side, index, pt);
             }
             tabs::Action::Detach => self.detach_tab(side, index, POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) }),
+            tabs::Action::Merge => self.merge_tab(side, index, POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) }),
             tabs::Action::Move => {
                 let to = Side::from_index(((lparam as usize) >> 16) & 0xF);
                 let gap = (lparam as usize) & 0xFFFF;
@@ -318,19 +363,16 @@ impl App {
         if !startup && !bring_to_front(self.hwnd) {
             crate::win::crashlog::crumb("開啟要求：無法把視窗拉到前面");
         }
-        // Win+E：啟動時開首頁；已經開著就在新分頁開首頁（像檔案總管每次開新視窗）
+        // Win+E：啟動時開首頁；已經開著就在新分頁開首頁（像檔案總管每次開新視窗），已經有分頁開著首頁時切過去
         let home = requested.iter().any(|p| p == feather_core::install::HOME_MARKER);
         let requested: Vec<String> = requested.into_iter().filter(|p| p != feather_core::install::HOME_MARKER).collect();
         if home && requested.is_empty() && (!startup || restored) {
             let path = self.default_path.clone();
-            // 剛還原了上次的分頁、其中已經有首頁：切過去就好，不再多開一個
-            if restored {
-                let home_tab = self.ws.all_tabs().find(|id| self.tabs.get(id).is_some_and(|t| paths::same_request_path(&t.display_path(), &path)));
-                if let Some(id) = home_tab {
-                    self.show_tab(id);
-                    self.update_chrome();
-                    return;
-                }
+            // 已經有分頁開著首頁：切過去就好，不再多開一個
+            if let Some(id) = self.tab_with_folder(&path) {
+                self.show_tab(id);
+                self.update_chrome();
+                return;
             }
             let side = self.active_side();
             self.new_tab(side, &path);
@@ -356,7 +398,7 @@ impl App {
             } else {
                 (full.clone(), vec![])
             };
-            let existing = self.ws.all_tabs().find(|id| self.tabs.get(id).is_some_and(|t| paths::same_request_path(&t.display_path(), &path)));
+            let existing = self.tab_with_folder(&path);
             if let Some(id) = existing {
                 self.show_tab(id);
                 if !select.is_empty() {
@@ -431,6 +473,10 @@ impl App {
             for path in w.left.tabs.iter().chain(&w.right.tabs) {
                 if self.ws.group(Side::Left).tabs.len() >= 2 * feather_core::session::MAX_TABS {
                     break;
+                }
+                // 主視窗（或先併進來的）已經有同一個資料夾：不再多開一個
+                if self.tab_with_folder(path).is_some() {
+                    continue;
                 }
                 add(self, Side::Left, path);
                 merged += 1;

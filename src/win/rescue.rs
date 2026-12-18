@@ -4,12 +4,13 @@
 //! - [`rescue_if_crash_loop`]：前面一分鐘內已經有三次沒能正常啟動時，不開 Stillfeather，而是改回 Windows 檔案總管
 //!   （預設檔案總管、Win+E 的背景攔截、其他程式的開啟檔案視窗），用它開啟這次要開的位置，並說明怎麼重新開啟。
 //!   使用者連資料夾都打不開的情況就不會發生；選擇記成「關」，修好之後在設定重新勾選即可。
+//! - [`hand_off_virtual_folders`]：explore 動詞交來的虛擬資料夾（本機、控制台等）交還 Windows 檔案總管。
 //! - [`migrate_data_dir`]／[`remove_old_data_dir`]：舊版（0.1.0 與最初發佈的 0.1.1）的 %LOCALAPPDATA%\FeatherFiles 搬到 %LOCALAPPDATA%\Stillfeather。
 
 use super::shellreg;
 use super::util::*;
 use super::sys::*;
-use feather_core::{crashguard, install, paths};
+use feather_core::{crashguard, install, paths, runline};
 
 fn local_app_data() -> Option<String> {
     std::env::var("LOCALAPPDATA").ok().filter(|s| !s.trim().is_empty())
@@ -158,6 +159,52 @@ pub(super) fn open_in_explorer(targets: &[String]) {
     if !opened {
         open_with_explorer(None);
     }
+}
+
+/// 命令列上的 `::{CLSID}`、`shell:` 位置：explore 動詞登記在 Folder 底下（見 install::explore_keys），
+/// 其他程式用它開本機、控制台、資源回收筒這類虛擬資料夾時也會啟動 Stillfeather，交來的是這種名稱。
+/// 解析得到檔案系統裡的資料夾（`shell:downloads` 等）就換成它的路徑照常開；其他用 open 動詞交還 Windows 檔案總管
+/// （Stillfeather 沒有接手 open，不會又轉回來）。回傳留給 Stillfeather 開的位置。
+pub(super) fn hand_off_virtual_folders(paths: Vec<String>) -> Vec<String> {
+    if !paths.iter().any(|p| runline::is_shell_location(p)) {
+        return paths;
+    }
+    // 解析 shell: 位置與殼層的 open 動詞都可能用到 COM
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    }
+    let mut keep = Vec::new();
+    for p in paths {
+        if !runline::is_shell_location(&p) {
+            keep.push(p);
+            continue;
+        }
+        let name = p.trim().trim_matches('"');
+        match shell_location_dir(name) {
+            Some(dir) => keep.push(dir),
+            None => {
+                super::crashlog::crumb("explore：虛擬資料夾交還 Windows 檔案總管");
+                open_with_explorer(Some(name));
+            }
+        }
+    }
+    keep
+}
+
+/// `shell:downloads`、`::{CLSID}` 對應的檔案系統資料夾；虛擬資料夾或解析不了時是 None
+fn shell_location_dir(name: &str) -> Option<String> {
+    let w = wide(name);
+    let mut pidl: *mut std::ffi::c_void = std::ptr::null_mut();
+    let hr = unsafe { SHParseDisplayName(w.as_ptr(), std::ptr::null_mut(), &mut pidl, 0, std::ptr::null_mut()) };
+    if hr < 0 || pidl.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; 32_768];
+    let ok = unsafe { SHGetPathFromIDListEx(pidl, buf.as_mut_ptr(), buf.len() as u32, 0) } != 0;
+    unsafe {
+        CoTaskMemFree(pidl);
+    }
+    ok.then(|| from_wide(&buf)).filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir())
 }
 
 /// 以 open 動詞在檔案總管開 `folder`（None：「本機」）；不行就直接執行 explorer.exe

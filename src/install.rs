@@ -151,6 +151,34 @@ pub fn win_e_key() -> String {
 
 const FOLDER_CLASSES: [&str; 2] = [r"Software\Classes\Directory\shell", r"Software\Classes\Drive\shell"];
 
+/// 所有資料夾（含本機、控制台、資源回收筒這類虛擬資料夾）的類別。只接手它的 explore 動詞（見 [`explore_keys`]）。
+const FOLDER_SHELL: &str = r"Software\Classes\Folder\shell";
+
+/// 「explore」動詞：明確指定用它開資料夾的程式（Electron 的 `shell.openPath`，例如 GitHub Desktop 的
+/// 「在檔案總管中顯示」）不看預設動詞，原本一定開 Windows 檔案總管。
+///
+/// Chromium 的 `ui::win::OpenFolderViaShell` 還指定了類別 `folder`（`SEE_MASK_CLASSNAME`），Windows 只看 Folder 底下的動詞，
+/// Directory、Drive 底下的不會被找到，所以三個都加：Directory、Drive 給沒有指定類別的程式，Folder 給 Chromium 這類。
+/// Folder 也包含虛擬資料夾，交來的會是 `::{CLSID}` 這類名稱，啟動時交還 Windows 檔案總管（見 win::rescue::hand_off_virtual_folders）。
+/// 系統的 Folder\shell\explore\command 有 `DelegateExecute`（檔案總管的 COM 元件，比命令優先），所以同 Win+E 寫一個空值蓋過
+/// （[`folder_explore_command_key`]）。都只給程式呼叫、不出現在右鍵選單（`ProgrammaticAccessOnly`）。
+/// 「open」動詞不動：救援與交還虛擬資料夾時要靠它開 Windows 檔案總管（見 rescue.rs）。
+pub fn explore_keys() -> Vec<String> {
+    FOLDER_CLASSES.iter().copied().chain([FOLDER_SHELL]).map(|c| format!(r"{c}\explore")).collect()
+}
+
+/// Folder 底下 explore 動詞的命令機碼：要另外寫空的 `DelegateExecute`（見 [`explore_keys`]）
+pub fn folder_explore_command_key() -> String {
+    format!(r"{FOLDER_SHELL}\explore\command")
+}
+
+pub fn explore_command_keys() -> Vec<String> {
+    explore_keys().into_iter().map(|k| format!(r"{k}\command")).collect()
+}
+
+/// explore 動詞不出現在右鍵選單的標記（值的名稱，內容是空字串）
+pub const PROGRAMMATIC_ONLY: &str = "ProgrammaticAccessOnly";
+
 /// 加上引號的 exe 路徑
 pub fn quoted(exe: &str) -> String {
     format!("\"{exe}\"")
@@ -173,6 +201,12 @@ pub fn default_fm_values(exe: &str) -> Vec<RegValue> {
         v.push(value(&verb, "Icon", format!("{exe},0")));
         v.push(value(&format!(r"{verb}\command"), "", folder_command(exe)));
     }
+    for (key, command) in explore_keys().iter().zip(explore_command_keys()) {
+        v.push(value(key, PROGRAMMATIC_ONLY, String::new()));
+        v.push(value(&command, "", folder_command(exe)));
+    }
+    // 命令寫好之後才蓋過系統的 DelegateExecute：中間這段時間 explore 仍由檔案總管處理，不會半套
+    v.push(value(&folder_explore_command_key(), "DelegateExecute", String::new()));
     let wine = win_e_key();
     v.push(value(&wine, "DelegateExecute", String::new()));
     v.push(value(&wine, "", win_e_command(exe)));
@@ -185,12 +219,19 @@ pub fn default_fm_values(exe: &str) -> Vec<RegValue> {
 /// 會被其他程式共用的值：覆寫前備份、移除時還原（沒有備份就刪除）。
 pub fn shared_values() -> Vec<(String, String)> {
     let wine = win_e_key();
-    vec![
+    let mut v = vec![
         (FOLDER_CLASSES[0].to_string(), String::new()),
         (FOLDER_CLASSES[1].to_string(), String::new()),
         (wine.clone(), String::new()),
         (wine, "DelegateExecute".to_string()),
-    ]
+    ];
+    // explore 動詞可能是另一套檔案管理程式設的：一樣先備份、移除時還原
+    for (key, command) in explore_keys().into_iter().zip(explore_command_keys()) {
+        v.push((command, String::new()));
+        v.push((key, PROGRAMMATIC_ONLY.to_string()));
+    }
+    v.push((folder_explore_command_key(), "DelegateExecute".to_string()));
+    v
 }
 
 /// 完全屬於 Stillfeather 的機碼：移除時整個刪掉。
@@ -201,16 +242,20 @@ pub fn owned_keys() -> Vec<String> {
 /// 移除後若變成空的（沒有值也沒有子機碼）就刪除的機碼，由深到淺。
 pub fn prune_keys() -> Vec<String> {
     let clsid = format!(r"Software\Classes\CLSID\{WIN_E_CLSID}");
-    vec![
-        win_e_key(),
-        format!(r"{clsid}\shell\opennewwindow"),
-        format!(r"{clsid}\shell"),
-        clsid,
+    let mut v = vec![win_e_key(), format!(r"{clsid}\shell\opennewwindow"), format!(r"{clsid}\shell"), clsid];
+    for (key, command) in explore_keys().into_iter().zip(explore_command_keys()) {
+        v.push(command);
+        v.push(key);
+    }
+    v.extend([
         FOLDER_CLASSES[0].to_string(),
         FOLDER_CLASSES[1].to_string(),
+        FOLDER_SHELL.to_string(),
         r"Software\Classes\Directory".to_string(),
         r"Software\Classes\Drive".to_string(),
-    ]
+        r"Software\Classes\Folder".to_string(),
+    ]);
+    v
 }
 
 /// 備份值在 [`BACKUP_KEY`] 底下的名稱
@@ -479,6 +524,23 @@ mod tests {
         let pos_default = v.iter().position(|x| x.key == r"Software\Classes\Directory\shell" && x.name.is_empty()).unwrap();
         let pos_command = v.iter().position(|x| x.key == r"Software\Classes\Directory\shell\Stillfeather\command").unwrap();
         assert!(pos_command < pos_default);
+        // 指定 explore 動詞開資料夾的程式（GitHub Desktop 等）也開 Stillfeather，而且不出現在右鍵選單
+        assert_eq!(find(r"Software\Classes\Directory\shell\explore\command", ""), Some(format!("\"{EXE}\" \"%1\"")));
+        assert_eq!(find(r"Software\Classes\Drive\shell\explore\command", ""), Some(format!("\"{EXE}\" \"%1\"")));
+        assert_eq!(find(r"Software\Classes\Directory\shell\explore", "ProgrammaticAccessOnly"), Some(String::new()));
+        // Chromium（Electron）指定類別 folder：Folder 底下也要有，而且蓋過系統的 DelegateExecute，命令寫好之後才蓋
+        let folder = r"Software\Classes\Folder\shell\explore\command";
+        assert_eq!(find(folder, ""), Some(format!("\"{EXE}\" \"%1\"")));
+        assert_eq!(find(folder, "DelegateExecute"), Some(String::new()));
+        assert_eq!(find(r"Software\Classes\Folder\shell\explore", "ProgrammaticAccessOnly"), Some(String::new()));
+        let pos_cmd = v.iter().position(|x| x.key == folder && x.name.is_empty()).unwrap();
+        let pos_delegate = v.iter().position(|x| x.key == folder && x.name == "DelegateExecute").unwrap();
+        assert!(pos_cmd < pos_delegate);
+        // Folder 只接手 explore：預設動詞與其他動詞都不動（Folder 也包含虛擬資料夾）
+        assert!(!v.iter().any(|x| x.key == r"Software\Classes\Folder\shell"));
+        assert!(v.iter().filter(|x| x.key.starts_with(r"Software\Classes\Folder\")).all(|x| x.key.starts_with(r"Software\Classes\Folder\shell\explore")));
+        // open 動詞不動（救援時靠它開 Windows 檔案總管）
+        assert!(!v.iter().any(|x| x.key.ends_with(r"\open") || x.key.contains(r"\open\")));
     }
 
     #[test]
@@ -494,9 +556,14 @@ mod tests {
             let in_owned = owned.iter().any(|k| x.key == *k || x.key.starts_with(&format!("{k}\\")));
             assert!(is_shared || in_owned, "{}|{} 沒有被移除", x.key, x.name);
         }
-        // 刪除順序由深到淺
+        // 刪除順序由深到淺：每個機碼都排在它的上層前面
         let prune = prune_keys();
         assert!(prune[0].len() > prune[1].len() && prune[1].len() > prune[2].len() && prune[2].len() > prune[3].len());
+        for (i, k) in prune.iter().enumerate() {
+            for earlier in &prune[..i] {
+                assert!(!k.starts_with(&format!("{earlier}\\")), "{k} 要排在它的上層 {earlier} 前面");
+            }
+        }
     }
 
     #[test]

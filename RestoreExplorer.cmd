@@ -63,6 +63,8 @@ $backupKey = 'Software\Stillfeather\DefaultFileManagerBackup'
 $wineClsid = 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}'
 $wineKey   = "$wineClsid\shell\opennewwindow\command"
 $folderKeys = @('Software\Classes\Directory\shell', 'Software\Classes\Drive\shell')
+# explore 動詞另外也登記在 Folder 底下（Electron 指定類別 folder，只看這裡），只動 explore，其他不碰
+$folderShell = 'Software\Classes\Folder\shell'
 $pickerKey = 'Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}'
 $saveKey   = 'Software\Classes\CLSID\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}'
 $runKey    = 'Software\Microsoft\Windows\CurrentVersion\Run'
@@ -95,6 +97,17 @@ foreach ($k in $folderKeys) {
 $delegate = Get-Val $wineKey 'DelegateExecute'
 $decisions += ,@($wineKey, 'DelegateExecute', ($wineOurs -and ($null -ne $delegate) -and ([string]$delegate -eq '')))
 $decisions += ,@($wineKey, '', $wineOurs)
+# explore 動詞（GitHub Desktop 等程式指定用它開資料夾）：命令是 Stillfeather 時，命令與「不出現在右鍵選單」的標記都還原
+foreach ($k in ($folderKeys + $folderShell)) {
+    $exploreOurs = Test-Ours (Get-Val "$k\explore\command" '')
+    if ($k -eq $folderShell) {
+        # Folder 底下蓋過系統 DelegateExecute 的空值：命令是 Stillfeather 時才是我們的（要看改之前的命令，所以先判斷）
+        $exploreDelegate = Get-Val "$k\explore\command" 'DelegateExecute'
+        $decisions += ,@("$k\explore\command", 'DelegateExecute', ($exploreOurs -and ($null -ne $exploreDelegate) -and ([string]$exploreDelegate -eq '')))
+    }
+    $decisions += ,@("$k\explore\command", '', $exploreOurs)
+    $decisions += ,@("$k\explore", 'ProgrammaticAccessOnly', $exploreOurs)
+}
 $changed = $false
 foreach ($d in $decisions) {
     $key = $d[0]; $name = $d[1]; $ours = $d[2]
@@ -108,7 +121,11 @@ foreach ($k in $folderKeys) {
     if ($null -ne $verb) { $verb.Close(); Remove-Tree "$k\Stillfeather"; $changed = $true }
 }
 foreach ($k in @($wineKey, "$wineClsid\shell\opennewwindow", "$wineClsid\shell", $wineClsid,
-                 $folderKeys[0], $folderKeys[1], 'Software\Classes\Directory', 'Software\Classes\Drive')) {
+                 "$($folderKeys[0])\explore\command", "$($folderKeys[0])\explore",
+                 "$($folderKeys[1])\explore\command", "$($folderKeys[1])\explore",
+                 "$folderShell\explore\command", "$folderShell\explore",
+                 $folderKeys[0], $folderKeys[1], $folderShell,
+                 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\Folder')) {
     Remove-IfEmpty $k
 }
 Remove-Tree $backupKey

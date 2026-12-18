@@ -10,6 +10,13 @@
 //! 抓住（SetCapture）。目標位置畫一條重點色的直線；雙欄時可以拖到另一欄的分頁列（一欄的最後一個分頁不能拖走）。
 //! 放開時把「從哪一欄第幾個、到哪一欄第幾個縫」交給主視窗（[`Action::Move`]）；按 Esc（[`cancel_drag`]）、
 //! 失去滑鼠（WM_CAPTURECHANGED）或在分頁列外面放開就取消。
+//!
+//! 拖到另一個 Stillfeather 視窗（主視窗或獨立視窗，各自是一個程序）的分頁列上：那個視窗畫插入線（[`peer_hover`]，
+//! 由這邊 PostMessage [`WM_APP_TAB_PEER`] 通知），放開就把分頁移過去（[`Action::Merge`]，見 app/detach.rs）。
+//! 主視窗唯一的分頁不能移走（拖它就是移動視窗）。
+//!
+//! 拖到這個視窗的分頁列外面時，游標旁跟著一張小卡片（[`show_ghost`]）：分頁的圖示與名稱，下面說明放開會怎樣
+//! （開新視窗、移到另一個視窗、移動視窗），一看就知道手上拖的是分頁。
 
 use super::anim;
 use super::app;
@@ -20,7 +27,13 @@ use feather_core::anim::Tween;
 use feather_core::workspace::Side;
 
 pub const TABS_CLASS: &str = "FeatherFiles.Tabs";
+const GHOST_CLASS: &str = "FeatherFiles.TabGhost";
+const HWND_TOPMOST: HWND = -1;
+/// 拖曳卡片的不透明度（稍微透出底下，像拿在手上）
+const GHOST_ALPHA: u8 = 238;
 pub const WM_APP_TAB: u32 = WM_APP + 10;
+/// 另一個 Stillfeather 視窗正把分頁拖到這個視窗的分頁列上：wParam 1 是在 lParam 的螢幕座標，0 是離開了（見 [`peer_hover`]）
+pub const WM_APP_TAB_PEER: u32 = WM_APP + 22;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -31,6 +44,8 @@ pub enum Action {
     /// 拖曳分頁放開：index 是被拖的分頁；lparam 的 16～19 位元是目標欄、0～15 位元是目標的縫
     Move = 4,
     Detach = 5,
+    /// 拖到另一個 Stillfeather 視窗的分頁列放開：lparam 是螢幕座標（見 [`peer_at`]）
+    Merge = 6,
 }
 
 impl Action {
@@ -42,6 +57,7 @@ impl Action {
             3 => Some(Action::Menu),
             4 => Some(Action::Move),
             5 => Some(Action::Detach),
+            6 => Some(Action::Merge),
             _ => None,
         }
     }
@@ -95,6 +111,21 @@ struct Drag {
 
 /// 拖曳中的分頁列（按 Esc 時取消）
 static DRAGGING: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// 拖曳分頁時滑鼠下的另一個 Stillfeather 視窗（已經通知它畫插入線）
+static PEER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// 拖曳卡片的視窗（第一次用到時建立，之後只是顯示、隱藏）
+static GHOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// 拖曳卡片上的內容：圖示、分頁名稱、放開會怎樣
+struct GhostText {
+    icon: char,
+    title: String,
+    hint: String,
+}
+
+thread_local! {
+    static GHOST_TEXT: std::cell::RefCell<Option<GhostText>> = const { std::cell::RefCell::new(None) };
+}
 
 struct Layout {
     tabs: Vec<(usize, RECT, RECT)>,
@@ -107,6 +138,121 @@ struct Layout {
 
 pub fn register(hinst: HINSTANCE) {
     register_class(hinst, TABS_CLASS, CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS, tabs_proc, IDC_ARROW);
+    register_class(hinst, GHOST_CLASS, CS_DROPSHADOW, ghost_proc, IDC_ARROW);
+}
+
+// ---------------------------------------------------------------- 拖曳卡片
+
+/// 在游標右下方顯示拖曳卡片（不擋住游標下的視窗：滑鼠穿透，而且不在熱點上）
+fn show_ghost(screen: POINT, icon: char, title: &str, hint: &str) {
+    let t = app::theme();
+    unsafe {
+        let mut hwnd = GHOST.load(std::sync::atomic::Ordering::Relaxed);
+        if hwnd == 0 || IsWindow(hwnd) == 0 {
+            let class = wide(GHOST_CLASS);
+            let name = wide(tr!("拖曳分頁", "Dragging a tab"));
+            hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
+                class.as_ptr(),
+                name.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                app::main_hwnd(),
+                0,
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            if hwnd == 0 {
+                return;
+            }
+            SetLayeredWindowAttributes(hwnd, 0, GHOST_ALPHA, LWA_ALPHA);
+            let off: BOOL = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const BOOL as *const std::ffi::c_void, 4);
+            let round: u32 = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const u32 as *const std::ffi::c_void, 4);
+            GHOST.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+        }
+        let changed = GHOST_TEXT.with(|g| {
+            let mut g = g.borrow_mut();
+            let same = g.as_ref().is_some_and(|x| x.icon == icon && x.title == title && x.hint == hint);
+            if !same {
+                *g = Some(GhostText { icon, title: title.to_string(), hint: hint.to_string() });
+            }
+            !same
+        });
+        // 大小：圖示＋名稱一行、說明一行
+        let hdc = GetDC(hwnd);
+        let title_w = theme::text_width(hdc, title, t.fonts.body).min(t.st(260));
+        let hint_w = theme::text_width(hdc, hint, t.fonts.body_small).min(t.st(300));
+        ReleaseDC(hwnd, hdc);
+        let pad = t.s(12);
+        let w = pad + icon_width() + title_w.max(hint_w) + pad;
+        let small_h = theme::line_height(t.fonts.body_small);
+        let h = pad + t.fonts.body_height + t.s(3) + small_h + pad - t.s(2);
+        // 放在游標右下方；靠近螢幕邊緣時換到另一邊
+        let mut x = screen.x + t.s(16);
+        let mut y = screen.y + t.s(20);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        if GetMonitorInfoW(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
+            let work = mi.rcWork;
+            if x + w > work.right {
+                x = screen.x - t.s(8) - w;
+            }
+            if y + h > work.bottom {
+                y = screen.y - t.s(8) - h;
+            }
+        }
+        if changed {
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+fn hide_ghost() {
+    let hwnd = GHOST.load(std::sync::atomic::Ordering::Relaxed);
+    if hwnd != 0 {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+unsafe extern "system" fn ghost_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_MOUSEACTIVATE => 3, // MA_NOACTIVATE
+        WM_NCHITTEST => -1,    // HTTRANSPARENT：滑鼠穿過去
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let rect = client_rect(hwnd);
+            {
+                let buf = Buffered::new(hdc, rect);
+                let dc = buf.hdc;
+                let t = app::theme();
+                let p = &t.pal;
+                theme::fill(dc, &rect, p.surface);
+                GHOST_TEXT.with(|g| {
+                    let Some(g) = g.borrow().as_ref().map(|g| (g.icon, g.title.clone(), g.hint.clone())) else { return };
+                    let pad = t.s(12);
+                    let line = RECT { left: pad, top: pad - t.s(1), right: rect.right - pad, bottom: pad - t.s(1) + t.fonts.body_height };
+                    let ir = RECT { right: pad + icon_width(), ..line };
+                    theme::draw_text(dc, &g.0.to_string(), &ir, t.fonts.body_icon_small, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    let tr = RECT { left: ir.right, ..line };
+                    theme::draw_text(dc, &g.1, &tr, t.fonts.body, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    let hr = RECT { left: pad, top: line.bottom + t.s(3), right: rect.right - pad, bottom: rect.bottom - pad + t.s(2) };
+                    theme::draw_text(dc, &g.2, &hr, t.fonts.body_small, p.muted, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                });
+            }
+            EndPaint(hwnd, &ps);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
 }
 
 pub fn create(parent: HWND, side: Side) -> HWND {
@@ -398,6 +544,8 @@ unsafe fn insert_on(hwnd: HWND, d: &mut Data, strip: HWND, x: Option<i32>) {
 unsafe fn end_drag(hwnd: HWND, d: &mut Data) {
     d.drag = None;
     DRAGGING.store(0, std::sync::atomic::Ordering::Relaxed);
+    hover_peer(None, POINT::default());
+    hide_ghost();
     for side in [Side::Left, Side::Right] {
         let strip = app::tab_strip(side);
         if strip != 0 {
@@ -420,8 +568,6 @@ fn set_insert(hwnd: HWND, x: Option<i32>) {
     }
 }
 
-/// 拖曳到 `screen` 時的目標：哪一條分頁列、第幾個縫、插入線的 x。同一欄放回原位（拖了等於沒動）、
-/// 拖走一欄的最後一個分頁、不在分頁列上時回傳 None。
 unsafe fn detach_at(strip: HWND, screen: POINT) -> bool {
     let main = app::main_hwnd();
     let mut bounds = RECT::default();
@@ -430,37 +576,42 @@ unsafe fn detach_at(strip: HWND, screen: POINT) -> bool {
     IsZoomed(main) != 0 && GetWindowRect(strip, &mut bounds) != 0 && screen.y > bounds.bottom + app::theme().s(48)
 }
 
+/// 螢幕座標 `screen` 在分頁列 `strip` 上（上下多留一點，拖的時候不必剛好在分頁列裡）時：第幾個縫、插入線的 x
+unsafe fn gap_at(strip: HWND, d: &mut Data, screen: POINT) -> Option<(usize, i32)> {
+    if IsWindowVisible(strip) == 0 {
+        return None;
+    }
+    let mut p = screen;
+    ScreenToClient(strip, &mut p);
+    let r = client_rect(strip);
+    let slack = app::theme().s(16);
+    if p.x < r.left || p.x >= r.right || p.y < r.top - slack || p.y >= r.bottom + slack {
+        return None;
+    }
+    Some(with_layout(strip, d, |_, l, _| {
+        let mut x = 0;
+        for (i, tab, _) in &l.tabs {
+            if p.x < (tab.left + tab.right) / 2 {
+                return (*i, tab.left);
+            }
+            x = tab.right;
+        }
+        (l.tabs.last().map_or(0, |(i, _, _)| i + 1), x)
+    }))
+}
+
+/// 拖曳到 `screen` 時的目標：哪一條分頁列、第幾個縫、插入線的 x。同一欄放回原位（拖了等於沒動）、
+/// 拖走一欄的最後一個分頁、不在分頁列上時回傳 None。
 unsafe fn drag_target(hwnd: HWND, own: &mut Data, index: usize, screen: POINT) -> Option<(Side, usize, HWND, i32)> {
     let from = own.side;
     for side in [Side::Left, Side::Right] {
         let strip = app::tab_strip(side);
-        if strip == 0 || IsWindowVisible(strip) == 0 {
-            continue;
-        }
-        let mut p = screen;
-        ScreenToClient(strip, &mut p);
-        let r = client_rect(strip);
-        // 上下多留一點，拖的時候不必剛好在分頁列裡
-        let slack = app::theme().s(16);
-        if p.x < r.left || p.x >= r.right || p.y < r.top - slack || p.y >= r.bottom + slack {
+        if strip == 0 {
             continue;
         }
         // 這一條就是正在處理訊息的分頁列：用手上的資料，不再取一次
-        let d = if strip == hwnd { &mut *own } else { data(strip)? };
-        let (gap, x, count) = with_layout(strip, d, |_, l, model| {
-            let mut gap = None;
-            let mut x = 0;
-            for (i, tab, _) in &l.tabs {
-                if p.x < (tab.left + tab.right) / 2 {
-                    gap = Some(*i);
-                    x = tab.left;
-                    break;
-                }
-                x = tab.right;
-            }
-            let gap = gap.unwrap_or_else(|| l.tabs.last().map_or(0, |(i, _, _)| i + 1));
-            (gap, x, model.titles.len())
-        });
+        let Some(d) = (if strip == hwnd { Some(&mut *own) } else { data(strip) }) else { continue };
+        let Some((gap, x)) = gap_at(strip, d, screen) else { continue };
         if side == from {
             if gap == index || gap == index + 1 {
                 return None;
@@ -469,8 +620,109 @@ unsafe fn drag_target(hwnd: HWND, own: &mut Data, index: usize, screen: POINT) -
             // 那一欄只剩這個分頁：拖走就空了
             return None;
         }
-        let _ = count;
         return Some((side, gap, strip, x));
+    }
+    None
+}
+
+// ---------------------------------------------------------------- 拖到另一個 Stillfeather 視窗
+
+/// 螢幕座標 `screen` 底下是另一個 Stillfeather 視窗（主視窗或獨立視窗，不是自己、不是選擇器）的分頁列時，回傳那個視窗。
+/// 這個視窗的分頁不能移走時（主視窗唯一的分頁）也是 None。
+pub fn peer_at(screen: POINT) -> Option<HWND> {
+    if !app::tab_can_leave() {
+        return None;
+    }
+    unsafe {
+        let child = WindowFromPoint(screen);
+        let root = if child == 0 { 0 } else { GetAncestor(child, GA_ROOT) };
+        if root == 0 || root == app::main_hwnd() || !is_stillfeather_window(root) {
+            return None;
+        }
+        // 只在它的分頁列上（上下多留一點，同自己視窗裡的拖曳）；看不見的（單欄時的右欄）不算
+        let class = wide(TABS_CLASS);
+        let slack = app::theme().s(16);
+        let mut strip = FindWindowExW(root, 0, class.as_ptr(), std::ptr::null());
+        while strip != 0 {
+            let mut r = RECT::default();
+            if IsWindowVisible(strip) != 0
+                && GetWindowRect(strip, &mut r) != 0
+                && screen.x >= r.left
+                && screen.x < r.right
+                && screen.y >= r.top - slack
+                && screen.y < r.bottom + slack
+            {
+                return Some(root);
+            }
+            strip = FindWindowExW(root, strip, class.as_ptr(), std::ptr::null());
+        }
+        None
+    }
+}
+
+/// 主視窗或獨立視窗（視窗類別名稱含使用者名稱，見 instance::main_class）
+unsafe fn is_stillfeather_window(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 256];
+    let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    if n <= 0 {
+        return false;
+    }
+    let class = String::from_utf16_lossy(&buf[..n as usize]);
+    let main = super::instance::main_class();
+    class == main || class == format!("{main}.Detached")
+}
+
+/// 拖曳中：通知滑鼠下的另一個 Stillfeather 視窗畫插入線；換了視窗或離開時請原來那個清掉
+fn hover_peer(peer: Option<HWND>, screen: POINT) {
+    let now = peer.unwrap_or(0);
+    let before = PEER.swap(now, std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        if before != 0 && before != now {
+            PostMessageW(before, WM_APP_TAB_PEER, 0, 0);
+        }
+        if now != 0 {
+            PostMessageW(now, WM_APP_TAB_PEER, 1, point_lparam(screen));
+        }
+    }
+}
+
+fn point_lparam(p: POINT) -> LPARAM {
+    ((p.x as u16 as u32) | ((p.y as u16 as u32) << 16)) as i32 as LPARAM
+}
+
+/// 另一個 Stillfeather 視窗正把分頁拖到這裡（[`WM_APP_TAB_PEER`]）：在螢幕座標 `screen` 底下的分頁列畫插入線；None 時清掉
+pub fn peer_hover(screen: Option<POINT>) {
+    let mut hit = false;
+    for side in [Side::Left, Side::Right] {
+        let strip = app::tab_strip(side);
+        if strip == 0 {
+            continue;
+        }
+        unsafe {
+            let Some(d) = data(strip) else { continue };
+            let x = if hit { None } else { screen.and_then(|p| gap_at(strip, d, p)).map(|(_, x)| x) };
+            hit |= x.is_some();
+            if d.insert != x {
+                d.insert = x;
+                invalidate(strip);
+            }
+        }
+    }
+}
+
+/// 另一個 Stillfeather 視窗的分頁放在螢幕座標 `screen`：放進哪一欄的第幾個縫（不在分頁列上時是 None）
+pub fn peer_drop_target(screen: POINT) -> Option<(Side, usize)> {
+    for side in [Side::Left, Side::Right] {
+        let strip = app::tab_strip(side);
+        if strip == 0 {
+            continue;
+        }
+        unsafe {
+            let Some(d) = data(strip) else { continue };
+            if let Some((gap, _)) = gap_at(strip, d, screen) {
+                return Some((side, gap));
+            }
+        }
     }
     None
 }
@@ -518,15 +770,36 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 if g.active {
                     let mut screen = POINT { x, y };
                     ClientToScreen(hwnd, &mut screen);
-                    let target = drag_target(hwnd, d, g.index, screen);
+                    // 另一個 Stillfeather 視窗蓋在這裡、滑鼠在它的分頁列上：移到那個視窗
+                    let peer = peer_at(screen);
+                    let target = if peer.is_some() { None } else { drag_target(hwnd, d, g.index, screen) };
                     for side in [Side::Left, Side::Right] {
                         let strip = app::tab_strip(side);
                         if strip != 0 {
                             insert_on(hwnd, d, strip, target.filter(|t| t.2 == strip).map(|t| t.3));
                         }
                     }
+                    hover_peer(peer, screen);
                     let outside = detach_at(hwnd, screen);
-                    SetCursor(load_cursor(if target.is_some() || outside { IDC_ARROW } else { IDC_NO }));
+                    SetCursor(load_cursor(if target.is_some() || outside || peer.is_some() { IDC_ARROW } else { IDC_NO }));
+                    // 不在自己的分頁列上：游標旁顯示拖著的分頁，說明放開會怎樣
+                    if target.is_some() {
+                        hide_ghost();
+                    } else {
+                        let model = app::tab_model(d.side);
+                        let title = model.titles.get(g.index).map(String::as_str).unwrap_or("");
+                        let icon = model.icons.get(g.index).copied().unwrap_or(glyph::FOLDER);
+                        let hint = if peer.is_some() {
+                            tr!("放開：移到這個視窗", "Release to move it to this window")
+                        } else if outside && app::sole_tab() {
+                            tr!("放開：把視窗移到這裡", "Release to move the window here")
+                        } else if outside {
+                            tr!("放開：在新視窗開啟", "Release to open it in a new window")
+                        } else {
+                            tr!("拖到分頁列調整順序，或拖出視窗開新視窗", "Drag onto the tabs to reorder, or out of the window for a new window")
+                        };
+                        show_ghost(screen, icon, title, hint);
+                    }
                 }
                 d.drag = Some(g);
                 if g.active {
@@ -582,7 +855,9 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 if g.active {
                     let mut point = POINT { x, y };
                     ClientToScreen(hwnd, &mut point);
-                    if detach_at(hwnd, point) {
+                    if peer_at(point).is_some() {
+                        post(d.side, Action::Merge, g.index, screen_lparam(hwnd, x, y));
+                    } else if detach_at(hwnd, point) {
                         post(d.side, Action::Detach, g.index, screen_lparam(hwnd, x, y));
                     } else if let Some((to, gap, _, _)) = drag_target(hwnd, d, g.index, point) {
                         post(d.side, Action::Move, g.index, ((to.index() << 16) | gap.min(0xFFFF)) as LPARAM);

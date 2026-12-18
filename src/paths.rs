@@ -106,6 +106,16 @@ pub fn root_len(p: &str) -> usize {
 }
 
 /// `C:\...` 或 `\\server\share\...` 這種不依賴目前目錄的完整路徑。
+/// 命令列傳進來的路徑。結尾是反斜線又加了引號的參數（`"D:\"`，例如開磁碟、或程式給的 `C:\資料夾\`）
+/// 照 Windows 的拆法會把 `\"` 當成字面的引號，變成 `D:"`：把結尾那個引號改回反斜線。也去掉前後的空白。
+pub fn clean_arg(arg: &str) -> String {
+    let a = arg.trim();
+    match a.strip_suffix('"') {
+        Some(rest) if !rest.is_empty() && !rest.contains('"') => format!("{rest}\\"),
+        _ => a.to_string(),
+    }
+}
+
 pub fn is_fully_qualified(p: &str) -> bool {
     if is_extended(p) {
         return false;
@@ -432,6 +442,17 @@ pub fn segments(path: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn command_line_paths() {
+        use super::clean_arg;
+        // "D:\" 照 Windows 的拆法變成 D:"
+        assert_eq!(clean_arg(r#"D:""#), r"D:\");
+        assert_eq!(clean_arg(r#"C:\Users\a\repo""#), r"C:\Users\a\repo\");
+        assert_eq!(clean_arg(r"  C:\Users\a  "), r"C:\Users\a");
+        assert_eq!(clean_arg(r"C:\Users\a\"), r"C:\Users\a\");
+        assert_eq!(clean_arg(r#"""#), r#"""#);
+    }
+
     #[test]
     fn relative_locations() {
         use super::relative_location as rel;

@@ -9,6 +9,9 @@
 //! - 主程式：畫清單時才要求畫面上的項目（最後要求的先做，捲動後新出現的項目優先），結果放進快取（約 128 MiB），
 //!   收到結果後合併重畫。換資料夾、分頁或檢視時丟掉還沒做的要求。
 //! - 有縮圖的項目，清單的圖示改成透明的那一格（`Icons::blank_index`），縮圖在自繪的最後畫在圖示的位置。
+//! - 資料夾：子程序先看第一層有沒有相片或影片（[`thumbs::folder_preview`]），有的話取 Windows 的資料夾縮圖
+//!   （資料夾圖示裡露出裡面的相片，同檔案總管），沒有就不取、照常顯示資料夾圖示。資料夾的修改時間在裡面多了、
+//!   少了檔案時會變，快取的鍵跟著換，所以加了相片之後會重新取。
 
 use super::sys::*;
 use super::util::*;
@@ -403,14 +406,45 @@ pub fn worker_main() -> i32 {
     0
 }
 
+/// 雲端尚未下載（OneDrive 等「線上可用」）的屬性
+const CLOUD_ATTRS: u32 = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+
 unsafe fn extract(path: &str, edge: i32) -> Option<(i32, i32, Vec<u32>)> {
     let attrs = GetFileAttributesW(wide(path).as_ptr());
-    if attrs != INVALID_FILE_ATTRIBUTES && attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        return None;
-    }
-    // 雲端尚未下載的檔案：只用系統快取裡已有的縮圖，不觸發下載
-    let cloud = attrs != INVALID_FILE_ATTRIBUTES && attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0;
-    let flags = SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY | if cloud { SIIGBF_INCACHEONLY } else { 0 };
+    let flags = if attrs != INVALID_FILE_ATTRIBUTES && attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        // 資料夾：第一層有相片或影片才取 Windows 的資料夾縮圖。內容還沒從雲端列出來的資料夾不看（列舉會下載清單）
+        if attrs & FILE_ATTRIBUTE_RECALL_ON_OPEN != 0 {
+            return None;
+        }
+        let files = folder_files(path);
+        let cache_only = thumbs::folder_preview(files.iter().map(|(name, cloud)| (name.as_str(), *cloud)))?;
+        SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY | if cache_only { SIIGBF_INCACHEONLY } else { 0 }
+    } else {
+        // 雲端尚未下載的檔案：只用系統快取裡已有的縮圖，不觸發下載
+        let cloud = attrs != INVALID_FILE_ATTRIBUTES && attrs & CLOUD_ATTRS != 0;
+        SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY | if cloud { SIIGBF_INCACHEONLY } else { 0 }
+    };
     let (w, h, px) = super::preview::extract_with(path, edge, flags).ok()?;
     (w >= 1 && h >= 1 && w <= 2 * thumbs::MAX_EDGE && h <= 2 * thumbs::MAX_EDGE && px.len() == (w * h) as usize).then_some((w, h, px))
+}
+
+/// 資料夾第一層的檔案：名稱、是不是還在雲端沒下載。最多看 thumbs::FOLDER_SCAN_MAX 個項目（含子資料夾）
+unsafe fn folder_files(path: &str) -> Vec<(String, bool)> {
+    let pattern = wide(&feather_core::paths::join(path, "*"));
+    let mut data: WIN32_FIND_DATAW = std::mem::zeroed();
+    let h = FindFirstFileExW(pattern.as_ptr(), FIND_EX_INFO_BASIC, &mut data, FIND_EX_SEARCH_NAME_MATCH, std::ptr::null(), FIND_FIRST_EX_LARGE_FETCH);
+    if h == INVALID_HANDLE_VALUE || h == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for _ in 0..thumbs::FOLDER_SCAN_MAX {
+        if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            out.push((from_wide(&data.cFileName), data.dwFileAttributes & CLOUD_ATTRS != 0));
+        }
+        if FindNextFileW(h, &mut data) == 0 {
+            break;
+        }
+    }
+    FindClose(h);
+    out
 }

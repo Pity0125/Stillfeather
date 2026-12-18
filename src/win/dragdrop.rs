@@ -2,6 +2,8 @@
 //!
 //! 拖出：在清單選取檔案或資料夾後拖曳，可以放到清單中的資料夾、另一欄、側欄的資料夾或磁碟，
 //! 也可以拖到檔案總管、桌面或其他程式。拖曳圖示是 Stillfeather 自己畫的分身（見 drag_image）。
+//! 側欄的資料夾在側欄裡拖是調整釘選（見 tree.rs 的 PinDrag），拖出側欄就改成這裡的拖放，可以複製或移動到清單、
+//! 檔案總管、桌面或其他程式（同檔案總管的瀏覽窗格）；拖回側欄時取消拖放、繼續調整釘選（[`App::drag_out`] 的 `back_to`）。
 //!
 //! 拖入：清單與側欄都是拖放目標。Stillfeather 決定「放在哪裡」——
 //! - 清單中的資料夾列 → 放進那個資料夾
@@ -146,7 +148,7 @@ fn system_icon_index(path: &str) -> i32 {
 impl App {
     /// 拖曳圖示：大圖示（多選時最多疊三個，右上角有數量），下方是名稱標籤。
     /// GDI 畫不出透明度，所以在黑底與白底各畫一次，由兩者的差算出每個像素的透明度。
-    unsafe fn drag_image(&self, items: &[String]) -> Option<SHDRAGIMAGE> {
+    unsafe fn drag_image(&self, items: &[String], label: Option<&str>) -> Option<SHDRAGIMAGE> {
         let t = &self.theme;
         let p = &t.pal;
         let s = |v: i32| t.s(v);
@@ -161,7 +163,8 @@ impl App {
         let step = s(7);
         let stack = icon + step * (icons.len().max(1) as i32 - 1);
         let count = items.len();
-        let label = paths::file_name(&items[0]).to_string();
+        // 磁碟（C:\）沒有檔名：用呼叫的人給的名稱（側欄上顯示的）
+        let label = label.map(str::to_string).filter(|l| !l.is_empty()).unwrap_or_else(|| paths::file_name(&items[0]).to_string());
         let font = t.fonts.ui;
         let screen = GetDC(0);
         let text_w = theme_text_width(screen, &label, font).min(s(190));
@@ -258,8 +261,15 @@ impl App {
             return;
         }
         self.hide_preview();
-        let list = self.lists[side.index()];
-        let Some(data) = data_object(self.hwnd, &items) else { return };
+        self.drag_out(self.lists[side.index()], &items, None, right_button, None);
+    }
+
+    /// 拖出 `items`（OLE 拖放，由 Windows Shell 的拖放目標複製、移動或建立捷徑）。`window` 是開始拖曳的視窗，
+    /// `label` 是拖曳圖示上的名稱（None：用檔名）。`back_to`：滑鼠回到這個範圍（螢幕座標）就取消拖放並回傳 true
+    /// （側欄的資料夾拖出去又拖回側欄：繼續調整釘選）。
+    pub(super) fn drag_out(&mut self, window: HWND, items: &[String], label: Option<&str>, right_button: bool, back_to: Option<RECT>) -> bool {
+        let Some(data) = data_object(self.hwnd, items) else { return false };
+        let returned;
         unsafe {
             // 拖曳圖示：允許拖放目標顯示說明文字（例如「移動到 下載」），再放上自己畫的圖
             let mut helper: *mut c_void = std::ptr::null_mut();
@@ -276,25 +286,29 @@ impl App {
                     (hv.set_flags)(helper, DSH_ALLOWDROPDESCRIPTIONTEXT);
                 }
                 let mut ok = false;
-                if let Some(img) = self.drag_image(&items) {
+                if let Some(img) = self.drag_image(items, label) {
                     ok = (hv.initialize_from_bitmap)(helper, &img, data) >= 0;
                     if !ok {
                         DeleteObject(img.hbmpDragImage);
                     }
                 }
                 if !ok {
-                    (hv.initialize_from_window)(helper, list, std::ptr::null(), data);
+                    (hv.initialize_from_window)(helper, window, std::ptr::null(), data);
                 }
             }
-            let source = Box::into_raw(Box::new(DropSource { vtbl: &SOURCE_VTBL, refs: Cell::new(1), right: right_button }));
+            let source = Box::into_raw(Box::new(DropSource { vtbl: &SOURCE_VTBL, refs: Cell::new(1), right: right_button, back_to, returned: Cell::new(false) }));
             let mut effect = DROPEFFECT_NONE;
             DoDragDrop(data, source as *mut c_void, ALL_EFFECTS, &mut effect);
+            returned = (*source).returned.get();
             ds_release(source);
             shellmenu::release(helper);
             shellmenu::release(data);
         }
         // 項目可能被移走、或在別處多了副本
-        self.after_shell_command();
+        if !returned {
+            self.after_shell_command();
+        }
+        returned
     }
 }
 
@@ -310,6 +324,10 @@ struct DropSource {
     refs: Cell<u32>,
     /// 以右鍵開始拖曳：放開右鍵時放下，期間按左鍵取消（反之亦然）
     right: bool,
+    /// 滑鼠回到這個範圍（螢幕座標）就取消拖放（見 App::drag_out）
+    back_to: Option<RECT>,
+    /// 因為回到 `back_to` 而取消的
+    returned: Cell<bool>,
 }
 
 #[repr(C)]
@@ -364,6 +382,12 @@ unsafe extern "system" fn ds_query_continue_drag(this: *mut DropSource, escape: 
         DRAGDROP_S_CANCEL
     } else if keys & main == 0 {
         DRAGDROP_S_DROP
+    } else if (*this).back_to.is_some_and(|r| {
+        let p = cursor_pos();
+        r.contains(p.x, p.y)
+    }) {
+        (*this).returned.set(true);
+        DRAGDROP_S_CANCEL
     } else {
         0
     }

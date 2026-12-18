@@ -34,8 +34,9 @@ const DRIVES_KEY: &str = "::drives";
 pub(super) const GROUP_PREFIX: &str = "::bookmark-group/";
 
 /// 在側欄拖曳資料夾：放進某個大標籤的某個位置（釘選，或把已經釘選的搬過去、換順序）。
-/// 樹狀圖偵測到拖曳（TVN_BEGINDRAG）時開始，由側欄自己追蹤滑鼠，不是 OLE 拖放：
-/// 拖出側欄放開就是取消，不會因為放錯地方而搬動真的資料夾。
+/// 樹狀圖偵測到拖曳（TVN_BEGINDRAG）時開始，在側欄裡由側欄自己追蹤滑鼠，不是 OLE 拖放：
+/// 在側欄裡放開只會調整釘選，不會搬動真的資料夾。拖出側欄就改成一般的拖放（[`App::drag_out`]），
+/// 可以把這個資料夾複製或移動到清單、檔案總管、桌面或其他程式（同檔案總管的瀏覽窗格）；又拖回側欄時繼續調整釘選。
 pub(super) struct PinDrag {
     path: String,
     /// 側欄上顯示的名稱（狀態列的訊息用）
@@ -1066,8 +1067,55 @@ impl App {
         if self.pin_drag.is_none() {
             return false;
         }
-        self.pin_move_to(POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) });
+        let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+        let c = client_rect(self.tree);
+        let m = self.s(6);
+        if pt.x < c.left - m || pt.x >= c.right + m || pt.y < c.top - m || pt.y >= c.bottom + m {
+            self.pin_drag_out();
+        } else {
+            self.pin_move_to(pt);
+        }
         true
+    }
+
+    /// 拖出側欄：改成一般的拖放（可以複製或移動這個資料夾）。拖回側欄時拖放取消、繼續調整釘選。
+    fn pin_drag_out(&mut self) {
+        let Some(d) = self.pin_drag.take() else { return };
+        unsafe {
+            if GetCapture() == self.tree {
+                ReleaseCapture();
+            }
+        }
+        invalidate(self.tree);
+        let path = d.path.clone();
+        if !paths::is_fully_qualified(&path) {
+            return;
+        }
+        // 一回到側欄裡面就取消拖放（拖出去要超過邊緣幾個像素，所以不會在邊緣來回切換）。
+        // 拖放每次移動都先問要不要繼續、再交給底下的拖放目標，所以側欄自己的拖放目標不會收到這次拖放
+        let mut back = RECT::default();
+        unsafe {
+            GetWindowRect(self.tree, &mut back);
+        }
+        crate::win::crashlog::crumb("側欄：拖出資料夾");
+        let returned = self.drag_out(self.tree, &[path], Some(&d.label), false, Some(back));
+        if !returned {
+            return;
+        }
+        unsafe {
+            SetCapture(self.tree);
+        }
+        self.pin_drag = Some(PinDrag { path: d.path, label: d.label, target: None });
+        // 取消拖放的那一刻按鍵還按著；之後才放開的話樹狀圖收得到放開的訊息，已經放開了就不必繼續
+        if !key_down(VK_LBUTTON) {
+            self.cancel_pin_drag();
+            return;
+        }
+        let mut p = cursor_pos();
+        unsafe {
+            ScreenToClient(self.tree, &mut p);
+        }
+        self.pin_move_to(p);
     }
 
     /// 放開：釘選到那個位置，或把已經釘選的搬過去
@@ -1242,7 +1290,7 @@ impl App {
             }
             id::OPEN_NEW_TAB => {
                 let side = self.active_side();
-                self.new_tab(side, &path);
+                self.open_tab(side, &path);
             }
             id::OPEN_POWERSHELL => self.open_powershell(&path),
             id::ADD_FAVORITE => self.add_favorites(vec![path]),

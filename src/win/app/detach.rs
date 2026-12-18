@@ -1,9 +1,17 @@
 //! Transfer a tab over private pipes. The source closes only after the destination has loaded it.
+//!
+//! 拖到另一個已經開著的 Stillfeather 視窗（見 tabs::peer_at）：同樣的內容以 WM_COPYDATA（[`MERGE_TAG`]）送過去，
+//! 那個視窗收下（回傳 1）後這邊才關掉分頁；它在放開的位置插入新分頁、載入完再套用篩選與搜尋。
 use super::*;
 use feather_core::json::{self, Value};
 use feather_core::searchquery::Ymd;
 use std::io::{BufRead, Read, Write};
 use std::process::{Command, Stdio};
+
+/// WM_COPYDATA 的 dwData（"FFT1"）：把分頁移到這個視窗，內容是 UTF-16 的 [`Transfer`]（x、y 是放開的螢幕座標）
+pub(super) const MERGE_TAG: usize = 0x4646_5431;
+/// 移過去的分頁資料上限（上一頁／下一頁紀錄很長時）
+const MERGE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct Transfer {
     pub x: i32,
@@ -58,6 +66,16 @@ impl Transfer {
         let size = self.size.map_or("-".into(), |s| format!("{} {}", s.min, s.max));
         [flags, size, encode_date(self.date), json::quote(&self.path), json::quote(&self.query),
             strings(&self.back), strings(&self.forward), strings(&self.selected)].join("\n")
+    }
+
+    /// 另一個 Stillfeather 視窗以 WM_COPYDATA 送來的分頁；不是的話回傳 None
+    pub(super) unsafe fn from_copydata(lparam: LPARAM) -> Option<Self> {
+        let cds = (lparam as *const COPYDATASTRUCT).as_ref()?;
+        if cds.dwData != MERGE_TAG || cds.cbData % 2 != 0 || cds.cbData as usize > MERGE_MAX_BYTES || cds.lpData.is_null() {
+            return None;
+        }
+        let data = std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2);
+        Self::decode(&String::from_utf16(data).ok()?)
     }
 
     fn decode(data: &str) -> Option<Self> {
@@ -118,10 +136,104 @@ fn launch(transfer: Transfer) -> Result<(), String> {
     }
 }
 
+/// 把分頁送給另一個 Stillfeather 視窗；它收下了回傳 true
+fn send_merge(peer: HWND, transfer: &Transfer) -> bool {
+    let data: Vec<u16> = transfer.encode().encode_utf16().collect();
+    if data.len() * 2 > MERGE_MAX_BYTES {
+        return false;
+    }
+    let cds = COPYDATASTRUCT { dwData: MERGE_TAG, cbData: (data.len() * 2) as u32, lpData: data.as_ptr() as *const std::ffi::c_void };
+    let mut result: usize = 0;
+    unsafe {
+        // 使用者正在這個視窗拖曳（前景）：讓那個視窗可以把自己拉到前面
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(peer, &mut pid);
+        AllowSetForegroundWindow(pid);
+        let ok = SendMessageTimeoutW(peer, WM_COPYDATA, 0, &cds as *const COPYDATASTRUCT as LPARAM, SMTO_ABORTIFHUNG, 5000, &mut result);
+        ok != 0 && result == 1
+    }
+}
+
 impl App {
+    /// 要移到別的視窗的分頁的內容；`x`、`y` 是新視窗的位置或放開的螢幕座標
+    fn transfer_of(&self, id: TabId, x: i32, y: i32) -> Option<Transfer> {
+        let tab = self.tabs.get(&id)?;
+        Some(Transfer { x, y, path: tab.display_path(), back: tab.back.clone(), forward: tab.forward.clone(),
+            selected: self.bound_selection_paths(id), query: tab.query.clone(), search: tab.search_mode, global: tab.search_global,
+            recursive: tab.recursive, sort: tab.sort_col, desc: tab.desc, category: tab.filter, date: tab.date.map(|d| d.0), size: tab.size })
+    }
+
+    /// 分頁拖到另一個 Stillfeather 視窗的分頁列放開（見 tabs::peer_at）：送過去，那個視窗收下了就關掉這邊的
+    /// （獨立視窗移走最後一個分頁就關閉視窗）
+    pub(super) fn merge_tab(&mut self, side: Side, index: usize, pt: POINT) {
+        let Some(peer) = tabs::peer_at(pt) else { return };
+        let Some(&id) = self.ws.group(side).tabs.get(index) else { return };
+        if self.detaching.contains(&id) { return }
+        let Some(transfer) = self.transfer_of(id, pt.x, pt.y) else { return };
+        if !send_merge(peer, &transfer) {
+            self.show_error(tr!("無法把分頁移到另一個視窗。", "Couldn't move the tab to the other window."));
+            return;
+        }
+        crate::win::crashlog::crumb("分頁：移到另一個視窗");
+        bring_to_front(peer);
+        if let Some(i) = self.ws.group(side).tabs.iter().position(|t| *t == id) {
+            self.close_tab(side, i);
+        }
+    }
+
+    /// 另一個 Stillfeather 視窗以 WM_COPYDATA 送來分頁：先收下，稍後（WM_APP_MERGE）再插入，不在對方等待回覆時做
+    pub(super) fn accept_merge(&mut self, transfer: Transfer) -> bool {
+        if self.picker_mode() || self.merges.len() >= 16 {
+            return false;
+        }
+        self.merges.push(transfer);
+        unsafe { PostMessageW(self.hwnd, WM_APP_MERGE, 0, 0) != 0 }
+    }
+
+    /// 插入收下的分頁：放在放開的位置（不在分頁列上時放在作用中那一欄的最後面）並切過去，載入完再套用篩選與搜尋
+    pub(super) fn receive_merged_tabs(&mut self) {
+        tabs::peer_hover(None);
+        let merges = std::mem::take(&mut self.merges);
+        if merges.is_empty() {
+            return;
+        }
+        for mut transfer in merges {
+            // 這個視窗已經開著同一個資料夾：切到那個分頁就好，不再多一個一樣的（拖過來的分頁照樣從原來的視窗移走）
+            if !transfer.search {
+                if let Some(id) = self.tab_with_folder(&transfer.path) {
+                    self.switch_to_tab(id);
+                    if !transfer.selected.is_empty() {
+                        let path = self.tabs[&id].display_path();
+                        self.navigate(id, &path, NavKind::NoHistory, std::mem::take(&mut transfer.selected));
+                    }
+                    continue;
+                }
+            }
+            let (side, gap) = tabs::peer_drop_target(POINT { x: transfer.x, y: transfer.y }).unwrap_or((self.active_side(), usize::MAX));
+            let side = if self.ws.dual { side } else { Side::Left };
+            self.hide_preview();
+            let _fade = self.crossfade(self.content_fade_areas(side), anim::CROSSFADE_MS);
+            let id = self.ws.insert_tab(side, gap);
+            let mut tab = Tab::new();
+            tab.back = std::mem::take(&mut transfer.back);
+            tab.forward = std::mem::take(&mut transfer.forward);
+            tab.recursive = transfer.recursive;
+            if !transfer.search { tab.sort_col = transfer.sort; tab.desc = transfer.desc; }
+            self.tabs.insert(id, tab);
+            let path = transfer.path.clone();
+            self.incoming_tabs.push((id, transfer, false));
+            self.navigate(id, &path, NavKind::NoHistory, Vec::new());
+            if self.tabs.get(&id).is_some_and(|t| !t.loading) { self.finish_incoming_tab(id, false); }
+            self.footer_sticky = false;
+            self.bind(side);
+            self.update_chrome();
+        }
+        bring_to_front(self.hwnd);
+    }
+
     pub(super) fn detach_tab(&mut self, side: Side, index: usize, pt: POINT) {
         let Some(&id) = self.ws.group(side).tabs.get(index) else { return };
-        let Some(tab) = self.tabs.get(&id) else { return };
+        if !self.tabs.contains_key(&id) { return }
         if self.detaching.contains(&id) { return }
         let x = pt.x - self.s(50);
         let y = pt.y - self.s(15);
@@ -133,10 +245,8 @@ impl App {
             }
             return;
         }
-        let generation = tab.generation;
-        let transfer = Transfer { x, y, path: tab.display_path(), back: tab.back.clone(), forward: tab.forward.clone(),
-            selected: self.bound_selection_paths(id), query: tab.query.clone(), search: tab.search_mode, global: tab.search_global,
-            recursive: tab.recursive, sort: tab.sort_col, desc: tab.desc, category: tab.filter, date: tab.date.map(|d| d.0), size: tab.size };
+        let generation = self.tabs[&id].generation;
+        let Some(transfer) = self.transfer_of(id, x, y) else { return };
         self.detaching.push(id);
         std::thread::spawn(move || post(WorkerMsg::Detached(id, generation, launch(transfer))));
     }
@@ -158,15 +268,15 @@ impl App {
         tab.recursive = transfer.recursive;
         if !transfer.search { tab.sort_col = transfer.sort; tab.desc = transfer.desc; }
         let path = transfer.path.clone();
-        self.incoming_tab = Some((id, transfer));
+        self.incoming_tabs.push((id, transfer, true));
         self.navigate(id, &path, NavKind::NoHistory, Vec::new());
         if !self.tabs[&id].loading { self.finish_incoming_tab(id, false); }
     }
 
     pub(super) fn finish_incoming_tab(&mut self, id: TabId, ok: bool) {
-        if self.incoming_tab.as_ref().is_none_or(|(incoming, _)| *incoming != id) { return }
-        let (_, transfer) = self.incoming_tab.take().unwrap();
-        if ok {
+        let Some(at) = self.incoming_tabs.iter().position(|(incoming, _, _)| *incoming == id) else { return };
+        let (_, transfer, reply) = self.incoming_tabs.remove(at);
+        if ok && self.tabs.contains_key(&id) {
             let tab = self.tabs.get_mut(&id).unwrap();
             tab.filter = transfer.category;
             tab.date = transfer.date.map(|d| (d, date_range(&d)));
@@ -180,10 +290,15 @@ impl App {
                 self.tabs.get_mut(&id).unwrap().pending_select = transfer.selected;
             } else {
                 tab.pending_select = transfer.selected;
-                self.refresh_list(Side::Left, true);
+                if let Some(side) = self.ws.side_of(id) {
+                    self.refresh_list(side, true);
+                }
             }
             self.update_chrome();
         }
-        let _ = writeln!(std::io::stdout(), "{}", if ok { "ready" } else { "failed" });
+        // 獨立視窗：告訴啟動它的程序載入好了沒（那邊才關掉原來的分頁）
+        if reply {
+            let _ = writeln!(std::io::stdout(), "{}", if ok { "ready" } else { "failed" });
+        }
     }
 }

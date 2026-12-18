@@ -180,6 +180,16 @@ fn is_any_stillfeather(cmd: &str) -> bool {
 
 /// 這個共用值目前是不是 Stillfeather 寫的。
 fn is_ours(key: &str, name: &str, current: &str) -> bool {
+    // explore 動詞：命令是 Stillfeather 時，命令、Folder 底下蓋過系統的空 DelegateExecute 與「不出現在右鍵選單」的標記都是我們的
+    if install::explore_command_keys().iter().any(|k| k == key) {
+        if name.is_empty() {
+            return is_any_stillfeather(current);
+        }
+        return current.is_empty() && read_string(key, "").is_some_and(|c| is_any_stillfeather(&c));
+    }
+    if install::explore_keys().iter().any(|k| k == key) {
+        return name == install::PROGRAMMATIC_ONLY && read_string(&format!(r"{key}\command"), "").is_some_and(|c| is_any_stillfeather(&c));
+    }
     if key == install::win_e_key() {
         if name.is_empty() {
             return is_any_stillfeather(current);
@@ -206,6 +216,13 @@ pub fn default_fm_program() -> Option<String> {
     let cmd = folders.or_else(|| read_string(&install::win_e_key(), "").filter(|c| is_any_stillfeather(c)))?;
     let program = install::command_program(&cmd);
     (!program.is_empty()).then(|| program.to_string())
+}
+
+/// 指定用 explore 動詞開資料夾的程式（GitHub Desktop 等）也會開 Stillfeather（0.2.1 起；之前設的預設檔案總管沒有這一項）：
+/// Directory、Drive、Folder 底下的命令都是 Stillfeather，Folder 底下也蓋過了系統的 DelegateExecute（見 install::explore_keys）
+pub fn explore_registered() -> bool {
+    install::explore_command_keys().iter().all(|k| read_string(k, "").is_some_and(|c| is_any_stillfeather(&c)))
+        && read_string(&install::folder_explore_command_key(), "DelegateExecute").is_some_and(|d| d.is_empty())
 }
 
 /// 使用者對「設為預設檔案總管」的選擇（"1"／"0"）；沒選過是 None（預設開啟，見 install::default_fm_on_start）

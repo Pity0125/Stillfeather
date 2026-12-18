@@ -501,6 +501,15 @@ fn whats_new_page() -> Page {
     )))];
     let versions: [(&str, Vec<(&str, &str)>); 3] = [
         (
+            "0.2.1",
+            vec![
+                ("分頁可以拖到另一個 Stillfeather 視窗的分頁列，例如把獨立視窗的分頁拖回主視窗；選取、排序與上一頁紀錄都還在。", "Drag a tab onto another Stillfeather window's tab bar, for example back from a detached window to the main one; its selection, sorting and history come along."),
+                ("圖示類的檢視裡，有相片的資料夾圖示會露出裡面的相片，和檔案總管一樣。", "In icon views, folders with photos show them peeking out of the folder icon, as in File Explorer."),
+                ("資料夾已經開在某個分頁時，從其他地方再開它就直接切過去，不會多一個一樣的分頁。", "Opening a folder that's already open in a tab switches to that tab instead of adding a duplicate."),
+                ("側欄的資料夾拖出側欄，就能複製或移動到清單、桌面或其他程式。", "Drag a folder out of the sidebar to copy or move it to the list, the desktop or another program."),
+            ],
+        ),
+        (
             "0.2.0",
             vec![
                 ("剪貼簿的圖片或文字直接貼成檔案：Win+Shift+S 截圖後，在資料夾按 Ctrl+V 就存成 PNG；網址存成捷徑、文字存成 .txt。", "Paste a picture or text as a file: after Win+Shift+S, press Ctrl+V in a folder to save a PNG; a web address becomes a shortcut, other text a .txt."),
@@ -525,15 +534,6 @@ fn whats_new_page() -> Page {
                 ("批次重新命名：選多個檔案按 F2，可以尋找取代、加上編號。", "Rename several files at once: select them and press F2 to find and replace or add numbers."),
                 ("側欄左上角的圖示可以換成自己的圖片（設定 › 側欄圖示）。", "Use your own picture as the sidebar logo (Settings › Sidebar logo)."),
                 ("路徑列按 Shift+Enter 只開啟所在的資料夾並選取那個項目，不執行。", "Shift+Enter in the path bar opens the containing folder and selects the item instead of running it."),
-            ],
-        ),
-        (
-            "0.1.7",
-            vec![
-                ("中鍵點資料夾在新分頁開啟（清單、側欄、路徑列都可以）。", "Middle-click a folder to open it in a new tab (in the list, the sidebar or the path bar)."),
-                ("路徑列可以執行程式，效果同 Win+R，例如輸入 cmd 就在這裡開命令提示字元。", "Run programs from the path bar, like Win+R; type cmd to open a command prompt here."),
-                ("側欄可以自訂標籤：在側欄按右鍵選「新增標籤…」，把資料夾拖到標籤的標題上。", "Make your own sidebar sections: right-click the sidebar, choose “New section…”, and drag folders onto its heading."),
-                ("在搜尋框按 ↓ 列出最近的搜尋，連篩選條件一起記。", "Press ↓ in the search box for your recent searches, filters included."),
             ],
         ),
     ];
@@ -578,7 +578,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         (tr!("分頁上按中鍵", "Middle-click a tab"), tr!("關閉分頁", "Close the tab")),
         (tr!("資料夾上按中鍵", "Middle-click a folder"), tr!("在新分頁開啟，不切過去（按住 Shift 時切過去）；清單、側欄與路徑列都可以", "Open it in a new tab without switching to it (hold Shift to switch); works in the list, the sidebar and the path bar")),
         (tr!("拖曳側欄的標籤標題", "Drag a sidebar section heading"), tr!("調整「常用位置」「磁碟」與自訂標籤的順序", "Reorder Favorites, Drives and your own sections")),
-        (tr!("拖曳分頁", "Drag a tab"), tr!("調整順序；雙欄時也可以拖到另一欄", "Reorder tabs; in dual-pane mode you can drag to the other pane")),
+        (tr!("拖曳分頁", "Drag a tab"), tr!("調整順序；雙欄時也可以拖到另一欄；拖到另一個 Stillfeather 視窗的分頁列就移過去（例如把獨立視窗的分頁拖回主視窗）；拖出視窗外放開就開新視窗。拖曳時游標旁的卡片說明放開會怎樣", "Reorder tabs; in dual-pane mode you can drag to the other pane; drop it on another Stillfeather window's tabs to move it there (for example, back from a separate window into the main window); drop it outside the window to open a new window. A card next to the pointer says what happens when you let go")),
         (tr!("拖曳空白處", "Drag in empty space"), tr!("框選多個項目（Ctrl 反轉、Shift 加入原本的選取）", "Select several items with a box (Ctrl inverts, Shift adds)")),
     ])));
     pages.push(Page { title: s(tr!("快速鍵", "Shortcuts")), glyph: glyph::KEYBOARD, blocks });
@@ -671,7 +671,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Bullets(vec![
                 s(tr!("在側欄的空白處或標籤的標題按右鍵，選「新增標籤…」，就多一個和「常用位置」「磁碟」同一層的標籤（例如「工作」「照片」）。", "Right-click empty space in the sidebar or a section heading and choose “New section…” to add a section alongside Favorites and Drives (for example Work or Photos).")),
                 s(tr!("把資料夾拖到標籤的標題上就放進那個標籤；已經釘選的資料夾按右鍵「移到其他標籤…」可以換位置。", "Drag a folder onto a section heading to add it there; right-click a pinned folder and choose “Move to another section…” to move it.")),
-                s(tr!("在側欄裡直接拖曳：釘選的資料夾拖到同一個標籤的其他位置就換順序，拖到別的標籤就移過去；沒釘選的資料夾（子資料夾、磁碟）拖到標籤裡就釘選在那裡。放開的位置有一條線標示；拖出側欄或按 Esc 取消。只改釘選，不會搬動資料夾。", "Drag within the sidebar: drag a pinned folder to another spot in its section to reorder it, or into another section to move it; drag any other folder (a subfolder or drive) into a section to pin it there. A line shows where it will go; drag outside the sidebar or press Esc to cancel. Only the pins change; no folder is moved.")),
+                s(tr!("在側欄裡直接拖曳：釘選的資料夾拖到同一個標籤的其他位置就換順序，拖到別的標籤就移過去；沒釘選的資料夾（子資料夾、磁碟）拖到標籤裡就釘選在那裡。放開的位置有一條線標示；按 Esc 取消。在側欄裡只改釘選，不會搬動資料夾；拖出側欄就和在清單裡拖曳一樣，可以把資料夾複製或移動到清單、檔案總管、桌面或其他程式，拖回側欄又變回調整釘選。", "Drag within the sidebar: drag a pinned folder to another spot in its section to reorder it, or into another section to move it; drag any other folder (a subfolder or drive) into a section to pin it there. A line shows where it will go; press Esc to cancel. Within the sidebar only the pins change; no folder is moved. Drag outside the sidebar and it works like dragging from the file list: copy or move the folder into the list, File Explorer, the desktop or another program. Drag back into the sidebar to go back to arranging pins.")),
                 s(tr!("使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive 預設釘選在「常用位置」，和自己釘選的一樣可以排序、移走或取消釘選。", "User, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to Favorites by default; you can reorder, move or unpin them like your own pins.")),
                 s(tr!("點標籤的標題收起或展開（下次開啟時照樣）；收起來時標題後面有「›」。", "Click a section heading to collapse or expand it (it stays that way next time); a collapsed section shows “›” after its name.")),
                 s(tr!("按住標籤的標題上下拖曳可以調整順序（常用位置與磁碟也可以），也可以在標題按右鍵選「往上移」「往下移」。", "Drag a section heading up or down to reorder it (Favorites and Drives too), or right-click it and choose “Move up” or “Move down”.")),

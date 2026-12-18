@@ -251,6 +251,14 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.open_paths(*paths, false, false);
             return 0;
         }
+        WM_APP_MERGE => {
+            a.receive_merged_tabs();
+            return 0;
+        }
+        tabs::WM_APP_TAB_PEER => {
+            tabs::peer_hover((wparam != 0).then(|| POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) }));
+            return 0;
+        }
         WM_APP_TREE_RESET => {
             a.reset_tree_node(lparam as HTREEITEM);
             return 0;
@@ -291,6 +299,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             return 0;
         }
         WM_COPYDATA => {
+            // 另一個 Stillfeather 視窗把分頁拖過來（見 detach.rs）
+            if let Some(transfer) = detach::Transfer::from_copydata(lparam) {
+                return a.accept_merge(transfer) as LRESULT;
+            }
             return match instance::decode_copydata(lparam) {
                 Some(paths) => {
                     let p = Box::into_raw(Box::new(paths));

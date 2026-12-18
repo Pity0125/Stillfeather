@@ -2,6 +2,7 @@
 //! Windows 端（工作程序、佇列、在清單上畫出來）在 `src/win/thumbs.rs`。
 //!
 //! 縮圖只在圖示類的檢視（超大／大／中圖示、並排、內容）顯示，和檔案總管相同。
+//! 資料夾也取：第一層有相片或影片時，用 Windows 的資料夾縮圖（資料夾圖示裡露出裡面的相片，見 [`folder_preview`]）。
 
 use crate::entry::Entry;
 use crate::paths;
@@ -35,8 +36,28 @@ pub fn wants_ext(ext: &str) -> bool {
     is_media_ext(ext) || OTHER.contains(&ext)
 }
 
+/// 這個項目要不要試著取縮圖：有縮圖處理程式的檔案，與資料夾（裡面有相片時才真的取到，見 [`folder_preview`]）
 pub fn wants(entry: &Entry) -> bool {
-    !entry.is_dir && wants_ext(&entry.extension())
+    entry.is_dir || wants_ext(&entry.extension())
+}
+
+/// 資料夾縮圖最多看第一層的幾個項目（含子資料夾；很大的資料夾不整個列舉）
+pub const FOLDER_SCAN_MAX: usize = 1000;
+
+/// 資料夾要不要取縮圖：第一層有圖片或影片才取（沒有的話 Windows 的資料夾縮圖就只是資料夾圖示，照常顯示圖示就好）。
+/// `files`：資料夾裡的檔案（名稱、是不是還在雲端沒下載）。回傳 None 是不取；`Some(true)` 是找到的相片都還在雲端，
+/// 只用系統快取裡已有的縮圖（不觸發下載），`Some(false)` 是有已經在這台電腦上的相片。
+pub fn folder_preview<'a>(files: impl IntoIterator<Item = (&'a str, bool)>) -> Option<bool> {
+    let mut cloud_only = false;
+    for (name, cloud) in files {
+        if is_media_ext(&paths::extension_lower(name)) {
+            if !cloud {
+                return Some(false);
+            }
+            cloud_only = true;
+        }
+    }
+    cloud_only.then_some(true)
 }
 
 /// 相片資料夾：圖片與影片至少佔全部項目（含子資料夾）的一半。檔案總管會把這種資料夾當成「圖片」類型，預設用大圖示。
@@ -214,7 +235,11 @@ pub struct ExtStats {
 }
 
 impl ExtStats {
+    /// 沒有副檔名的是資料夾：沒有相片的資料夾本來就取不到，不算（不然連續幾個這種資料夾就不再取任何資料夾的縮圖）
     pub fn record(&mut self, ext: &str, ok: bool) {
+        if ext.is_empty() {
+            return;
+        }
         let e = self.map.entry(ext.to_string()).or_default();
         if ok {
             e.0 += 1;
@@ -250,8 +275,24 @@ mod tests {
         for name in ["a.txt", "b.docx", "c.mp3", "noext"] {
             assert!(!wants(&entry(name, false)), "{name}");
         }
-        assert!(!wants(&entry("photos.jpg", true)), "資料夾不取縮圖");
+        assert!(wants(&entry("photos.jpg", true)), "資料夾也取（裡面有相片時是資料夾圖示裡露出相片）");
+        assert!(wants(&entry("2024", true)));
         assert!(is_media_ext("png") && !is_media_ext("pdf"));
+    }
+
+    #[test]
+    fn folder_thumbnails_only_with_photos_inside() {
+        assert_eq!(folder_preview([("notes.txt", false), ("IMG_0001.JPG", false)]), Some(false));
+        assert_eq!(folder_preview([("clip.mp4", false)]), Some(false), "影片也算");
+        assert_eq!(folder_preview([("a.jpg", true), ("b.png", true)]), Some(true), "都還在雲端：只用快取");
+        assert_eq!(folder_preview([("a.jpg", true), ("b.png", false)]), Some(false), "有一張在這台電腦上就照常取");
+        assert_eq!(folder_preview([("report.pdf", false), ("song.mp3", false)]), None, "PDF、音樂不算相片");
+        assert_eq!(folder_preview(std::iter::empty()), None, "空資料夾");
+        let mut s = ExtStats::default();
+        for _ in 0..10 {
+            s.record("", false);
+        }
+        assert!(!s.given_up(""), "沒有相片的資料夾再多也照樣取下一個資料夾");
     }
 
     #[test]

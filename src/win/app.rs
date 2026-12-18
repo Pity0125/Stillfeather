@@ -78,6 +78,8 @@ pub const WM_APP_SEARCH: u32 = WM_APP + 5;
 pub const WM_APP_BEGIN_RENAME: u32 = WM_APP + 18;
 /// 清單的選取改了（`wparam` 是哪一欄）：同一輪訊息裡的多次通知合併成一次再更新狀態列等（見 `App::selection_changed`）
 pub const WM_APP_SELECTION: u32 = WM_APP + 19;
+/// 另一個 Stillfeather 視窗拖過來的分頁收下了（見 detach.rs）
+pub const WM_APP_MERGE: u32 = WM_APP + 23;
 
 /// [`WM_APP_BEGIN_RENAME`] 的內容
 pub struct NewItem {
@@ -338,6 +340,17 @@ pub fn tab_model(side: Side) -> tabs::Model {
 }
 
 /// 分頁列（拖曳分頁到另一欄時找目標）。單欄時右欄的分頁列不算（回傳 0）。
+/// 這個視窗的分頁可以拖到另一個 Stillfeather 視窗（見 tabs::peer_at）：獨立視窗都可以（移走最後一個就關掉），
+/// 主視窗要有兩個以上的分頁（唯一的分頁拖走就是移動視窗）；選擇器沒有分頁
+pub fn tab_can_leave() -> bool {
+    app_opt().is_some_and(|a| !a.picker_mode() && (a.detached || a.ws.tab_count() > 1))
+}
+
+/// 單欄而且只有一個分頁：拖出視窗是移動視窗（見 detach.rs 的 detach_tab）
+pub fn sole_tab() -> bool {
+    app_opt().is_some_and(|a| a.ws.group(Side::Left).tabs.len() == 1 && !a.ws.dual)
+}
+
 pub fn tab_strip(side: Side) -> HWND {
     match app_opt() {
         Some(a) if side == Side::Left || a.ws.dual => a.strips[side.index()],
@@ -645,7 +658,10 @@ pub struct App {
     closed_tabs: Vec<ClosedTab>,
     detached: bool,
     detaching: Vec<TabId>,
-    incoming_tab: Option<(TabId, detach::Transfer)>,
+    /// 載入中、載入完才套用篩選與搜尋的分頁：從另一個視窗移來的（bool：完成後要不要回報給啟動這個獨立視窗的程序）
+    incoming_tabs: Vec<(TabId, detach::Transfer, bool)>,
+    /// 另一個 Stillfeather 視窗拖過來的分頁，WM_COPYDATA 收下後在 WM_APP_MERGE 處理
+    merges: Vec<detach::Transfer>,
     /// 搜尋框取得焦點時外框淡入重點色
     search_fx: Tween,
     /// 搜尋的展開程度：0 = 圓形按鈕、1 = 膠囊輸入框
@@ -1113,7 +1129,8 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         closed_tabs: Vec::new(),
         detached: incoming.is_some(),
         detaching: Vec::new(),
-        incoming_tab: None,
+        incoming_tabs: Vec::new(),
+        merges: Vec::new(),
         search_fx: Tween::new(0.0),
         search_open: Tween::new(0.0),
         watch: Default::default(),
@@ -1229,6 +1246,15 @@ fn maintain_default_file_manager() {
             if current_exe_path().is_some_and(|exe| shellreg::set_default_file_manager(&exe).is_ok()) {
                 let _ = shellreg::set_default_fm_choice(true);
             }
+        }
+    }
+    // 0.2.1 之前設的預設檔案總管沒有接手 explore 動詞（GitHub Desktop 等 Electron 程式開資料夾用它，原本會開 Windows 檔案總管），
+    // 或只接手了 Directory、Drive 底下的（Electron 指定類別 folder，只看 Folder 底下的，見 install::explore_keys）：
+    // 補上，用登記的那一份（不搶另一份的）
+    if shellreg::default_fm_choice().as_deref() != Some("0") && !shellreg::explore_registered() {
+        if let Some(program) = shellreg::default_fm_program().filter(|p| std::path::Path::new(p).is_file()) {
+            let done = shellreg::set_default_file_manager(&program).is_ok() && shellreg::explore_registered();
+            super::crashlog::crumb(if done { "預設檔案總管：補上 explore 動詞" } else { "預設檔案總管：沒能補上 explore 動詞" });
         }
     }
 }

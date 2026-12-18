@@ -834,7 +834,7 @@ impl App {
         let side = self.active_side();
         let Some(entry) = self.selected_entries(side).into_iter().next() else { return };
         let path = if entry.is_dir { entry.full_path() } else { entry.dir.to_string() };
-        self.new_tab(side, &path);
+        self.open_tab(side, &path);
     }
 
     /// 清單右鍵選單的「在這裡開啟 PowerShell 視窗」：選了一個資料夾時開在它裡面，否則開在目前的資料夾
@@ -908,7 +908,7 @@ impl App {
             }
         }
         for e in entries.iter().filter(|e| e.is_dir) {
-            self.new_tab(side, &e.full_path());
+            self.open_tab(side, &e.full_path());
         }
         if !failed.is_empty() {
             let mut text: Vec<String> = failed.iter().take(8).cloned().collect();

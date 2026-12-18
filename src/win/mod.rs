@@ -225,7 +225,14 @@ pub fn entry() -> i32 {
     }
     // Win+E（設為預設檔案總管時）帶 --open-home：在新分頁開首頁
     let open_home = args.iter().any(|a| a == feather_core::install::OPEN_HOME_ARG);
-    let mut paths: Vec<String> = args.into_iter().filter(|a| !a.starts_with("--")).collect();
+    let requested: Vec<String> = args.into_iter().filter(|a| !a.starts_with("--")).map(|a| feather_core::paths::clean_arg(&a)).filter(|a| !a.is_empty()).collect();
+    // explore 動詞（登記在 Folder 底下，見 install::explore_keys）也會交來本機、控制台這類虛擬資料夾：交還 Windows 檔案總管，
+    // 全部都交出去了就不開 Stillfeather
+    let had_paths = !requested.is_empty();
+    let mut paths = rescue::hand_off_virtual_folders(requested);
+    if had_paths && paths.is_empty() {
+        return 0;
+    }
     if open_home && paths.is_empty() {
         paths.push(feather_core::install::HOME_MARKER.to_string());
     }
