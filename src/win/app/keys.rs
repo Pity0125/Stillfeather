@@ -166,6 +166,13 @@ impl App {
                     } else if self.active_tab().is_some_and(|t| t.working()) {
                         self.clear_or_cancel();
                         return true;
+                    } else if self.active_tab().is_some_and(|t| t.search_mode || !t.query.is_empty()) {
+                        // 搜尋框裡按 Esc：取消搜尋，回到原本的資料夾，搜尋收回成按鈕
+                        let id = self.active_tab_id();
+                        self.exit_search(id);
+                        self.focus_list(self.active_side());
+                        self.sync_search();
+                        return true;
                     }
                     self.focus_list(self.active_side());
                     return true;

@@ -302,11 +302,6 @@ pub fn relative_location(root: &str, dir: &str) -> String {
     }
 }
 
-/// 對外部開啟要求比對「相同路徑字串」：與 C# 版相同，只去掉結尾分隔符號後逐字比較。
-pub fn same_request_path(a: &str, b: &str) -> bool {
-    trim_end_sep(a) == trim_end_sep(b)
-}
-
 const INVALID_NAME_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
 /// 新名稱是否可用：不可為空、`.`、`..`，不含保留字元，結尾不可是空白或句點。
@@ -549,8 +544,6 @@ mod tests {
         assert!(is_same_or_descendant("C:\\Data", "C:\\Data"));
         assert!(!is_same_or_descendant("C:\\Data", "C:\\Database"));
         assert!(is_same_or_descendant("C:\\", "C:\\Database"));
-        assert!(same_request_path("C:\\a\\", "C:\\a"));
-        assert!(!same_request_path("C:\\A", "C:\\a"));
         assert!(eq_ignore_case("ÄBC", "äbc"));
     }
 

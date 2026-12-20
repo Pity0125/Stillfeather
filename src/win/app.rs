@@ -80,6 +80,8 @@ pub const WM_APP_BEGIN_RENAME: u32 = WM_APP + 18;
 pub const WM_APP_SELECTION: u32 = WM_APP + 19;
 /// 另一個 Stillfeather 視窗拖過來的分頁收下了（見 detach.rs）
 pub const WM_APP_MERGE: u32 = WM_APP + 23;
+/// 設定 › 意見回報關掉設定視窗後才寄好：在狀態列說明結果（見 settings_dialog::send_feedback）
+pub const WM_APP_FEEDBACK: u32 = WM_APP + 24;
 
 /// [`WM_APP_BEGIN_RENAME`] 的內容
 pub struct NewItem {
@@ -98,6 +100,11 @@ pub const TIMER_SEARCH: usize = 5;
 pub const TIMER_FOOTER_HOT: usize = 18;
 /// 按著滑鼠拖曳選取（框選）時，狀態列等隔一下才跟上選取
 pub const TIMER_SELECTION: usize = 19;
+/// 更新後跳出「已更新到 …」視窗：主視窗顯示、沒有在忙時才跳（見 `on_whats_new_timer`）
+pub const TIMER_WHATS_NEW: usize = 21;
+/// 「已更新到 …」視窗最多介紹幾版、幾項（多的按「看所有新功能」看）
+const WHATS_NEW_RELEASES: usize = 3;
+const WHATS_NEW_ITEMS: usize = 12;
 /// 「Ctrl+Z 可復原」用重點色顯示多久（毫秒）：刪除、移動不再確認，提示要夠顯眼
 const FOOTER_HOT_MS: u32 = 8000;
 /// 最多記住幾個剛關掉的分頁
@@ -577,6 +584,8 @@ pub struct App {
     whats_new: Option<String>,
     /// 「看看新功能」的位置（畫出來時才有）
     whats_new_link: Option<RECT>,
+    /// 更新後要跳出「已更新到 …」視窗：上次開的版本（裡面的 None：不知道，0.1.8 以前）
+    whats_new_popup: Option<Option<String>>,
     /// 顯示「三個小技巧」卡片（主視窗、設定的 `WelcomeTips`；按 × 關掉，見 `dismiss_welcome`）
     welcome: bool,
     /// 小技巧卡片的 × 的位置（畫出來時才有）
@@ -1081,6 +1090,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         footer_link: None,
         whats_new: None,
         whats_new_link: None,
+        whats_new_popup: None,
         welcome: false,
         welcome_close: None,
         folder_size_job: None,
@@ -1565,8 +1575,9 @@ impl App {
         }
     }
 
+    /// 搜尋框的 ×：正在搜尋（取消）、框裡有字（清掉），或正在看搜尋結果、最近使用的檔案（回到資料夾）
     fn clear_visible(&self) -> bool {
-        self.active_tab().is_some_and(|t| t.working() || !t.query.is_empty())
+        self.active_tab().is_some_and(|t| t.working() || !t.query.is_empty() || t.search_mode)
     }
 
     /// 清除鈕只在搜尋膠囊（大致）展開後出現。
@@ -2174,12 +2185,23 @@ impl App {
         self.relayout();
     }
 
-    /// 更新後第一次開啟（主視窗，不是選擇器或拖出去的視窗）：記下這一版，比上次開的版本新就在狀態列提示新功能。
+    /// 更新後第一次開啟（主視窗，不是選擇器或拖出去的視窗）：記下這一版，比上次開的版本新就跳出「已更新到 …」視窗，
+    /// 介紹這次加了什麼（依介面語言，見 feather_core::whatsnew）；這一版沒寫新功能時改在狀態列提示「看看新功能」。
     /// 記不進設定檔時不提示，免得每次開啟都提示一次。
     fn check_whats_new(&mut self, had_settings: bool) {
         let current = super::update::VERSION;
         let last = self.settings.last_version.clone();
         if last.as_deref() == Some(current) {
+            return;
+        }
+        // 要跳出視窗：等真的跳出來了才記下這一版（還沒跳就關掉、或一直開著設定，下次開啟會再跳一次）
+        if feather_core::whatsnew::should_show(last.as_deref(), current, had_settings)
+            && !feather_core::whatsnew::since(last.as_deref(), current, WHATS_NEW_RELEASES).is_empty()
+        {
+            self.whats_new_popup = Some(last);
+            unsafe {
+                SetTimer(self.hwnd, TIMER_WHATS_NEW, 900, std::ptr::null());
+            }
             return;
         }
         let mut s = self.settings.clone();
@@ -2193,6 +2215,52 @@ impl App {
             unsafe {
                 InvalidateRect(self.hwnd, &self.layout.footer, 0);
             }
+        }
+    }
+
+    /// 跳出「已更新到 …」的時機：主視窗在前景、沒有在改名、拖曳或跳出其他視窗（同更新提醒）；還不行就晚一點再試
+    pub(super) fn on_whats_new_timer(&mut self) {
+        if self.whats_new_popup.is_none() {
+            unsafe {
+                KillTimer(self.hwnd, TIMER_WHATS_NEW);
+            }
+            return;
+        }
+        if !self.ready_for_prompt() {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_WHATS_NEW, 1500, std::ptr::null());
+            }
+            return;
+        }
+        unsafe {
+            KillTimer(self.hwnd, TIMER_WHATS_NEW);
+        }
+        let Some(last) = self.whats_new_popup.take() else { return };
+        let current = super::update::VERSION;
+        let releases = feather_core::whatsnew::since(last.as_deref(), current, WHATS_NEW_RELEASES);
+        // 跳出來的這一刻才記下這一版；記不進設定檔就不跳（免得每次開啟都跳一次）
+        let mut s = self.settings.clone();
+        s.last_version = Some(current.to_string());
+        if releases.is_empty() || write_settings(&s).is_err() {
+            return;
+        }
+        self.settings = s;
+        let (body, hidden) = feather_core::whatsnew::popup_text(&releases, feather_core::i18n::english(), WHATS_NEW_ITEMS);
+        let foot = if hidden > 0 {
+            trn!(hidden; "還有 {hidden} 項，按「看所有新功能」查看。", "{hidden} more item: see All new features.", "{hidden} more items: see All new features.")
+        } else {
+            tr!("之後也可以在說明（F1）的「新功能」再看一次。", "You can see this again under What's new in Help (F1).").to_string()
+        };
+        self.hide_preview();
+        crate::win::crashlog::crumb("更新後：介紹新功能");
+        let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}"))
+            .body(&body)
+            .footnote(&foot)
+            .buttons(vec![dialog::Button::primary(1, tr!("好", "OK")), dialog::Button::normal(2, tr!("看所有新功能", "All new features"))], 1)
+            .width(520)
+            .show(self.hwnd);
+        if choice == 2 {
+            self.open_whats_new();
         }
     }
 

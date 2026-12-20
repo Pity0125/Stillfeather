@@ -27,6 +27,7 @@ pub mod marquee;
 pub mod media;
 pub mod menu;
 pub mod menusite;
+pub mod modal;
 pub mod pane;
 pub mod perf;
 pub mod picker;
@@ -293,5 +294,7 @@ pub fn entry() -> i32 {
     let code = app::run(paths, None);
     crashlog::crumb("訊息迴圈結束，正常關閉");
     drop(instance);
+    // 設定 › 意見回報還在寄：視窗已經關了，再等一下讓它寄完（已經交出主視窗的身分，重新開啟不受影響）
+    settings_dialog::wait_for_feedback(std::time::Duration::from_secs(30));
     code
 }

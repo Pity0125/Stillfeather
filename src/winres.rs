@@ -83,13 +83,6 @@ pub fn empty_res() -> Vec<u8> {
     res
 }
 
-/// 由 .ico 產生 .res 內容。
-pub fn icon_res(ico: &[u8]) -> Option<Vec<u8>> {
-    let mut res = empty_res();
-    add_icon(&mut res, ico)?;
-    Some(res)
-}
-
 /// 加入程式圖示（編號 [`ICON_ID`]）。.ico 格式不對時回傳 None，`res` 不變。
 pub fn add_icon(res: &mut Vec<u8>, ico: &[u8]) -> Option<()> {
     let images = parse_ico(ico)?;
@@ -298,7 +291,8 @@ mod tests {
 
     #[test]
     fn builds_res_layout() {
-        let res = icon_res(&sample_ico()).unwrap();
+        let mut res = empty_res();
+        add_icon(&mut res, &sample_ico()).unwrap();
         assert_eq!(res.len() % 4, 0);
         // 開頭的空資源
         assert_eq!(u32_at(&res, 0), Some(0));

@@ -218,7 +218,7 @@ try {
         $dGdi = $s2.GDI - $mid.GDI
         $dUser = $s2.USER - $mid.USER
         $dHandles = $s2.Handles - $mid.Handles
-        $dPriv = $s2.PrivateMB - $mid.PrivateMB
+        $dPriv = [math]::Round($s2.PrivateMB - $mid.PrivateMB, 1)  # 不取整會印出 0.0999999999999996 MB
         Out-Check 'GDI 物件增加' "$dGdi" ($dGdi -le 10) '≤ 10（否則可能洩漏）'
         Out-Check 'USER 物件增加' "$dUser" ($dUser -le 10) '≤ 10'
         Out-Check '核心物件代號增加' "$dHandles" ($dHandles -le 30) '≤ 30'

@@ -313,6 +313,7 @@ pub const BINDINGS: &[Binding] = &[
 ];
 
 /// 查預設的表：按下的鍵在目前的位置對應哪個命令。`in_edit`：焦點在路徑框或搜尋框；`in_list`：焦點在檔案清單。
+#[cfg(test)]
 pub fn lookup(key: u32, ctrl: bool, shift: bool, alt: bool, in_edit: bool, in_list: bool) -> Option<Cmd> {
     lookup_in(BINDINGS, key, ctrl, shift, alt, in_edit, in_list)
 }
@@ -563,6 +564,7 @@ fn keys_text(bindings: &[&Binding]) -> String {
 }
 
 /// 預設的表的說明一覽（按鍵, 說明）
+#[cfg(test)]
 pub fn help_rows() -> Vec<(String, String)> {
     help_rows_in(BINDINGS)
 }
@@ -627,16 +629,13 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    pub fn bindings(&self) -> &[Binding] {
-        &self.bindings
-    }
-
-    /// 按下的鍵在目前的位置對應哪個命令（同 [`lookup`]）
+    /// 按下的鍵在目前的位置對應哪個命令。`in_edit`：焦點在路徑框或搜尋框；`in_list`：焦點在檔案清單。
     pub fn lookup(&self, key: u32, ctrl: bool, shift: bool, alt: bool, in_edit: bool, in_list: bool) -> Option<Cmd> {
         lookup_in(&self.bindings, key, ctrl, shift, alt, in_edit, in_list)
     }
 
     /// 說明的快速鍵一覽（同 [`help_rows`]，自訂的按法也列進去）
+    #[cfg(test)]
     pub fn help_rows(&self) -> Vec<(String, String)> {
         help_rows_in(&self.bindings)
     }
@@ -668,7 +667,8 @@ impl Keymap {
         self.bindings.iter().filter(|b| b.cmd == cmd).map(|b| Combo { key: b.key, ctrl: b.ctrl, shift: b.shift, alt: b.alt }).collect()
     }
 
-    /// 同一個地方有兩筆一樣按法的（預設的表一定沒有；自訂後用來提醒）
+    /// 同一個地方有兩筆一樣按法的（預設的表一定沒有）
+    #[cfg(test)]
     pub fn conflicts(&self) -> Vec<(Binding, Binding)> {
         let mut out = Vec::new();
         for (i, a) in self.bindings.iter().enumerate() {

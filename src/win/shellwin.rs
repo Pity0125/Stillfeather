@@ -65,11 +65,10 @@ pub struct Select {
 
 const CLSID_SHELL_WINDOWS: GUID = GUID::from_u128(0x9BA05972_F6A8_11CF_A442_00A0C90A8F39);
 const IID_ISHELL_WINDOWS: GUID = GUID::from_u128(0x85CB6900_4D95_11CF_960C_0080C7F4EE85);
-const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_C000_000000000046);
 const IID_IDISPATCH: GUID = GUID::from_u128(0x00020400_0000_0000_C000_000000000046);
-const IID_ISERVICE_PROVIDER: GUID = GUID::from_u128(0x6D5140C1_7436_11CE_8034_00AA006009FA);
-const IID_IOLE_WINDOW: GUID = GUID::from_u128(0x00000114_0000_0000_C000_000000000046);
-const IID_ISHELL_VIEW: GUID = GUID::from_u128(0x000214E3_0000_0000_C000_000000000046);
+pub(super) const IID_ISERVICE_PROVIDER: GUID = GUID::from_u128(0x6D5140C1_7436_11CE_8034_00AA006009FA);
+pub(super) const IID_IOLE_WINDOW: GUID = GUID::from_u128(0x00000114_0000_0000_C000_000000000046);
+pub(super) const IID_ISHELL_VIEW: GUID = GUID::from_u128(0x000214E3_0000_0000_C000_000000000046);
 const IID_IWEB_BROWSER: GUID = GUID::from_u128(0xEAB22AC1_30C1_11CF_A7EB_0000C05BAE0B);
 const IID_IWEB_BROWSER_APP: GUID = GUID::from_u128(0x0002DF05_0000_0000_C000_000000000046);
 
@@ -114,20 +113,15 @@ const WM_QUIT: u32 = 0x0012;
 const VARIANT_TRUE: i16 = -1;
 const VARIANT_FALSE: i16 = 0;
 
-const S_OK: HRESULT = 0;
-const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as HRESULT;
-const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as HRESULT;
-const E_POINTER: HRESULT = 0x8000_4003_u32 as HRESULT;
-const E_FAIL: HRESULT = 0x8000_4005_u32 as HRESULT;
 const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as HRESULT;
 const DISP_E_MEMBERNOTFOUND: HRESULT = 0x8002_0003_u32 as HRESULT;
 const DISP_E_UNKNOWNNAME: HRESULT = 0x8002_0006_u32 as HRESULT;
 
 /// IShellView::SelectItem 的旗標
-const SVSI_SELECT: u32 = 0x1;
+pub(super) const SVSI_SELECT: u32 = 0x1;
 const SVSI_DESELECTOTHERS: u32 = 0x4;
-const SVSI_ENSUREVISIBLE: u32 = 0x8;
-const SVSI_FOCUSED: u32 = 0x10;
+pub(super) const SVSI_ENSUREVISIBLE: u32 = 0x8;
+pub(super) const SVSI_FOCUSED: u32 = 0x10;
 
 // ---------------------------------------------------------------- 記錄
 
@@ -1053,10 +1047,10 @@ unknown_methods!(wb_qi, wb_add_ref, wb_release, OFF_WB);
 unknown_methods!(sp_qi, sp_add_ref, sp_release, OFF_SP);
 unknown_methods!(sv_qi, sv_add_ref, sv_release, OFF_SV);
 
-type QueryFn = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
-type RefFn = unsafe extern "system" fn(*mut c_void) -> u32;
+pub(super) type QueryFn = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+pub(super) type RefFn = unsafe extern "system" fn(*mut c_void) -> u32;
 /// 沒有輸出參數的方法。x64 的呼叫慣例由呼叫端清理參數，所以宣告的參數比實際少也沒關係。
-type Plain = unsafe extern "system" fn(*mut c_void) -> HRESULT;
+pub(super) type Plain = unsafe extern "system" fn(*mut c_void) -> HRESULT;
 type OutBool = unsafe extern "system" fn(*mut c_void, *mut i16) -> HRESULT;
 type OutLong = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
 type OutBstr = unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT;
@@ -1398,14 +1392,14 @@ static WEB_BROWSER_APP_VTBL: WebBrowserAppVtbl = WebBrowserAppVtbl {
     put_full_screen: wb_put_full_screen,
 };
 
-// ---- IServiceProvider：不管要哪一個服務，都照要的介面回答（同 Files）
+// ---- IServiceProvider：不管要哪一個服務，都照要的介面回答（同 Files；menusite.rs 也用這兩個介面的格式）
 
 #[repr(C)]
-struct ServiceProviderVtbl {
-    query_interface: QueryFn,
-    add_ref: RefFn,
-    release: RefFn,
-    query_service: unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *mut *mut c_void) -> HRESULT,
+pub(super) struct ServiceProviderVtbl {
+    pub(super) query_interface: QueryFn,
+    pub(super) add_ref: RefFn,
+    pub(super) release: RefFn,
+    pub(super) query_service: unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *mut *mut c_void) -> HRESULT,
 }
 
 unsafe extern "system" fn query_service(this: *mut c_void, service: *const GUID, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
@@ -1419,23 +1413,23 @@ static SERVICE_PROVIDER_VTBL: ServiceProviderVtbl = ServiceProviderVtbl { query_
 // ---- IShellView（IOleWindow 2 + IShellView 11）
 
 #[repr(C)]
-struct ShellViewVtbl {
-    query_interface: QueryFn,
-    add_ref: RefFn,
-    release: RefFn,
-    get_window: unsafe extern "system" fn(*mut c_void, *mut HWND) -> HRESULT,
-    context_sensitive_help: Plain,
-    translate_accelerator: Plain,
-    enable_modeless: Plain,
-    ui_activate: Plain,
-    refresh: Plain,
-    create_view_window: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, *mut c_void, *const c_void, *mut HWND) -> HRESULT,
-    destroy_view_window: Plain,
-    get_current_info: unsafe extern "system" fn(*mut c_void, *mut [u32; 2]) -> HRESULT,
-    add_property_sheet_pages: Plain,
-    save_view_state: Plain,
-    select_item: unsafe extern "system" fn(*mut c_void, *const c_void, u32) -> HRESULT,
-    get_item_object: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT,
+pub(super) struct ShellViewVtbl {
+    pub(super) query_interface: QueryFn,
+    pub(super) add_ref: RefFn,
+    pub(super) release: RefFn,
+    pub(super) get_window: unsafe extern "system" fn(*mut c_void, *mut HWND) -> HRESULT,
+    pub(super) context_sensitive_help: Plain,
+    pub(super) translate_accelerator: Plain,
+    pub(super) enable_modeless: Plain,
+    pub(super) ui_activate: Plain,
+    pub(super) refresh: Plain,
+    pub(super) create_view_window: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, *mut c_void, *const c_void, *mut HWND) -> HRESULT,
+    pub(super) destroy_view_window: Plain,
+    pub(super) get_current_info: unsafe extern "system" fn(*mut c_void, *mut [u32; 2]) -> HRESULT,
+    pub(super) add_property_sheet_pages: Plain,
+    pub(super) save_view_state: Plain,
+    pub(super) select_item: unsafe extern "system" fn(*mut c_void, *const c_void, u32) -> HRESULT,
+    pub(super) get_item_object: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT,
 }
 
 unsafe extern "system" fn sv_get_window(this: *mut c_void, out: *mut HWND) -> HRESULT {

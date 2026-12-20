@@ -17,15 +17,18 @@ impl<K, V> ByteLru<K, V> {
         ByteLru { items: Vec::new(), bytes: 0, max_bytes, max_items }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// 目前保存的估計位元組數
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.bytes
     }

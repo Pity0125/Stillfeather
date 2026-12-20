@@ -177,14 +177,17 @@ impl<K: Eq + Hash + Clone, V> Cache<K, V> {
         Cache { map: HashMap::new(), bytes: 0, tick: 0, max_bytes, max_items }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
 
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -222,6 +225,7 @@ impl<K: Eq + Hash + Clone, V> Cache<K, V> {
         self.map.insert(key, (value, bytes, self.tick));
     }
 
+    #[cfg(test)]
     pub fn clear(&mut self) {
         self.map.clear();
         self.bytes = 0;
@@ -251,11 +255,6 @@ impl ExtStats {
     pub fn given_up(&self, ext: &str) -> bool {
         self.map.get(ext).is_some_and(|(ok, fail)| *ok == 0 && *fail >= EXT_GIVE_UP)
     }
-}
-
-/// 路徑的小寫副檔名（快取鍵與統計用）
-pub fn ext_of(path: &str) -> String {
-    paths::extension_lower(path)
 }
 
 #[cfg(test)]
@@ -430,6 +429,5 @@ mod tests {
             s.record("jpg", false);
         }
         assert!(!s.given_up("jpg"));
-        assert_eq!(ext_of(r"C:\a\B.PDF"), "pdf");
     }
 }

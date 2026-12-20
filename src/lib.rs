@@ -15,6 +15,7 @@ pub mod category;
 pub mod colorpick;
 pub mod crashguard;
 pub mod entry;
+pub mod feedback;
 pub mod fileicons;
 pub mod keymap;
 pub mod folderviews;

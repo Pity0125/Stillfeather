@@ -107,24 +107,6 @@ pub(in crate::win) fn run_detached() -> i32 {
     run_window(Vec::new(), None, Some(t))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trip_search_tab_with_unc_history_and_selection() {
-        let t = Transfer {
-            x: -1500, y: 20, path: r"\\nas\專案".into(), back: vec![r"C:\舊資料".into()], forward: vec![],
-            selected: vec![r"\\nas\專案\新檔案.txt".into()], query: "word \"two words\"".into(),
-            search: true, global: false, recursive: true, sort: 2, desc: true, category: Category::Document,
-            date: Some(DateSpec::Range { from: Ymd::new(2026, 11, 1), to: None }), size: Some(SizeRange { min: 1, max: u64::MAX }),
-        };
-        let data = t.encode();
-        assert_eq!(Transfer::decode(&data).unwrap().encode(), data);
-        assert!(Transfer::decode(&data[..data.find('\n').unwrap()]).is_none());
-    }
-}
-
 fn launch(transfer: Transfer) -> Result<(), String> {
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .arg("--detached-tab").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
@@ -300,5 +282,23 @@ impl App {
         if reply {
             let _ = writeln!(std::io::stdout(), "{}", if ok { "ready" } else { "failed" });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_search_tab_with_unc_history_and_selection() {
+        let t = Transfer {
+            x: -1500, y: 20, path: r"\\nas\專案".into(), back: vec![r"C:\舊資料".into()], forward: vec![],
+            selected: vec![r"\\nas\專案\新檔案.txt".into()], query: "word \"two words\"".into(),
+            search: true, global: false, recursive: true, sort: 2, desc: true, category: Category::Document,
+            date: Some(DateSpec::Range { from: Ymd::new(2026, 11, 1), to: None }), size: Some(SizeRange { min: 1, max: u64::MAX }),
+        };
+        let data = t.encode();
+        assert_eq!(Transfer::decode(&data).unwrap().encode(), data);
+        assert!(Transfer::decode(&data[..data.find('\n').unwrap()]).is_none());
     }
 }

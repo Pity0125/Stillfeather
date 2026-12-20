@@ -670,6 +670,8 @@ pub mod glyph {
     pub const HISTORY: char = '\u{E81C}';
     /// 星號（說明的「新功能」）
     pub const STAR: char = '\u{E734}';
+    /// 信件（設定 › 意見回報）
+    pub const MAIL: char = '\u{E715}';
     pub const PROPERTIES: char = '\u{E946}';
     pub const ADD: char = '\u{E710}';
     pub const CLOSE: char = '\u{E8BB}';

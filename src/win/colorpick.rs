@@ -11,6 +11,7 @@
 
 use super::app;
 use super::controls::{self, Kind, Surface};
+use super::modal;
 use super::sys::*;
 use super::theme;
 use super::util::*;
@@ -170,11 +171,7 @@ fn from_colorref(c: COLORREF) -> Rgb {
 /// 按「確定」時回傳選的顏色。
 pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> Option<COLORREF> {
     let t = app::theme();
-    let work = unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
-        mi.rcWork
-    };
+    let work = modal::work_area(owner);
     let px = |v: i32, pct: u32| scale(v * pct as i32 / 100, t.dpi);
     let mut percent = t.text_size.max(100);
     while percent > 100 && (px(BASE_W, percent) > work.width() * 96 / 100 || px(BASE_H, percent) > work.height() * 92 / 100) {
@@ -187,38 +184,9 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
         heading: theme::ui_font(13, percent, true, t.dpi),
     };
     let (cw, ch) = (px(BASE_W, percent), px(BASE_H, percent));
-    let class = wide(CLASS);
-    let title = wide(tr!("選色", "Pick a color"));
-    let dlg = unsafe {
-        let mut or = RECT::default();
-        GetWindowRect(owner, &mut or);
-        let x = (or.left + (or.width() - cw) / 2).clamp(work.left, (work.right - cw).max(work.left));
-        let y = (or.top + (or.height() - ch) / 2).clamp(work.top, (work.bottom - ch).max(work.top));
-        CreateWindowExW(
-            WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-            x,
-            y,
-            cw,
-            ch,
-            owner,
-            0,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        )
-    };
+    let dlg = modal::create(owner, CLASS, tr!("選色", "Pick a color"), cw, ch, &work);
     if dlg == 0 {
         return None;
-    }
-    unsafe {
-        let mut wr = RECT::default();
-        GetWindowRect(dlg, &mut wr);
-        let cr = client_rect(dlg);
-        let (fw, fh) = (wr.width() - cr.width(), wr.height() - cr.height());
-        let top = wr.top.min((work.bottom - ch - fh).max(work.top));
-        SetWindowPos(dlg, 0, wr.left, top, cw + fw, ch + fh, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     theme::style_caption(dlg, &t.pal, t.pal.surface);
     let original = from_colorref(initial);
@@ -325,27 +293,8 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
         SetFocus((*raw).sv);
-        let mut msg: MSG = std::mem::zeroed();
-        let mut quit = None;
-        while !std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)) {
-            let r = GetMessageW(&mut msg, 0, 0, 0);
-            if r <= 0 {
-                quit = Some(msg.wParam as i32);
-                break;
-            }
-            let ours = msg.hwnd == dlg || IsChild(dlg, msg.hwnd) != 0;
-            // 對話方塊管理員在按到沒有對應的字母時會發出提示音：只有文字框需要字元
-            if ours && (msg.message == WM_CHAR || msg.message == WM_SYSCHAR) {
-                let is_edit = class_name(msg.hwnd).eq_ignore_ascii_case("Edit");
-                if msg.message == WM_SYSCHAR || !is_edit {
-                    continue;
-                }
-            }
-            if IsDialogMessageW(dlg, &mut msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
+        let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |_| false);
         if owner_enabled {
             EnableWindow(owner, 1);
         }
@@ -587,7 +536,9 @@ unsafe fn paint_area(hwnd: HWND, st: &mut State) {
             // 目前的色相：橫跨色相條的小膠囊
             let y = (st.h / 360.0 * (h - 1) as f32).round() as i32;
             let half = st.k(4);
-            let m = RECT { left: 1, top: (y - half).clamp(0, h - 2 * half), right: w - 1, bottom: (y - half).clamp(0, h - 2 * half) + 2 * half };
+            // 色相條比膠囊還矮時（不該發生）也不能讓 clamp 的上限小於下限：那會讓程式整個結束
+            let top = (y - half).clamp(0, (h - 2 * half).max(0));
+            let m = RECT { left: 1, top, right: w - 1, bottom: top + 2 * half };
             theme::round_rect(dc, &m.inflate(1, 1), half * 2 + 2, None, Some(dark));
             theme::round_rect(dc, &m, half * 2, Some(to_colorref(hsv_to_rgb(st.h, 1.0, 1.0))), Some(white));
         } else {

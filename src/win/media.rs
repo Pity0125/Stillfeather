@@ -11,13 +11,14 @@
 
 use super::preview::{ComObject, PropertyStoreVtbl, FMTID_IMAGE, FMTID_MEDIA, FMTID_VIDEO, IID_IPROPERTYSTORE};
 use super::sys::*;
+use super::thumbs::{worker_init, WorkerProcess};
 use super::util::*;
 use feather_core::entry::Entry;
 use feather_core::media::{self, Media};
 use feather_core::paths;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::ChildStdin;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -234,27 +235,14 @@ impl Reader {
 }
 
 struct WorkerChild {
-    process: Child,
+    _process: WorkerProcess,
     stdin: ChildStdin,
     replies: mpsc::Receiver<(u64, Media)>,
 }
 
 impl WorkerChild {
     fn start() -> std::io::Result<WorkerChild> {
-        let exe = std::env::current_exe()?;
-        let mut cmd = Command::new(exe);
-        cmd.arg(media::WORKER_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut process = cmd.spawn()?;
-        let (Some(stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
-            let _ = process.kill();
-            let _ = process.wait();
-            return Err(std::io::Error::other("無法連接屬性工作程序"));
-        };
+        let (process, stdin, stdout) = WorkerProcess::start(media::WORKER_ARG, "無法連接屬性工作程序")?;
         let (tx, replies) = mpsc::channel();
         std::thread::spawn(move || {
             let out = std::io::BufReader::new(stdout);
@@ -266,7 +254,7 @@ impl WorkerChild {
                 }
             }
         });
-        Ok(WorkerChild { process, stdin, replies })
+        Ok(WorkerChild { _process: process, stdin, replies })
     }
 
     /// Err：子程序不能再用
@@ -284,22 +272,11 @@ impl WorkerChild {
     }
 }
 
-impl Drop for WorkerChild {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
-
 // ---------------------------------------------------------------- 工作程序（--media-worker）
 
 /// 子程序入口：從標準輸入一行一個要求，每個要求回答一行
 pub fn worker_main() -> i32 {
-    unsafe {
-        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        // 目前程序的虛擬代號（GetCurrentProcess 的回傳值）
-        SetPriorityClass(-1, BELOW_NORMAL_PRIORITY_CLASS);
-    }
+    worker_init();
     let stdin = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
     for line in stdin.lines() {

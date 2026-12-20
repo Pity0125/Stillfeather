@@ -25,10 +25,6 @@ impl TypeAhead {
     pub fn active(&self, now_ms: f64) -> bool {
         !self.buf.is_empty() && now_ms - self.last <= TIMEOUT_MS
     }
-
-    pub fn reset(&mut self) {
-        self.buf.clear();
-    }
 }
 
 /// 找下一個名稱以 `query` 開頭的項目（不分大小寫），找不到回傳 None。
@@ -91,7 +87,5 @@ mod tests {
         assert!(t.active(10_400.0));
         assert_eq!(t.push('b', 12_000.0), "b");
         assert!(!t.active(14_000.0));
-        t.reset();
-        assert!(!t.active(12_000.0));
     }
 }

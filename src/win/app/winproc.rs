@@ -153,6 +153,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.on_drive_timer();
             } else if wparam == TIMER_SELECTION {
                 a.on_selection_timer();
+            } else if wparam == TIMER_WHATS_NEW {
+                a.on_whats_new_timer();
             } else if wparam == TIMER_FOOTER_HOT {
                 KillTimer(hwnd, TIMER_FOOTER_HOT);
                 a.invalidate_footer();
@@ -249,6 +251,15 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_APP_OPEN => {
             let paths = Box::from_raw(lparam as *mut Vec<String>);
             a.open_paths(*paths, false, false);
+            return 0;
+        }
+        WM_APP_FEEDBACK => {
+            if let Some(result) = crate::win::settings_dialog::take_feedback_result() {
+                a.set_footer(match result {
+                    Ok(()) => tr!("意見回報已送出，謝謝你的回報！", "Your feedback was sent. Thanks!").to_string(),
+                    Err(e) => trf!("{e} 內容還留在 設定 › 意見回報，可以再送一次或改到 GitHub 回報。", "{e} It's still in Settings › Feedback, so you can send it again or report it on GitHub."),
+                });
+            }
             return 0;
         }
         WM_APP_MERGE => {

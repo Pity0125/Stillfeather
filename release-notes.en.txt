@@ -1,7 +1,6 @@
-Drag tabs between windows, photo folder icons, and no duplicate tabs:
-• Drag a tab onto another Stillfeather window's tab bar, for example back from a detached window to the main one
-• In icon views, folders with photos show them peeking out of the folder icon
-• Opening a folder that's already open in a tab switches to that tab instead of adding a duplicate
-• Drag a folder out of the sidebar to copy or move it to the list, the desktop or another program
-• A small card next to the pointer tells you what dropping a dragged tab will do
-• Show in Explorer in GitHub Desktop and similar commands now open in Stillfeather too
+A What's new window, Feedback, and getting back from search:
+• The first time you open Stillfeather after an update, a window lists what changed
+• Settings › Feedback: describe a problem or a feature you'd like and press Send to email it straight to the developer; no email address needed
+• After searching, click the × in the search box, press Esc, or clear it and press Enter to go back to the folder
+• Batch rename's preview flags name clashes up front instead of failing when you apply it
+• Reversed date ranges in search are swapped automatically, and size:>1,5mb now means 1.5 MB

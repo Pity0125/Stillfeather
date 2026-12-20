@@ -337,6 +337,11 @@ impl App {
         };
         // 搜尋框空著也可以搜尋，只要有篩選條件（在「下載」選「文件」「本週」後按 Enter：列出本週的文件）
         if query.is_empty() && !tab.has_chip_conditions() {
+            // 正在看搜尋結果時清空搜尋框再按 Enter（或拿掉最後一個條件）：什麼都不搜了，回到原本的資料夾
+            if tab.search_mode && !tab.recent {
+                self.exit_search(id);
+                return;
+            }
             tab.status = tr!("請輸入要搜尋的檔案名稱，或先選篩選條件", "Enter a file name to search for, or pick a filter first").into();
             unsafe {
                 SetFocus(self.query);
@@ -732,7 +737,11 @@ impl App {
             Some(dialog::FieldValue::Date(d)) => *d,
             _ => None,
         };
-        let (from, to) = (date(0), date(1));
+        // 「從」比「到」晚：對調（篩選籤上的文字才不會寫反）
+        let (from, to) = match (date(0), date(1)) {
+            (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
+            other => other,
+        };
         Some((from.is_some() || to.is_some()).then_some(DateSpec::Range { from, to }))
     }
 
@@ -779,6 +788,7 @@ impl App {
         }
     }
 
+    /// 搜尋框的 ×、Esc：正在搜尋就取消；不然清掉搜尋，回到原本的資料夾（見 [`App::exit_search`]）
     pub(super) fn clear_or_cancel(&mut self) {
         let id = self.active_tab_id();
         let Some(tab) = self.tabs.get_mut(&id) else { return };
@@ -787,12 +797,29 @@ impl App {
             tab.status = tr!("正在取消…", "Cancelling…").into();
             self.update_chrome();
         } else {
-            tab.query.clear();
+            self.exit_search(id);
+        }
+    }
+
+    /// 清掉搜尋框；這個分頁正在顯示搜尋結果（或「最近使用的檔案」）時回到原本的資料夾
+    /// （沒有資料夾時回首頁），排序換回搜尋前的。篩選籤的條件留著，變回資料夾清單的篩選。
+    pub(super) fn exit_search(&mut self, id: TabId) {
+        let default_path = self.default_path.clone();
+        let Some(tab) = self.tabs.get_mut(&id) else { return };
+        tab.query.clear();
+        let showing = tab.search_mode;
+        let path = if tab.path.is_empty() { default_path } else { tab.path.clone() };
+        if self.active_tab_id() == id {
             self.suppress_query_change = true;
             set_window_text(self.query, "");
             self.suppress_query_change = false;
-            self.refresh_tab(id);
         }
+        if showing {
+            crate::win::crashlog::crumb("搜尋：取消，回到資料夾");
+            let select = self.bound_selection_paths(id);
+            self.navigate(id, &path, NavKind::NoHistory, select);
+        }
+        self.update_chrome();
     }
 
     /// 篩選籤列：類型篩選、日期與大小。

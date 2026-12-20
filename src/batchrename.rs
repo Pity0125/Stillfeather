@@ -224,6 +224,26 @@ pub fn plan(items: &[Item], rule: &Rule, exists: impl Fn(&str, &str) -> bool) ->
             p.problem = Some(Problem::Exists);
         }
     }
+    // 這批裡有問題、不會改名的項目還佔著原本的名稱：要改成那個名稱的也改不了。
+    // 這又讓那一個留在原地、佔著它的名稱，所以重複到沒有變化為止。
+    loop {
+        let kept: HashSet<(String, String)> =
+            items.iter().zip(&out).filter(|(_, p)| p.problem.is_some()).map(|(it, _)| (name_key(&it.dir), name_key(&it.name))).collect();
+        let mut changed = false;
+        for (it, p) in items.iter().zip(out.iter_mut()) {
+            if !p.will_rename() {
+                continue;
+            }
+            let key = name_key(&p.new_name);
+            if key != name_key(&it.name) && kept.contains(&(name_key(&it.dir), key)) {
+                p.problem = Some(Problem::Exists);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     out
 }
 
@@ -333,6 +353,28 @@ mod tests {
         let p = plan(&items2, &r, |_, _| false);
         assert_eq!(p[0].problem, Some(Problem::Duplicate));
         assert!(p[1].unchanged && p[1].problem.is_none());
+    }
+
+    #[test]
+    fn names_kept_by_items_that_cannot_be_renamed_are_still_taken() {
+        // 資料夾裡有 y2.txt、y.txt，還有沒選的 y21.txt：依序加編號（不加分隔字）時 y2 → y21（已經有了，不改），
+        // y → y2 原本會被當成可以改（y2 是這批的舊名稱），實際上 y2.txt 留在原地，改名一定失敗
+        let items = vec![item("y2.txt"), item("y.txt")];
+        let r = Rule { number: NumberAt::After, separator: String::new(), start: 1, digits: 1, ..Rule::default() };
+        let p = plan(&items, &r, |_, k| k == name_key("y21.txt"));
+        assert_eq!((p[0].new_name.as_str(), p[0].problem), ("y21.txt", Some(Problem::Exists)));
+        assert_eq!((p[1].new_name.as_str(), p[1].problem), ("y2.txt", Some(Problem::Exists)));
+        // 連鎖：k32 → k321（已經有了）、k3 → k32（k32 留著）、k → k3（k3 也因此留著）
+        let items = vec![item("k32.txt"), item("k3.txt"), item("k.txt")];
+        let p = plan(&items, &r, |_, k| k == name_key("k321.txt"));
+        assert!(p.iter().all(|q| q.problem == Some(Problem::Exists)), "{p:?}");
+        // 改到這批另一個項目的舊名稱、那個項目也會改走：仍然可以（例如整批往後編號）
+        let items = vec![item("p1.txt"), item("p.txt")];
+        let p = plan(&items, &r, |_, _| false);
+        assert_eq!(p.iter().map(|q| q.new_name.as_str()).collect::<Vec<_>>(), ["p11.txt", "p2.txt"]);
+        let items = vec![item("p.txt"), item("p1.txt")];
+        let p = plan(&items, &r, |_, _| false);
+        assert_eq!(p.iter().map(|q| (q.new_name.as_str(), q.problem)).collect::<Vec<_>>(), [("p1.txt", None), ("p12.txt", None)]);
     }
 
     #[test]

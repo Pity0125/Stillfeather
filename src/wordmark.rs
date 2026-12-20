@@ -213,11 +213,6 @@ pub struct Mask {
 
 const SS: usize = 4;
 
-/// 字樣的寬高比（寬 ÷ 高）。
-pub fn aspect() -> f32 {
-    (BOUNDS[2] - BOUNDS[0]) as f32 / (BOUNDS[3] - BOUNDS[1]) as f32
-}
-
 /// 把字樣等比縮放到不超過 `max_w` × `max_h` 像素並畫出來。
 /// `min_line` 是最細筆畫的像素寬度下限，小尺寸時髮絲線才不會淡到看不見。
 pub fn render(max_w: f32, max_h: f32, min_line: f32) -> Mask {
@@ -324,7 +319,8 @@ mod tests {
         assert_eq!(m.alpha.len(), m.width * m.height);
         // 寬度受限：寬幾乎填滿，高度依比例
         assert!(m.width >= 120);
-        assert!((m.width as f32 / m.height as f32 - aspect()).abs() < 0.1);
+        let aspect = (BOUNDS[2] - BOUNDS[0]) as f32 / (BOUNDS[3] - BOUNDS[1]) as f32;
+        assert!((m.width as f32 / m.height as f32 - aspect).abs() < 0.1);
     }
 
     #[test]

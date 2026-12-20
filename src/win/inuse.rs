@@ -335,7 +335,6 @@ pub fn run_helper(arg: &str) -> i32 {
 const EVENT_OBJECT_SHOW: u32 = 0x8002;
 const WINEVENT_OUTOFCONTEXT: u32 = 0;
 const WINEVENT_SKIPOWNPROCESS: u32 = 2;
-const GA_ROOT: u32 = 2;
 
 type WinEventProc = unsafe extern "system" fn(isize, u32, HWND, i32, i32, u32, u32);
 

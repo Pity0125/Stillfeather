@@ -12,32 +12,15 @@
 
 use super::app::{NewItem, WM_APP_BEGIN_RENAME};
 use super::crashlog;
+use super::shellwin::{QueryFn, RefFn, ServiceProviderVtbl, ShellViewVtbl, IID_IOLE_WINDOW, IID_ISERVICE_PROVIDER, IID_ISHELL_VIEW, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT};
 use super::sys::*;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const S_OK: HRESULT = 0;
-const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as HRESULT;
-const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as HRESULT;
-const E_POINTER: HRESULT = 0x8000_4003_u32 as HRESULT;
-const E_FAIL: HRESULT = 0x8000_4005_u32 as HRESULT;
-
-const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_C000_000000000046);
-const IID_ISERVICEPROVIDER: GUID = GUID::from_u128(0x6D5140C1_7436_11CE_8034_00AA006009FA);
-const IID_IOLEWINDOW: GUID = GUID::from_u128(0x00000114_0000_0000_C000_000000000046);
-const IID_ISHELLVIEW: GUID = GUID::from_u128(0x000214E3_0000_0000_C000_000000000046);
 pub(super) const IID_IOBJECTWITHSITE: GUID = GUID::from_u128(0xFC4801A3_2BA9_11CF_A229_00AA003D7352);
 
-/// IShellView::SelectItem 的旗標
-const SVSI_SELECT: u32 = 0x1;
-/// SVSI_EDIT 是 0x3（含 SVSI_SELECT）；只看多出來的那一位
+/// IShellView::SelectItem 的旗標：SVSI_EDIT 是 0x3（含 SVSI_SELECT），只看多出來的那一位
 const SVSI_EDIT_BIT: u32 = 0x2;
-const SVSI_ENSUREVISIBLE: u32 = 0x8;
-const SVSI_FOCUSED: u32 = 0x10;
-
-type QueryFn = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
-type RefFn = unsafe extern "system" fn(*mut c_void) -> u32;
-type Plain = unsafe extern "system" fn(*mut c_void) -> HRESULT;
 
 fn same(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
@@ -68,9 +51,9 @@ unsafe fn query(site: *mut Site, riid: *const GUID, out: *mut *mut c_void) -> HR
         return E_POINTER;
     }
     let riid = &*riid;
-    let p: *mut c_void = if same(riid, &IID_IUNKNOWN) || same(riid, &IID_ISERVICEPROVIDER) {
+    let p: *mut c_void = if same(riid, &IID_IUNKNOWN) || same(riid, &IID_ISERVICE_PROVIDER) {
         &mut (*site).sp as *mut _ as *mut c_void
-    } else if same(riid, &IID_ISHELLVIEW) || same(riid, &IID_IOLEWINDOW) {
+    } else if same(riid, &IID_ISHELL_VIEW) || same(riid, &IID_IOLE_WINDOW) {
         &mut (*site).sv as *mut _ as *mut c_void
     } else {
         return E_NOINTERFACE;
@@ -94,14 +77,6 @@ unsafe fn release(site: *mut Site) -> u32 {
 
 // ---- IServiceProvider
 
-#[repr(C)]
-struct ServiceProviderVtbl {
-    query_interface: QueryFn,
-    add_ref: RefFn,
-    release: RefFn,
-    query_service: unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *mut *mut c_void) -> HRESULT,
-}
-
 unsafe extern "system" fn sp_qi(this: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     query(this as *mut Site, riid, out)
 }
@@ -113,7 +88,7 @@ unsafe extern "system" fn sp_release(this: *mut c_void) -> u32 {
 }
 unsafe extern "system" fn query_service(this: *mut c_void, _service: *const GUID, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     let hr = query(this as *mut Site, riid, out);
-    if hr == S_OK && !riid.is_null() && same(&*riid, &IID_ISHELLVIEW) {
+    if hr == S_OK && !riid.is_null() && same(&*riid, &IID_ISHELL_VIEW) {
         crashlog::crumb("右鍵選單：Windows 向站台要 IShellView");
     }
     hr
@@ -122,26 +97,6 @@ unsafe extern "system" fn query_service(this: *mut c_void, _service: *const GUID
 static SERVICE_PROVIDER_VTBL: ServiceProviderVtbl = ServiceProviderVtbl { query_interface: sp_qi, add_ref: sp_add_ref, release: sp_release, query_service };
 
 // ---- IShellView（IOleWindow 2 + IShellView 11）
-
-#[repr(C)]
-struct ShellViewVtbl {
-    query_interface: QueryFn,
-    add_ref: RefFn,
-    release: RefFn,
-    get_window: unsafe extern "system" fn(*mut c_void, *mut HWND) -> HRESULT,
-    context_sensitive_help: Plain,
-    translate_accelerator: Plain,
-    enable_modeless: Plain,
-    ui_activate: Plain,
-    refresh: Plain,
-    create_view_window: unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, *mut c_void, *const c_void, *mut HWND) -> HRESULT,
-    destroy_view_window: Plain,
-    get_current_info: unsafe extern "system" fn(*mut c_void, *mut [u32; 2]) -> HRESULT,
-    add_property_sheet_pages: Plain,
-    save_view_state: Plain,
-    select_item: unsafe extern "system" fn(*mut c_void, *const c_void, u32) -> HRESULT,
-    get_item_object: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT,
-}
 
 unsafe extern "system" fn sv_qi(this: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     query(from_sv(this), riid, out)
@@ -295,7 +250,7 @@ mod tests {
         unsafe {
             let site = new_site(0, "C:\\");
             let mut sv: *mut c_void = std::ptr::null_mut();
-            assert_eq!(query(site as *mut Site, &IID_ISHELLVIEW, &mut sv), S_OK);
+            assert_eq!(query(site as *mut Site, &IID_ISHELL_VIEW, &mut sv), S_OK);
             assert_eq!(from_sv(sv), site as *mut Site);
             let mut unk: *mut c_void = std::ptr::null_mut();
             assert_eq!(sv_qi(sv, &IID_IUNKNOWN, &mut unk), S_OK);

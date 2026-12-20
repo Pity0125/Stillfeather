@@ -111,10 +111,6 @@ impl Pattern {
         }
     }
 
-    pub fn is_wildcard(&self) -> bool {
-        matches!(self, Pattern::Wildcard(_))
-    }
-
     /// `name` 不含結尾的 0
     pub fn matches(&self, name: &[u16]) -> bool {
         match self {
@@ -232,7 +228,7 @@ mod tests {
         assert!(w("img_???.jpg", "IMG_007.JPG"));
         // 沒有萬用字元：照舊是「包含」
         assert!(w("port", "Report.pdf"));
-        assert!(!Pattern::new("port").unwrap().is_wildcard());
+        assert!(matches!(Pattern::new("port"), Some(Pattern::Contains(_))));
         assert!(Pattern::new(" ").is_none());
     }
 

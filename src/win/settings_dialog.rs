@@ -10,6 +10,10 @@
 //! - Windows 整合：設為預設檔案總管、攔截 Win+E（放在它下面，停用時就近說明原因）、
 //!   其他程式開啟或儲存檔案時也用 Stillfeather。這三項寫在登錄，不在設定檔（見 [`Integration`]）。
 //! - 關於與更新：目前版本、檢查更新、啟動時提醒更新
+//! - 意見回報：寫下問題或建議按「送出」，在背景直接寄給開發者（不必填 email，見 feather_core::feedback）。
+//!   送出後可以直接關掉設定視窗，會繼續寄，寄好時主視窗的狀態列說明；沒寄出的文字下次開啟還在。
+//!   右下角的「到 GitHub 回報」是備用管道（說明寫明最好在這裡回報）：開 GitHub 的新增問題頁面，寫好的內容先複製到剪貼簿。
+//!   和其他分類無關：不用按「儲存」，這一頁也沒有「還原預設值」
 //!
 //! 所有分類的控制項一次建立，切換分類只是顯示或隱藏，還沒儲存的修改都留著；底部固定「儲存」「取消」，
 //! 一次儲存全部分類。點選會影響外觀的設定（主題、深淺色、文字大小、自訂顏色、側欄、清單…）時，主視窗立刻
@@ -21,10 +25,12 @@
 use super::app;
 use super::controls::{self, Kind, Surface};
 use super::menu;
+use super::modal;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::brand::Logo;
+use feather_core::feedback::{self, Failure};
 use feather_core::settings::{color_to_hex, parse_color, Language, Settings, ThemeMode, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, TEXT_SIZES};
 use feather_core::themes::{self, PRESETS};
 
@@ -73,6 +79,20 @@ const NOTE_ID: u16 = 90;
 const T_BRAND: u16 = 45;
 const LOGO_PICK: u16 = 46;
 const LOGO_RESET: u16 = 47;
+/// 意見回報：多行文字框與「送出」
+const FEEDBACK_EDIT: u16 = 48;
+const FEEDBACK_SEND: u16 = 49;
+/// 意見回報的備用管道：開啟 GitHub 的回報頁面
+const FEEDBACK_GITHUB: u16 = 26;
+/// 意見回報寄出了（或失敗）：結果放在 FEEDBACK_RESULT
+const WM_FEEDBACK_DONE: u32 = WM_APP + 40;
+/// 意見回報傳送中：每秒更新「傳送中…（N 秒）」（見 feedback_tick）
+const FEEDBACK_TIMER: usize = 0xFB01;
+const EM_SETREADONLY: u32 = 0x00CF;
+/// 多行文字框的樣式（只有意見回報用到）
+const ES_MULTILINE: u32 = 0x0004;
+const ES_AUTOVSCROLL: u32 = 0x0040;
+const ES_WANTRETURN: u32 = 0x1000;
 const IDC_WAIT: usize = 32514;
 
 /// 分類
@@ -84,7 +104,8 @@ const P_PREVIEW: usize = 4;
 const P_WINDOWS: usize = 5;
 const P_ABOUT: usize = 6;
 const P_SHORTCUTS: usize = 7;
-const PAGES: usize = 8;
+const P_FEEDBACK: usize = 8;
+const PAGES: usize = 9;
 /// 快速鍵的功能分類按鈕（依 keylist::SECTIONS 的順序）與命令清單
 const KEY_TAB_FIRST: u16 = 100;
 const KEY_LIST: u16 = 110;
@@ -100,6 +121,7 @@ fn page_title(page: usize) -> &'static str {
         P_BROWSE => tr!("檔案瀏覽", "Browsing"),
         P_PREVIEW => tr!("預覽", "Preview"),
         P_WINDOWS => tr!("Windows 整合", "Windows integration"),
+        P_FEEDBACK => tr!("意見回報", "Feedback"),
         _ => tr!("關於與更新", "About & updates"),
     }
 }
@@ -113,6 +135,7 @@ fn page_glyph(page: usize) -> char {
         P_PREVIEW => glyph::PREVIEW,
         P_WINDOWS => glyph::LINK,
         P_SHORTCUTS => glyph::KEYBOARD,
+        P_FEEDBACK => glyph::MAIL,
         _ => glyph::PROPERTIES,
     }
 }
@@ -134,6 +157,17 @@ const LABEL_W: i32 = 150;
 /// 開著的設定視窗與它的更新狀態文字（背景檢查完成時由主視窗更新）
 static DIALOG: AtomicIsize = AtomicIsize::new(0);
 static UPDATE_NOTE: AtomicIsize = AtomicIsize::new(0);
+/// 意見回報（關掉設定視窗也繼續在背景寄，見 send_feedback）。寄好了 PostMessage 通知，不經過訊息的參數傳指標
+static FEEDBACK: std::sync::Mutex<FeedbackState> = std::sync::Mutex::new(FeedbackState { sending: None, result: None, draft: String::new() });
+
+struct FeedbackState {
+    /// 正在寄：按下「送出」的時間
+    sending: Option<std::time::Instant>,
+    /// 寄好了、還沒顯示的結果
+    result: Option<Result<(), String>>,
+    /// 還沒寄出的文字（關掉設定視窗時記下，下次開啟放回去；寄出了就清掉）
+    draft: String,
+}
 /// 「檢查更新」按鈕；找到新版本後改成「立即更新」
 static UPDATE_BUTTON: AtomicIsize = AtomicIsize::new(0);
 /// 這次開著的設定已經找到新版本（按鈕是「立即更新」）
@@ -225,6 +259,10 @@ struct State {
     in_use_note: HWND,
     picker: HWND,
     reminders: HWND,
+    /// 意見回報：文字框、「送出」、狀態（傳送中、已送出、失敗原因）
+    feedback: HWND,
+    feedback_send: HWND,
+    feedback_note: HWND,
     reset: HWND,
     /// 快速鍵：功能分類按鈕、目前的分類、命令清單（見 keylist.rs）
     key_tabs: [HWND; 5],
@@ -453,6 +491,202 @@ fn edit(parent: HWND, cid: u16, frame: RECT, st: &mut State, page: usize) -> HWN
         SendMessageW(h, WM_SETFONT, st.fonts.normal as WPARAM, 1);
         st.frames.push((frame, h, page));
         h
+    }
+}
+
+/// 多行文字框（意見回報）：外框畫在對話方塊上（同單行的文字框），Enter 換行、Tab 換到下一個控制項
+fn multiline_edit(parent: HWND, cid: u16, frame: RECT, st: &mut State, page: usize) -> HWND {
+    let r = RECT { left: frame.left + st.k(10), top: frame.top + st.k(8), right: frame.right - st.k(4), bottom: frame.bottom - st.k(8) };
+    let class = wide("Edit");
+    unsafe {
+        let h = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+            r.left,
+            r.top,
+            r.width(),
+            r.height(),
+            parent,
+            cid as HMENU,
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        );
+        SendMessageW(h, WM_SETFONT, st.fonts.normal as WPARAM, 1);
+        SendMessageW(h, EM_LIMITTEXT, feedback::MAX_CHARS, 0);
+        theme::apply_explorer_theme(h, app::theme().pal.dark);
+        st.frames.push((frame, h, page));
+        h
+    }
+}
+
+/// 意見回報的「送出」：在背景寄出（見 feather_core::feedback）。關掉設定視窗也繼續寄；寄好了設定開著時
+/// 由 WM_FEEDBACK_DONE 告訴設定視窗，關掉了就由主視窗的狀態列說明（app::WM_APP_FEEDBACK）
+unsafe fn send_feedback(dlg: HWND, st: &mut State) {
+    if feedback_sending().is_some() {
+        return;
+    }
+    let text = window_text(st.feedback);
+    let Some(message) = feedback::clean(&text) else {
+        set_window_text(st.feedback_note, tr!("請先寫下問題或建議。", "Write your problem or suggestion first."));
+        SetFocus(st.feedback);
+        return;
+    };
+    if let Ok(mut f) = FEEDBACK.lock() {
+        f.sending = Some(std::time::Instant::now());
+        f.result = None;
+        f.draft = text;
+    }
+    show_feedback_sending(dlg, st, 0);
+    SetTimer(dlg, FEEDBACK_TIMER, 1000, std::ptr::null());
+    let main = app::main_hwnd();
+    let body = feedback::payload(&message, super::update::VERSION, windows_build(), feather_core::i18n::english());
+    std::thread::spawn(move || {
+        let result = match super::update::post_json(feedback::ENDPOINT, &body, feedback::REFERER, feedback::REPLY_WAIT_MS) {
+            Err(super::update::PostError::Network(e)) => Err(trf!("意見回報沒有送出：{e}", "Feedback not sent: {e}")),
+            // 內容已經送到：FormSubmit 常常先寄出信、很久才回應，不必等它（實際上信都有寄到）
+            Err(super::update::PostError::NoReply) => Ok(()),
+            Ok((status, text)) => feedback::outcome(status, &text).map_err(|f| match f {
+                Failure::NeedsActivation => tr!(
+                    "意見回報沒有送出：回報信箱還沒啟用（開發者要先按啟用信裡的連結），請稍後再試。",
+                    "Feedback not sent: the feedback inbox isn't activated yet (the developer needs to click the link in the activation email). Please try again later."
+                )
+                .to_string(),
+                Failure::Rejected(m) => trf!("意見回報沒有送出：{m}", "Feedback not sent: {m}"),
+            }),
+        };
+        if let Ok(mut f) = FEEDBACK.lock() {
+            // 寄出了：這段文字不必再留
+            if result.is_ok() {
+                f.draft.clear();
+            }
+            f.sending = None;
+            f.result = Some(result);
+        }
+        // 設定開著就告訴設定視窗，不然告訴主視窗
+        unsafe {
+            let open = DIALOG.load(Ordering::Relaxed);
+            if open == 0 || PostMessageW(open, WM_FEEDBACK_DONE, 0, 0) == 0 {
+                PostMessageW(main, super::app::WM_APP_FEEDBACK, 0, 0);
+            }
+        }
+    });
+}
+
+/// 正在寄的那一則是什麼時候按下「送出」的（沒有在寄時是 None）
+fn feedback_sending() -> Option<std::time::Instant> {
+    FEEDBACK.lock().ok().and_then(|f| f.sending)
+}
+
+/// 傳送中：文字框改成唯讀、「送出」不能按，說明可以直接關掉設定視窗
+unsafe fn show_feedback_sending(_dlg: HWND, st: &State, secs: u64) {
+    SendMessageW(st.feedback, EM_SETREADONLY, 1, 0);
+    controls::set_enabled(st.feedback_send, false);
+    let text = if secs < 2 {
+        tr!(
+            "傳送中…可以直接關掉設定視窗，會在背景繼續傳送，送好時狀態列會說明。",
+            "Sending… You can close Settings; it keeps sending in the background and the status bar will say when it's done."
+        )
+        .to_string()
+    } else {
+        trf!(
+            "傳送中…（{secs} 秒）可以直接關掉設定視窗，會在背景繼續傳送，送好時狀態列會說明。",
+            "Sending… ({secs} s) You can close Settings; it keeps sending in the background and the status bar will say when it's done."
+        )
+    };
+    set_window_text(st.feedback_note, &text);
+}
+
+/// 開啟設定時：放回上次沒寄出的文字；還在寄就顯示傳送中
+unsafe fn restore_feedback(dlg: HWND, st: &State) {
+    let (draft, sending) = match FEEDBACK.lock() {
+        Ok(f) => (f.draft.clone(), f.sending),
+        Err(_) => return,
+    };
+    if !draft.is_empty() {
+        set_window_text(st.feedback, &draft);
+    }
+    if let Some(started) = sending {
+        show_feedback_sending(dlg, st, started.elapsed().as_secs());
+        SetTimer(dlg, FEEDBACK_TIMER, 1000, std::ptr::null());
+    }
+}
+
+/// 關閉設定時：記下還沒寄出的文字（下次開啟放回去）；寄好的結果還沒顯示就交給主視窗的狀態列
+unsafe fn keep_feedback(owner: HWND, st: &State) {
+    let pending = match FEEDBACK.lock() {
+        Ok(mut f) => {
+            if f.sending.is_none() {
+                f.draft = window_text(st.feedback);
+            }
+            f.result.is_some()
+        }
+        Err(_) => false,
+    };
+    if pending {
+        PostMessageW(owner, super::app::WM_APP_FEEDBACK, 0, 0);
+    }
+}
+
+/// 意見回報寄完了（設定開著）：清空文字框（寄出了）或說明原因（文字留著，可以再按一次）
+unsafe fn feedback_done(dlg: HWND, st: &mut State) {
+    let Some(result) = take_feedback_result() else { return };
+    KillTimer(dlg, FEEDBACK_TIMER);
+    SendMessageW(st.feedback, EM_SETREADONLY, 0, 0);
+    controls::set_enabled(st.feedback_send, true);
+    match result {
+        Ok(()) => {
+            set_window_text(st.feedback, "");
+            set_window_text(st.feedback_note, tr!("已送出，謝謝你的回報！", "Sent. Thanks for your feedback!"));
+        }
+        Err(e) => set_window_text(
+            st.feedback_note,
+            &trf!("{e} 可以再按一次「送出」，或改用右下角的「到 GitHub 回報」。", "{e} You can press Send again, or use Report on GitHub at the bottom right."),
+        ),
+    }
+}
+
+/// 傳送中每秒一次：寫出已經等了幾秒（WinHTTP 的逾時會讓它在一分鐘左右內結束）
+unsafe fn feedback_tick(dlg: HWND, st: &mut State) {
+    match feedback_sending() {
+        Some(started) => show_feedback_sending(dlg, st, started.elapsed().as_secs()),
+        None => {
+            KillTimer(dlg, FEEDBACK_TIMER);
+        }
+    }
+}
+
+/// 「到 GitHub 回報」（備用管道，擔心信沒寄到時）：在瀏覽器開 GitHub 的新增問題頁面；
+/// 文字框裡已經寫了東西就先複製到剪貼簿，到那邊直接貼上
+unsafe fn open_issues(dlg: HWND, st: &State) {
+    let copied = feedback::clean(&window_text(st.feedback)).is_some_and(|t| super::clipboard::set_text(dlg, &t).is_ok());
+    let url = wide(feedback::ISSUES_URL);
+    let rc = ShellExecuteW(dlg, std::ptr::null(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+    // 傳送中：狀態文字每秒更新，不蓋掉
+    if feedback_sending().is_some() {
+        return;
+    }
+    let text = if rc <= 32 {
+        tr!("打不開瀏覽器，請自己到 github.com/Pity0125/Stillfeather/issues 回報。", "Couldn't open a browser. Please go to github.com/Pity0125/Stillfeather/issues yourself.")
+    } else if copied {
+        tr!("已開啟 GitHub 的回報頁面，寫好的內容也複製好了，在那邊貼上即可（需要 GitHub 帳號）。", "Opened the GitHub issues page, and copied what you wrote so you can paste it there (needs a GitHub account).")
+    } else {
+        tr!("已開啟 GitHub 的回報頁面（需要 GitHub 帳號）。", "Opened the GitHub issues page (needs a GitHub account).")
+    };
+    set_window_text(st.feedback_note, text);
+}
+
+/// 取走寄好的結果（設定視窗或主視窗顯示一次）
+pub fn take_feedback_result() -> Option<Result<(), String>> {
+    FEEDBACK.lock().ok().and_then(|mut f| f.result.take())
+}
+
+/// 主程式結束時：意見回報還在寄就再等一下（最多 `limit`），免得關掉 Stillfeather 就沒寄出去
+pub fn wait_for_feedback(limit: std::time::Duration) {
+    let start = std::time::Instant::now();
+    while feedback_sending().is_some() && start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
@@ -761,6 +995,10 @@ fn show_page(dlg: HWND, st: &mut State, page: usize) {
         }
     }
     check_one(&st.nav, Some(st.page));
+    // 意見回報沒有可以還原的設定
+    unsafe {
+        ShowWindow(st.reset, if st.page == P_FEEDBACK { SW_HIDE } else { SW_SHOW });
+    }
     let text = reset_text(st.page);
     set_window_text(st.reset, &text);
     let width = unsafe {
@@ -847,27 +1085,12 @@ fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
     }
 }
 
-/// 版面縮放比例：跟著文字大小，但整個視窗要放得進螢幕的工作區（放不下就縮小，最小 100%）
-fn layout_percent(text_size: u32, work: &RECT, dpi: u32) -> u32 {
-    // 不呼叫 Win32（單元測試在其他平台也能跑）：邏輯像素 × 百分比 × DPI ÷ 96
-    let px = |v: i32, pct: u32| (v as i64 * pct as i64 * dpi as i64 / (100 * 96)) as i32;
-    let mut pct = text_size.max(100);
-    while pct > 100 && (px(BASE_W, pct) > work.width() * 96 / 100 || px(BASE_H, pct) > work.height() * 92 / 100) {
-        pct -= 5;
-    }
-    pct.max(100)
-}
-
 /// 顯示對話方塊（強制回應）；按「儲存」且驗證通過時回傳新設定，以及和 Windows 整合的選項要不要開著。
 /// `integration` 是目前的狀態。
 pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option<(Settings, Integration)> {
     let t = app::theme();
-    let work = unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
-        mi.rcWork
-    };
-    let percent = layout_percent(t.text_size, &work, t.dpi);
+    let work = modal::work_area(owner);
+    let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
     let fonts = Fonts {
         normal: theme::ui_font(9, percent, false, t.dpi),
         bold: theme::ui_font(9, percent, true, t.dpi),
@@ -876,40 +1099,10 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     };
     let k = |v: i32| scale(v * percent as i32 / 100, t.dpi);
     let (cw, ch) = (k(BASE_W), k(BASE_H));
-    let class = wide(CLASS);
-    let title = wide(tr!("設定", "Settings"));
-    let dlg = unsafe {
-        let mut or = RECT::default();
-        GetWindowRect(owner, &mut or);
-        // 置中在主視窗上，但不超出螢幕的工作區
-        let x = (or.left + (or.width() - cw) / 2).clamp(work.left, (work.right - cw).max(work.left));
-        let y = (or.top + (or.height() - ch) / 2).clamp(work.top, (work.bottom - ch).max(work.top));
-        CreateWindowExW(
-            WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-            x,
-            y,
-            cw,
-            ch,
-            owner,
-            0,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        )
-    };
+    // 置中在主視窗上，但不超出螢幕的工作區；依框線補足視窗大小，使內容區正好是 cw×ch
+    let dlg = modal::create(owner, CLASS, tr!("設定", "Settings"), cw, ch, &work);
     if dlg == 0 {
         return None;
-    }
-    // 依框線補足視窗大小，使內容區正好是 cw×ch。
-    unsafe {
-        let mut wr = RECT::default();
-        GetWindowRect(dlg, &mut wr);
-        let cr = client_rect(dlg);
-        let (fw, fh) = (wr.width() - cr.width(), wr.height() - cr.height());
-        let top = wr.top.min((work.bottom - ch - fh).max(work.top));
-        SetWindowPos(dlg, 0, wr.left, top, cw + fw, ch + fh, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     theme::style_caption(dlg, &t.pal, t.pal.surface);
 
@@ -950,6 +1143,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         in_use_note: 0,
         picker: 0,
         reminders: 0,
+        feedback: 0,
+        feedback_send: 0,
+        feedback_note: 0,
         reset: 0,
         key_tabs: [0; 5],
         key_section: 0,
@@ -1307,7 +1503,44 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         );
         st.reminders = h;
     }
+    // 意見回報：說明、多行文字框、「送出」與狀態
+    {
+        let p = P_FEEDBACK;
+        let mut y = top;
+        let intro_h = note_h * tr!(5, 6);
+        let h = note(
+            dlg,
+            tr!(
+                "遇到問題、想要的功能或任何建議，最好直接在這裡回報：寫在下面按「送出」，會直接寄給開發者，不用填 email。除了你寫的內容，只附上 Stillfeather 版本、Windows 版本與介面語言，不會附上帳號、電腦名稱、檔案或資料夾名稱（透過 FormSubmit 服務轉寄）。萬一擔心沒寄到，也可以按右下角的「到 GitHub 回報」（需要 GitHub 帳號）。",
+                "The best place to report a problem or suggest a feature is right here: write it below and press Send; it goes straight to the developer, no email address needed. Only the Stillfeather version, Windows version and interface language are added; no account, computer name, files or folder names (delivered through the FormSubmit service). If you're worried it didn't arrive, you can also use Report on GitHub at the bottom right (needs a GitHub account)."
+            ),
+            RECT::new(x0, y, full_w, intro_h),
+            f_small,
+        );
+        st.pages[p].push(h);
+        y += intro_h + k(10);
+        // 底下一列：左邊「送出」、右邊「到 GitHub 回報」；狀態文字在按鈕上面，佔滿整個寬度（傳送中的說明比較長）
+        let send_y = bar_top - k(16) - row_h;
+        let status_y = send_y - k(8) - note_h * 2;
+        let frame = RECT { left: x0, top: y, right, bottom: (status_y - k(8)).max(y + k(120)) };
+        let h = multiline_edit(dlg, FEEDBACK_EDIT, frame, &mut st, p);
+        st.feedback = h;
+        st.pages[p].push(h);
+        let fb_note = note(dlg, "", RECT::new(x0, status_y, full_w, note_h * 2), f_small);
+        st.feedback_note = fb_note;
+        st.pages[p].push(fb_note);
+        let send_w = k(tr!(96, 110));
+        let send = button(dlg, FEEDBACK_SEND, Kind::Text, tr!("送出", "Send"), RECT::new(x0, send_y, send_w, row_h), &st.fonts);
+        st.feedback_send = send;
+        st.pages[p].push(send);
+        let gh_w = k(tr!(150, 172));
+        let gh = button(dlg, FEEDBACK_GITHUB, Kind::Pill(glyph::LINK), tr!("到 GitHub 回報", "Report on GitHub"), RECT::new(right - gh_w, send_y, gh_w, row_h), &st.fonts);
+        st.pages[p].push(gh);
+    }
     DIALOG.store(dlg, Ordering::Relaxed);
+    unsafe {
+        restore_feedback(dlg, &st);
+    }
     UPDATE_NOTE.store(update_note, Ordering::Relaxed);
     UPDATE_BUTTON.store(check, Ordering::Relaxed);
     UPDATE_READY.store(false, Ordering::Relaxed);
@@ -1332,32 +1565,10 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
         SetFocus((*raw).nav[P_TEXT]);
-        let mut msg: MSG = std::mem::zeroed();
-        let mut quit = None;
         // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
-        while !std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)) {
-            let r = GetMessageW(&mut msg, 0, 0, 0);
-            if r <= 0 {
-                quit = Some(msg.wParam as i32);
-                break;
-            }
-            // 對話方塊管理員在按到沒有對應的字母或 Alt＋字母時會發出提示音；
-            // 只有文字框需要字元，其他控制項的字元訊息直接略過。
-            if (msg.message == WM_CHAR || msg.message == WM_SYSCHAR) && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd) != 0) {
-                let is_edit = class_name(msg.hwnd).eq_ignore_ascii_case("Edit");
-                if msg.message == WM_SYSCHAR || !is_edit {
-                    continue;
-                }
-            }
-            if msg.message == WM_KEYDOWN && (msg.hwnd == dlg || IsChild(dlg, msg.hwnd) != 0) && nav_key(dlg, &mut *raw, msg.hwnd, msg.wParam as u32) {
-                continue;
-            }
-            if IsDialogMessageW(dlg, &mut msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |msg| nav_key(dlg, &mut *raw, msg.hwnd, msg.wParam as u32));
         DIALOG.store(0, Ordering::Relaxed);
+        keep_feedback(owner, &*raw);
         UPDATE_NOTE.store(0, Ordering::Relaxed);
         UPDATE_BUTTON.store(0, Ordering::Relaxed);
         UPDATE_READY.store(false, Ordering::Relaxed);
@@ -1382,6 +1593,11 @@ unsafe fn nav_key(dlg: HWND, st: &mut State, target: HWND, vk: u32) -> bool {
     }
     let ctrl = key_down(VK_CONTROL);
     let shift = key_down(VK_SHIFT);
+    // 意見回報的文字框：Enter 換行，Ctrl+Enter 送出
+    if target == st.feedback && vk == VK_RETURN && ctrl {
+        send_feedback(dlg, st);
+        return true;
+    }
     let on_nav = st.nav.contains(&target);
     let delta: isize = match vk {
         VK_TAB if ctrl => {
@@ -1439,6 +1655,14 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     let Some(st) = state(hwnd) else { return DefWindowProcW(hwnd, msg, wparam, lparam) };
     let t = app::theme();
     match msg {
+        WM_FEEDBACK_DONE => {
+            feedback_done(hwnd, st);
+            return 0;
+        }
+        WM_TIMER if wparam == FEEDBACK_TIMER => {
+            feedback_tick(hwnd, st);
+            return 0;
+        }
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
@@ -1530,6 +1754,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 // 填了或清掉顏色：「重設」跟著能不能按
                 ACCENT_EDIT | BG_EDIT if code == EN_CHANGE => reset_buttons_changed(st),
+                FEEDBACK_SEND => send_feedback(hwnd, st),
+                FEEDBACK_GITHUB => open_issues(hwnd, st),
                 CHECK_UPDATES => {
                     if UPDATE_READY.load(Ordering::Relaxed) {
                         // 立即更新：和「儲存」一樣先儲存並關閉設定，主視窗接著下載更新
@@ -1559,7 +1785,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, LANG_SYSTEM | LANG_CHINESE | LANG_ENGLISH | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_RESTORE)
+                || matches!(cid, LANG_SYSTEM | LANG_CHINESE | LANG_ENGLISH | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_RESTORE | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16
                 || (edit_box && code != EN_CHANGE);
@@ -1594,12 +1820,13 @@ mod tests {
     #[test]
     fn layout_shrinks_to_fit_small_screens() {
         let big = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let layout_percent = |text_size, work: &RECT, dpi| modal::layout_percent(text_size, work, dpi, BASE_W, BASE_H);
         assert_eq!(layout_percent(100, &big, 96), 100);
         assert_eq!(layout_percent(150, &big, 96), 150);
         // 1366×728 的筆電：150% 放不下，縮到放得下的最大比例
         let small = RECT { left: 0, top: 0, right: 1366, bottom: 728 };
         let p = layout_percent(150, &small, 96);
-        assert!(p < 150 && p >= 100, "{p}");
+        assert!((100..150).contains(&p), "{p}");
         assert!(BASE_H * p as i32 / 100 <= 728 * 92 / 100);
         // 再小也不低於 100%
         let tiny = RECT { left: 0, top: 0, right: 800, bottom: 500 };

@@ -510,7 +510,11 @@ extern "system" {
     fn WinHttpQueryDataAvailable(req: HINTERNET, available: *mut u32) -> BOOL;
     fn WinHttpReadData(req: HINTERNET, buf: *mut c_void, to_read: u32, read: *mut u32) -> BOOL;
     fn WinHttpCloseHandle(h: HINTERNET) -> BOOL;
+    fn WinHttpSetOption(h: HINTERNET, option: u32, buf: *const c_void, len: u32) -> BOOL;
 }
+
+/// 等伺服器回應標頭最多多久（預設是 90 秒，比 WinHttpSetTimeouts 的接收逾時長）
+const WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT: u32 = 7;
 
 /// WinHTTP 控制代碼：離開時關閉
 struct Net(HINTERNET);
@@ -606,6 +610,74 @@ fn fetch(url: &str, limit: u64, progress: &mut dyn FnMut(u64, Option<u64>)) -> R
             return Err((0, tr!("下載沒有完成（連線中斷）。", "The download didn't finish (the connection was lost).").into()));
         }
         Ok(out)
+    }
+}
+
+/// [`post_json`] 沒有拿到回應的原因
+pub enum PostError {
+    /// 連不上、送不出去（內容沒有送到）
+    Network(String),
+    /// 內容已經整個送到伺服器，但它在時限內沒有回應（FormSubmit 常常先寄信、很久才回應）
+    NoReply,
+}
+
+/// 以 HTTPS POST 送出 JSON（設定 › 意見回報，見 feather_core::feedback），回傳 HTTP 狀態碼與回應的內容（最多 64 KB）。
+/// 狀態碼不是 200 也照樣回傳內容（服務會在內容裡說明原因）。`reply_wait`：內容送出後等回應最多幾毫秒，
+/// 時間到還沒回應是 [`PostError::NoReply`]（內容已經送到）。
+pub fn post_json(url: &str, body: &str, referer: &str, reply_wait: u32) -> Result<(u32, String), PostError> {
+    let (host, port, path) = update::split_https_url(url).ok_or_else(|| PostError::Network(tr!("網址必須是 https。", "The address must use https.").to_string()))?;
+    const LIMIT: usize = 64 * 1024;
+    unsafe {
+        let agent = wide(&format!("Stillfeather/{VERSION}"));
+        let mut h = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0);
+        if h == 0 {
+            h = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, std::ptr::null(), std::ptr::null(), 0);
+        }
+        let network = |e: (u32, String)| PostError::Network(e.1);
+        let session = Net::new(h).map_err(network)?;
+        // 找伺服器、連線各 8 秒，送出 10 秒；送出後等回應由 reply_wait 決定
+        WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, reply_wait as i32);
+        let host_w = wide(&host);
+        let conn = Net::new(WinHttpConnect(session.0, host_w.as_ptr(), port, 0)).map_err(network)?;
+        let (verb, object, referer_w) = (wide("POST"), wide(&path), wide(referer));
+        let req = Net::new(WinHttpOpenRequest(conn.0, verb.as_ptr(), object.as_ptr(), std::ptr::null(), referer_w.as_ptr(), std::ptr::null(), WINHTTP_FLAG_SECURE)).map_err(network)?;
+        WinHttpSetOption(req.0, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, (&reply_wait as *const u32).cast(), 4);
+        let headers = wide("Content-Type: application/json; charset=utf-8\r\nAccept: application/json\r\nCache-Control: no-cache\r\n");
+        let data = body.as_bytes();
+        super::crashlog::crumb("意見回報：送出");
+        // 送出（連線、送出標頭與內容）失敗：內容沒有送到
+        if WinHttpSendRequest(req.0, headers.as_ptr(), u32::MAX, data.as_ptr().cast(), data.len() as u32, data.len() as u32, 0) == 0 {
+            super::crashlog::crumb_value("意見回報：送不出去，錯誤代碼", GetLastError() as u64);
+            return Err(PostError::Network(net_error()));
+        }
+        if WinHttpReceiveResponse(req.0, std::ptr::null_mut()) == 0 {
+            let code = GetLastError();
+            super::crashlog::crumb_value("意見回報：送出後沒有收到回應，錯誤代碼", code as u64);
+            // 逾時：內容已經送到，只是伺服器還沒回應（FormSubmit 先寄信、很久才回應）
+            if code == 12002 {
+                return Err(PostError::NoReply);
+            }
+            return Err(PostError::Network(net_error()));
+        }
+        let status = query_number(req.0, WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
+        super::crashlog::crumb_value("意見回報：HTTP 狀態", status as u64);
+        let mut out: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            let mut avail = 0u32;
+            if WinHttpQueryDataAvailable(req.0, &mut avail) == 0 || avail == 0 {
+                break;
+            }
+            let mut read = 0u32;
+            if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), (avail as usize).min(buf.len()) as u32, &mut read) == 0 || read == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..read as usize]);
+            if out.len() >= LIMIT {
+                break;
+            }
+        }
+        Ok((status, String::from_utf8_lossy(&out).into_owned()))
     }
 }
 

@@ -55,7 +55,6 @@ const MAX_OFFICE_BYTES: u64 = 64 * 1024 * 1024;
 const COVER_EDGE: i32 = 960;
 const TIMEOUT: Duration = Duration::from_secs(8);
 const MAGIC: &[u8; 4] = b"FFP2";
-const IID_IIMAGELIST: GUID = GUID::from_u128(0x46EB5926_582E_4017_9FDF_E8998DAA0950);
 
 /// 要預覽的項目（由清單的選取產生）
 #[derive(Clone, Debug, PartialEq, Eq)]

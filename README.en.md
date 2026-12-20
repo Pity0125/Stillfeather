@@ -22,7 +22,7 @@
   <a href="#keyboard-shortcuts">Shortcuts</a>
 </p>
 
-**v0.2.1** lets you drag tabs between Stillfeather windows, shows photos on folder icons, and switches to a folder that's already open instead of opening it twice. You can also drag folders from the sidebar to the list or other programs. [Full 0.2.1 release notes](docs/release-v0.2.1.md#new-features)
+**v0.2.2** shows a window listing what changed the first time you open it after an update, and adds Settings › Feedback, where you write a note and press Send to email it straight to the developer, no email address needed. After a search, ×, Esc, or clearing the box and pressing Enter takes you back to the folder. [Full 0.2.2 release notes](docs/release-v0.2.2.md#new-features)
 
 ## Copy between folders in one window
 
@@ -270,7 +270,7 @@ Stillfeather checks for new versions in the background (at most once every 20 ho
 
 - The release info (`update.json`) is only accepted if it carries Stillfeather's signature. The signing key is kept offline, not on GitHub, so even if the GitHub account were compromised, nobody could publish a fake update that Stillfeather would install.
 - A downloaded installer only runs if its size and SHA-256 exactly match the published release. If your current version is code-signed, the new one must have a valid signature too.
-- Updating keeps your shortcuts and default file manager setting, and reopens Stillfeather when done.
+- Updating keeps your shortcuts and default file manager setting, and reopens Stillfeather when done. The first time it opens, an **Updated to …** window tells you what changed, in your interface language.
 - To stop the reminders, uncheck **Remind me about updates** (`啟動時提醒更新`) under Settings › About & updates. **Check for updates** (`檢查更新`) above it checks manually at any time. When it finds a new version, the button becomes **Update now** (`立即更新`); click it to start.
 
 ## Uninstall
@@ -286,12 +286,15 @@ If the install folder has already been deleted and you can't uninstall from Sett
 
 ## Privacy
 
-- Stillfeather doesn't collect or upload any usage data. Its only network connection is the update check against GitHub, which you can turn off in Settings.
+- Stillfeather doesn't collect or upload any usage data. Its only regular network connection is the update check against GitHub, which you can turn off in Settings.
+- Only when you press **Send** under Settings › Feedback (`意見回報`) does it email what you wrote to the developer through the FormSubmit service, along with the Stillfeather version, Windows version and interface language. Your email address isn't needed and isn't sent, nor are your account, computer name, files or folder names.
 - Settings and logs are stored on your PC in `%LOCALAPPDATA%\Stillfeather`.
 
 ## Reporting a bug
 
-Please open an [issue](https://github.com/Pity0125/Stillfeather/issues). Describe what happened and how to reproduce it, and include your Stillfeather version (shown in **Settings › Apps › Installed apps**).
+The easiest way is Settings › Feedback (`意見回報`): describe the problem or the feature you'd like and press **Send** (or Ctrl+Enter) to email it straight to the developer, no email address needed. You can close Settings right away; it keeps sending in the background and the status bar tells you when it's done. This is the best way to reach the developer; if you're worried it didn't arrive, **Report on GitHub** (`到 GitHub 回報`) at the bottom right of the same page opens the GitHub issues page and copies what you wrote first.
+
+You can also open an [issue](https://github.com/Pity0125/Stillfeather/issues). Describe what happened and how to reproduce it, and include your Stillfeather version (shown in **Settings › Apps › Installed apps**).
 
 If Stillfeather closes unexpectedly, `trace.log` and `crash.log` in `%LOCALAPPDATA%\Stillfeather\logs` help find the cause (after an automatic switch back to File Explorer, they're `trace-before-rescue.log` and `crash-before-rescue.log`). Logs may contain folder paths, so look them over before attaching them.
 

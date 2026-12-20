@@ -19,7 +19,7 @@ use feather_core::entry::Entry;
 use feather_core::thumbs::{self, Cache, ExtStats, HEADER_LEN};
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -304,31 +304,56 @@ fn ask(child: &mut Option<WorkerChild>, next_id: &mut u64, req: &Request) -> Opt
 
 type Frame = (u64, u32, u32, Vec<u32>);
 
+/// 工作子程序（同一個 exe 加上 `--…-worker`）：釋放時結束它
+pub(super) struct WorkerProcess(Child);
+
+impl WorkerProcess {
+    /// 啟動子程序（不開視窗），接好標準輸入與輸出；接不上時結束它並回傳 `error`
+    pub(super) fn start(arg: &str, error: &str) -> std::io::Result<(WorkerProcess, ChildStdin, ChildStdout)> {
+        let exe = std::env::current_exe()?;
+        let mut cmd = Command::new(exe);
+        cmd.arg(arg).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut process = WorkerProcess(cmd.spawn()?);
+        match (process.0.stdin.take(), process.0.stdout.take()) {
+            (Some(stdin), Some(stdout)) => Ok((process, stdin, stdout)),
+            _ => Err(std::io::Error::other(error.to_string())),
+        }
+    }
+}
+
+impl Drop for WorkerProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// 工作子程序開始時：這個執行緒用 COM（STA），並降低優先順序，不和介面搶 CPU
+pub(super) fn worker_init() {
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // 目前程序的虛擬代號（GetCurrentProcess 的回傳值）
+        SetPriorityClass(-1, BELOW_NORMAL_PRIORITY_CLASS);
+    }
+}
+
 struct WorkerChild {
-    process: Child,
+    _process: WorkerProcess,
     stdin: ChildStdin,
     frames: mpsc::Receiver<Frame>,
 }
 
 impl WorkerChild {
     fn start() -> std::io::Result<WorkerChild> {
-        let exe = std::env::current_exe()?;
-        let mut cmd = Command::new(exe);
-        cmd.arg(thumbs::WORKER_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut process = cmd.spawn()?;
-        let (Some(stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
-            let _ = process.kill();
-            let _ = process.wait();
-            return Err(std::io::Error::other("無法連接縮圖工作程序"));
-        };
+        let (process, stdin, stdout) = WorkerProcess::start(thumbs::WORKER_ARG, "無法連接縮圖工作程序")?;
         let (tx, frames) = mpsc::channel();
         std::thread::spawn(move || read_frames(stdout, tx));
-        Ok(WorkerChild { process, stdin, frames })
+        Ok(WorkerChild { _process: process, stdin, frames })
     }
 
     /// Ok(None)：沒有縮圖；Err：子程序不能再用
@@ -346,15 +371,8 @@ impl WorkerChild {
     }
 }
 
-impl Drop for WorkerChild {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
-
 /// 讀子程序的回答；格式不對或子程序結束時停止（等待的一方會立刻知道，換新的子程序）
-fn read_frames(out: std::process::ChildStdout, tx: mpsc::Sender<Frame>) {
+fn read_frames(out: ChildStdout, tx: mpsc::Sender<Frame>) {
     let mut out = std::io::BufReader::with_capacity(256 * 1024, out);
     loop {
         let mut header = [0u8; HEADER_LEN];
@@ -377,11 +395,7 @@ fn read_frames(out: std::process::ChildStdout, tx: mpsc::Sender<Frame>) {
 
 /// 子程序入口：從標準輸入一行一個要求，每個要求回答一次（標頭，加上像素）
 pub fn worker_main() -> i32 {
-    unsafe {
-        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        // 目前程序的虛擬代號（GetCurrentProcess 的回傳值）
-        SetPriorityClass(-1, BELOW_NORMAL_PRIORITY_CLASS);
-    }
+    worker_init();
     let stdin = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
     for line in stdin.lines() {

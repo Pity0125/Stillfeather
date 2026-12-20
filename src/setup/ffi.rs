@@ -1,5 +1,5 @@
 //! 安裝程式另外需要的 Win32 宣告（主程式的 sys.rs 沒有的部分）：行程、權杖、捷徑與選擇資料夾的 COM 介面。
-#![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms, dead_code)]
+#![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
 
 use super::sys::*;
 use std::ffi::c_void;
@@ -13,7 +13,6 @@ pub const SEE_MASK_NOCLOSEPROCESS: u32 = 0x0000_0040;
 pub const SEE_MASK_NOASYNC: u32 = 0x0000_0100;
 pub const INFINITE: u32 = 0xFFFF_FFFF;
 // WAIT_OBJECT_0、SYNCHRONIZE、OpenProcess、WaitForSingleObject 由 win/sys.rs 提供（主程式的選擇器也用到）
-pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 pub const TOKEN_QUERY: u32 = 0x0008;
 pub const TOKEN_ELEVATION_CLASS: u32 = 20;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;

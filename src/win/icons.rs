@@ -11,7 +11,6 @@ use feather_core::view;
 use feather_core::winres;
 use std::collections::HashMap;
 
-const IID_IIMAGELIST: GUID = GUID::from_u128(0x46EB5926_582E_4017_9FDF_E8998DAA0950);
 /// 透明的那一格（有縮圖的項目用它，縮圖由清單自繪畫在同一個位置）
 const BLANK_KEY: &str = "\\blank";
 

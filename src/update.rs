@@ -14,7 +14,6 @@
 use crate::json::{self, Value};
 
 pub const MANIFEST_FILE: &str = "update.json";
-pub const SETUP_FILE: &str = "StillfeatherSetup.exe";
 /// 自動檢查的間隔：每天開啟時最多檢查一次
 pub const CHECK_INTERVAL_SECS: u64 = 20 * 3600;
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -38,12 +37,6 @@ const MAX_URL_LEN: usize = 2048;
 pub fn manifest_url(repository: &str) -> Option<String> {
     let (owner, repo) = github_repo(repository)?;
     Some(format!("https://github.com/{owner}/{repo}/releases/latest/download/{MANIFEST_FILE}"))
-}
-
-/// 某個版本的安裝程式網址（發佈時寫進 update.json）
-pub fn setup_url(repository: &str, version: &str) -> Option<String> {
-    let (owner, repo) = github_repo(repository)?;
-    Some(format!("https://github.com/{owner}/{repo}/releases/download/v{version}/{SETUP_FILE}"))
 }
 
 fn github_repo(repository: &str) -> Option<(&str, &str)> {
@@ -445,6 +438,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     s.finish()
 }
 
+#[cfg(test)]
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -564,7 +558,7 @@ mod tests {
         assert_eq!(m.version, "0.2.0");
         assert_eq!(m.size, 1773056);
         assert_eq!(m.notes, "新增 Office 預覽\nWin+E & 設定's");
-        assert_eq!(Some(m.url.as_str()), setup_url("https://github.com/pity0/stillfeather", "0.2.0").as_deref());
+        assert_eq!(m.url, "https://github.com/pity0/stillfeather/releases/download/v0.2.0/StillfeatherSetup.exe");
     }
 
     #[test]
@@ -619,7 +613,6 @@ mod tests {
         for bad in ["", "https://gitlab.com/a/b", "http://github.com/a/b", "https://github.com/a", "https://github.com/a/b/c", "https://github.com/../b", "https://github.com/a b/c"] {
             assert_eq!(manifest_url(bad), None, "{bad}");
         }
-        assert_eq!(setup_url("https://github.com/a/b", "0.2.0").as_deref(), Some("https://github.com/a/b/releases/download/v0.2.0/StillfeatherSetup.exe"));
         assert_eq!(split_https_url("https://github.com/a/b?x=1#frag"), Some(("github.com".into(), 443, "/a/b?x=1".into())));
         assert_eq!(split_https_url("HTTPS://Example.COM:8443"), Some(("example.com".into(), 8443, "/".into())));
         assert_eq!(split_https_url("https://example.com?q"), Some(("example.com".into(), 443, "/?q".into())));

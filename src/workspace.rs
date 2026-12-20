@@ -140,6 +140,7 @@ impl Workspace {
     }
 
     /// 在作用中欄位新增分頁（單欄時一律為左欄）。
+    #[cfg(test)]
     pub fn add_tab_active(&mut self) -> TabId {
         let side = if self.dual { self.active } else { Side::Left };
         self.add_tab(side)

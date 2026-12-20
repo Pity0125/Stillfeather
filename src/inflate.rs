@@ -167,11 +167,12 @@ const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7,
 const CODE_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
 /// 解壓縮原始 DEFLATE 資料（沒有 zlib／gzip 標頭）。輸出超過 `limit` 位元組時回傳錯誤。
+#[cfg(test)]
 pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     inflate_with_hint(data, limit, 0)
 }
 
-/// 同 [`inflate`]，`hint` 是預期的解壓後大小（例如 ZIP 記錄的大小），用來預先配置記憶體。
+/// 解壓縮原始 DEFLATE 資料（沒有 zlib／gzip 標頭），輸出超過 `limit` 位元組時回傳錯誤；`hint` 是預期的解壓後大小（例如 ZIP 記錄的大小），用來預先配置記憶體。
 pub fn inflate_with_hint(data: &[u8], limit: usize, hint: usize) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::with_capacity(hint.min(limit).min(64 * 1024 * 1024));
     run(data, limit, &mut out)?;

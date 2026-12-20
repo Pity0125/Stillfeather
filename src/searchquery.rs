@@ -272,7 +272,8 @@ pub fn format_bytes(n: u64) -> String {
 
 /// 「100mb」「1.5 GB」「512k」「2048」（沒有單位是位元組；1024 進位）。認不得時回傳 None。
 pub fn parse_size(text: &str) -> Option<u64> {
-    let t: String = text.chars().filter(|c| !c.is_whitespace() && *c != ',').collect::<String>().to_ascii_lowercase();
+    let t: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    let t = decimal_commas(&t)?;
     let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
     let (num, unit) = t.split_at(split);
     if num.is_empty() || num.matches('.').count() > 1 {
@@ -295,6 +296,22 @@ pub fn parse_size(text: &str) -> Option<u64> {
         value = value.checked_add((f as u128 * mult as u128 / 10u128.pow(digits)) as u64)?;
     }
     Some(value)
+}
+
+/// 數字裡的逗號：有小數點、或逗號後面都剛好三位數時是千分位（`1,024.5`、`10,000`），拿掉；
+/// 只有一個、後面不是三位數時是小數點（`1,5`，歐洲的寫法），換成句點；其他寫法看不懂，回傳 None
+fn decimal_commas(t: &str) -> Option<String> {
+    let end = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(t.len());
+    let (num, unit) = t.split_at(end);
+    if !num.contains(',') {
+        return Some(t.to_string());
+    }
+    let groups: Vec<&str> = num.split(',').collect();
+    let thousands = num.contains('.') || groups[1..].iter().all(|g| g.len() == 3);
+    if thousands {
+        return Some(format!("{}{unit}", num.replace(',', "")));
+    }
+    (groups.len() == 2).then(|| format!("{}{unit}", num.replace(',', ".")))
 }
 
 // ---------------------------------------------------------------- 搜尋框的條件
@@ -501,11 +518,14 @@ fn parse_date_condition(key: &str, raw: &str) -> Result<DateSpec, String> {
     } else if let Some(rest) = v.strip_prefix('<') {
         DateSpec::Range { from: None, to: Some(span(rest)?.0.add_days(-1)) }
     } else if let Some((a, b)) = split_range(&v) {
-        let from = if a.is_empty() { None } else { Some(span(a)?.0) };
-        let to = if b.is_empty() { None } else { Some(span(b)?.1) };
-        if from.is_none() && to.is_none() {
-            return Err(bad());
-        }
+        let a = if a.is_empty() { None } else { Some(span(a)?) };
+        let b = if b.is_empty() { None } else { Some(span(b)?) };
+        let (from, to) = match (a, b) {
+            (None, None) => return Err(bad()),
+            // 寫反了（2026-12..2026-11）：和 size: 一樣對調，兩段都整段包含（只對調頭尾的一天會少掉大半個月）
+            (Some(x), Some(y)) if y.0 < x.0 => (Some(y.0), Some(x.1)),
+            (x, y) => (x.map(|s| s.0), y.map(|s| s.1)),
+        };
         DateSpec::Range { from, to }
     } else {
         let (a, b) = span(&v)?;
@@ -846,6 +866,12 @@ mod tests {
         assert_eq!(parse_size("１０MB".chars().map(|c| if ('０'..='９').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap() } else { c }).collect::<String>().as_str()), Some(10 * MB));
         assert_eq!(parse_size("abc"), None);
         assert_eq!(parse_size("1.2.3mb"), None);
+        // 逗號：三位一組是千分位（1,024kb），否則是小數點（歐洲的寫法 1,5mb 是 1.5 MB，不是 15 MB）
+        assert_eq!(parse_size("1,024kb"), Some(1024 * KB));
+        assert_eq!(parse_size("1,000,000"), Some(1_000_000));
+        assert_eq!(parse_size("1,024.5kb"), Some(1024 * KB + KB / 2));
+        assert_eq!(parse_size("1,5mb"), Some(MB + MB / 2));
+        assert_eq!(parse_size("1,5,0mb"), None);
         assert_eq!(q("size:>100mb").size, Some(SizeRange { min: 100 * MB + 1, max: u64::MAX }));
         assert_eq!(q("size:>=100mb").size, Some(SizeRange { min: 100 * MB, max: u64::MAX }));
         assert_eq!(q("size:<1mb").size, Some(SizeRange { min: 0, max: MB }));
@@ -911,6 +937,11 @@ mod tests {
         assert_eq!(q("dm:>2026-11-01").dates, [DateSpec::Range { from: day(11, 2), to: None }]);
         assert_eq!(q("dm:<2026-11-01").dates, [DateSpec::Range { from: None, to: day(10, 31) }]);
         assert_eq!(q("dm:2026-11-01..").dates, [DateSpec::Range { from: day(11, 1), to: None }]);
+        // 寫反了（大的在前）：和 size: 一樣對調，月、年的範圍都要整段包含
+        assert_eq!(q("dm:2026-11-20..2026-11-01").dates, q("dm:2026-11-01..2026-11-20").dates);
+        assert_eq!(q("dm:2026-12..2026-11").dates, [DateSpec::Range { from: day(11, 1), to: day(12, 31) }]);
+        assert_eq!(q("dm:2026..2025").dates, [DateSpec::Range { from: Ymd::new(2025, 1, 1), to: day(12, 31) }]);
+        assert_eq!(q("taken:2024-08..2024-07").taken, q("taken:2024-07..2024-08").taken);
         assert!(Query::parse("dm:2026-13-01").is_err());
         assert!(Query::parse("dm:soon").is_err());
         assert_eq!(DateSpec::Range { from: day(11, 1), to: day(11, 20) }.label(), "2026-11-01～2026-11-20");

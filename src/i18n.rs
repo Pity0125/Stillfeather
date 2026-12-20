@@ -21,15 +21,6 @@ pub fn english() -> bool {
     ENGLISH.load(Ordering::Relaxed)
 }
 
-/// 英文的單複數：`count(1, "item", "items")` → `1 item`，`count(3, …)` → `3 items`。中文介面不用它。
-pub fn count(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
-}
-
 /// Windows 的介面語言（GetUserDefaultUILanguage 的值）是不是中文：主要語言 0x04（繁體、簡體都算）
 pub fn is_chinese_langid(langid: u16) -> bool {
     langid & 0x3FF == 0x04
@@ -84,8 +75,6 @@ mod tests {
         assert!(is_chinese_langid(0x0C04)); // zh-HK
         assert!(!is_chinese_langid(0x0409)); // en-US
         assert!(!is_chinese_langid(0x0411)); // ja-JP
-        assert_eq!(count(1, "item", "items"), "1 item");
-        assert_eq!(count(0, "item", "items"), "0 items");
         let n = 2;
         // 測試時不切換全域的語言（其他測試同時在跑），只確認兩種寫法都能展開
         assert_eq!(trf!("{n} 個", "{n} items"), "2 個");

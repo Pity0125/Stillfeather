@@ -5,7 +5,8 @@
 //!   快速預覽的按鍵依目前的設定（懸停預覽或空白鍵預覽）；另有滑鼠的操作
 //! - 搜尋：範圍、篩選條件、搜尋語法（`searchquery::syntax_rows`，和 README 的表相同）、相關性排序、限制
 //! - 快速預覽、檔案與資料夾、檢視與版面
-//! - 新功能：最近幾版加的功能（更新後第一次開啟時，狀態列的「看看新功能」開在這一頁，見 whatsnew.rs）
+//! - 新功能：最近幾版加的功能（feather_core::whatsnew::RELEASES；更新後跳出的「已更新到 …」視窗按「看所有新功能」、
+//!   或狀態列的「看看新功能」開在這一頁）
 //! - 關於
 //!
 //! 只開一個：已經開著時換成新的內容（設定可能改了）並切到要看的分類。文字跟著「文字大小」放大（同設定視窗，
@@ -15,6 +16,7 @@
 use super::app;
 use super::clipboard;
 use super::controls::{self, Kind, Surface};
+use super::modal;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
@@ -131,25 +133,11 @@ unsafe fn state<'a>(hwnd: HWND) -> Option<&'a mut State> {
     (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State).as_mut()
 }
 
-/// 版面縮放比例：跟著文字大小，但整個視窗要放得進螢幕的工作區（放不下就縮小，最小 100%）
-fn layout_percent(text_size: u32, work: &RECT, dpi: u32) -> u32 {
-    let px = |v: i32, pct: u32| (v as i64 * pct as i64 * dpi as i64 / (100 * 96)) as i32;
-    let mut pct = text_size.max(100);
-    while pct > 100 && (px(BASE_W, pct) > work.width() * 96 / 100 || px(BASE_H, pct) > work.height() * 92 / 100) {
-        pct -= 5;
-    }
-    pct.max(100)
-}
-
 /// 開啟說明頁（已經開著就換上新的內容、切到 `topic`，並帶到前面）
 pub fn open(owner: HWND, pages: Vec<Page>, topic: Topic) {
     let t = app::theme();
-    let work = unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
-        mi.rcWork
-    };
-    let percent = layout_percent(t.text_size, &work, t.dpi);
+    let work = modal::work_area(owner);
+    let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
     let existing = HELP.load(Ordering::Relaxed);
     unsafe {
         if existing != 0 && IsWindow(existing) != 0 {
@@ -174,11 +162,8 @@ pub fn open(owner: HWND, pages: Vec<Page>, topic: Topic) {
     let (cw, ch) = (k(BASE_W), k(BASE_H));
     let class = wide(CLASS);
     let title = wide(tr!("Stillfeather 說明", "Stillfeather Help"));
+    let (x, y) = modal::center_on(owner, cw, ch, &work);
     unsafe {
-        let mut or = RECT::default();
-        GetWindowRect(owner, &mut or);
-        let x = (or.left + (or.width() - cw) / 2).clamp(work.left, (work.right - cw).max(work.left));
-        let y = (or.top + (or.height() - ch) / 2).clamp(work.top, (work.bottom - ch).max(work.top));
         // 有擁有者（主視窗）：留在主視窗前面、不另佔工作列，主視窗關閉時一起關閉；不是強制回應，主視窗照常可以操作
         let hwnd = CreateWindowExW(
             0,
@@ -490,7 +475,7 @@ unsafe fn paint(hwnd: HWND, st: &State) {
 // ---------------------------------------------------------------- 內容
 
 /// 說明頁的內容（依目前的設定與快速鍵表）
-/// 「新功能」：最近幾版加的功能，一版一段，最新的在上面。只挑使用者不看更新紀錄就不會發現的；完整的在 CHANGELOG
+/// 「新功能」：最近幾版加的功能，一版一段，最新的在上面（內容在 feather_core::whatsnew::RELEASES，更新後跳出的視窗也用它）
 fn whats_new_page() -> Page {
     let s = |v: &str| v.to_string();
     let current = env!("CARGO_PKG_VERSION");
@@ -499,47 +484,9 @@ fn whats_new_page() -> Page {
         "Stillfeather 最近幾版加了這些功能。完整的更新紀錄在 GitHub 的 CHANGELOG。",
         "Here's what's new in recent versions of Stillfeather. The full list is in the CHANGELOG on GitHub."
     )))];
-    let versions: [(&str, Vec<(&str, &str)>); 3] = [
-        (
-            "0.2.1",
-            vec![
-                ("分頁可以拖到另一個 Stillfeather 視窗的分頁列，例如把獨立視窗的分頁拖回主視窗；選取、排序與上一頁紀錄都還在。", "Drag a tab onto another Stillfeather window's tab bar, for example back from a detached window to the main one; its selection, sorting and history come along."),
-                ("圖示類的檢視裡，有相片的資料夾圖示會露出裡面的相片，和檔案總管一樣。", "In icon views, folders with photos show them peeking out of the folder icon, as in File Explorer."),
-                ("資料夾已經開在某個分頁時，從其他地方再開它就直接切過去，不會多一個一樣的分頁。", "Opening a folder that's already open in a tab switches to that tab instead of adding a duplicate."),
-                ("側欄的資料夾拖出側欄，就能複製或移動到清單、桌面或其他程式。", "Drag a folder out of the sidebar to copy or move it to the list, the desktop or another program."),
-            ],
-        ),
-        (
-            "0.2.0",
-            vec![
-                ("剪貼簿的圖片或文字直接貼成檔案：Win+Shift+S 截圖後，在資料夾按 Ctrl+V 就存成 PNG；網址存成捷徑、文字存成 .txt。", "Paste a picture or text as a file: after Win+Shift+S, press Ctrl+V in a folder to save a PNG; a web address becomes a shortcut, other text a .txt."),
-                ("側欄「最近使用的檔案」：Windows 記下的、任何程式最近開過的檔案。", "Recent files in the sidebar: the files any program opened lately, from Windows' own list."),
-                ("檔案正在使用中、刪不掉時，說出是哪個程式開著它，可以切換過去或請它結束。", "When a file is in use, Stillfeather says which program has it open, and can switch to it or ask it to close."),
-                ("右鍵「移到新資料夾…」：把選取的項目放進一個新資料夾，按一次 Ctrl+Z 全部復原。", "Right-click › Move to new folder…: put the selected items in a new folder; one Ctrl+Z undoes it all."),
-                ("選取資料夾時狀態列顯示它的大小；側欄的磁碟顯示剩餘空間，快滿時變紅色。", "Selecting a folder shows its size in the status bar; drives in the sidebar show free space and turn red when nearly full."),
-                ("側欄可以直接拖曳資料夾：換順序、移到其他標籤，或把子資料夾、磁碟釘選進去；桌面、文件、音樂、影片、OneDrive 等預設就釘選好。", "Drag folders within the sidebar to reorder pins, move them between sections, or pin subfolders and drives; Desktop, Documents, Music, Videos, OneDrive and more are pinned by default."),
-                ("按「上一頁」「下一頁」回到剛才的資料夾時，原本選取的項目和捲動位置都還在。", "Back and Forward return to the items you had selected and where you had scrolled."),
-                ("搜尋框裡的範圍按鈕（寫著目前的範圍）：只搜這個資料夾、含子資料夾或整台電腦。", "The scope button in the search box (it shows the current scope): this folder only, including subfolders, or the whole PC."),
-                ("「所在位置」欄只在搜尋結果出現，寫成從搜尋起點開始的位置，滑鼠停在格子上看完整路徑。", "The Location column appears only in search results, showing the path from where the search started; hover for the full path."),
-                ("清單空著時直接寫出原因；篩選後沒有項目時，清單中間就有「清除篩選」。", "An empty list says why; when filters hide everything, “Clear filters” is right in the list."),
-                ("工具列按鈕依情況變灰：沒有選取時不能剪下、複製、刪除，剪貼簿沒有可以貼的東西時不能貼上。", "Toolbar buttons gray out when they can't be used: nothing selected, or nothing to paste."),
-                ("設定裡點選主題、文字大小等就馬上看得到效果，按「取消」改回去。", "Settings show their effect as you click (themes, text size and more); Cancel puts things back."),
-                ("Stillfeather 已經開著時從其他地方開資料夾，視窗會跳到最前面。", "Opening a folder from elsewhere brings Stillfeather to the front when it's already open."),
-            ],
-        ),
-        (
-            "0.1.8",
-            vec![
-                ("相片資料夾的詳細資料多出「拍攝日期」「尺寸」「長度」；搜尋可以用 taken:2024-07 依拍攝日期找。", "Photo folders get Date taken, Dimensions and Length columns; search by date taken with taken:2024-07."),
-                ("批次重新命名：選多個檔案按 F2，可以尋找取代、加上編號。", "Rename several files at once: select them and press F2 to find and replace or add numbers."),
-                ("側欄左上角的圖示可以換成自己的圖片（設定 › 側欄圖示）。", "Use your own picture as the sidebar logo (Settings › Sidebar logo)."),
-                ("路徑列按 Shift+Enter 只開啟所在的資料夾並選取那個項目，不執行。", "Shift+Enter in the path bar opens the containing folder and selects the item instead of running it."),
-            ],
-        ),
-    ];
-    for (version, items) in versions {
-        blocks.push(Block::Section(heading(version)));
-        blocks.push(Block::Bullets(items.into_iter().map(|(zh, en)| s(tr!(zh, en))).collect()));
+    for release in feather_core::whatsnew::up_to(current) {
+        blocks.push(Block::Section(heading(release.version)));
+        blocks.push(Block::Bullets(release.items.iter().map(|(zh, en)| s(tr!(zh, en))).collect()));
     }
     Page { title: s(tr!("新功能", "What's new")), glyph: glyph::STAR, blocks }
 }
@@ -590,8 +537,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         glyph: glyph::SEARCH,
         blocks: vec![
             Block::Text(s(tr!(
-                "按 Ctrl+F 或右上角的放大鏡，輸入檔名後按 Enter。搜尋框右邊的範圍按鈕（寫著目前的範圍，例如「含子資料夾 ▾」）決定搜尋哪裡：只搜這個資料夾、含子資料夾（預設），或整台電腦的本機與卸除式磁碟；已經有結果時換範圍會重新搜尋。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。搜尋結果多一欄「所在位置」，搜尋目前的資料夾時寫成從這個資料夾開始的相對位置，滑鼠停在格子上看完整路徑。",
-                "Press Ctrl+F or the magnifier at the top right, type a file name and press Enter. The scope button in the search box (it shows the current scope, such as “Subfolders ▾”) sets where to look: this folder only, including subfolders (the default), or every local and removable drive on the PC; changing it re-runs a search that's already showing. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel. Search results get a Location column; when searching the current folder it shows the path from that folder, and hovering shows the full path."
+                "按 Ctrl+F 或右上角的放大鏡，輸入檔名後按 Enter。搜尋框右邊的範圍按鈕（寫著目前的範圍，例如「含子資料夾 ▾」）決定搜尋哪裡：只搜這個資料夾、含子資料夾（預設），或整台電腦的本機與卸除式磁碟；已經有結果時換範圍會重新搜尋。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。看完結果要回到原本的資料夾：按搜尋框右邊的 ×、在搜尋框按 Esc，或清空搜尋框後按 Enter。搜尋結果多一欄「所在位置」，搜尋目前的資料夾時寫成從這個資料夾開始的相對位置，滑鼠停在格子上看完整路徑。",
+                "Press Ctrl+F or the magnifier at the top right, type a file name and press Enter. The scope button in the search box (it shows the current scope, such as “Subfolders ▾”) sets where to look: this folder only, including subfolders (the default), or every local and removable drive on the PC; changing it re-runs a search that's already showing. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel. To go back to the folder afterwards, click the × in the search box, press Esc in the search box, or clear the box and press Enter. Search results get a Location column; when searching the current folder it shows the path from that folder, and hovering shows the full path."
             ))),
             Block::Section(s(tr!("最近搜尋", "Recent searches"))),
             Block::Text(s(tr!(

@@ -1419,6 +1419,16 @@ pub const SYNCHRONIZE: u32 = 0x0010_0000;
 pub const WAIT_OBJECT_0: u32 = 0;
 pub const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
 
+// COM
+pub const S_OK: HRESULT = 0;
+pub const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as HRESULT;
+pub const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as HRESULT;
+pub const E_POINTER: HRESULT = 0x8000_4003_u32 as HRESULT;
+pub const E_FAIL: HRESULT = 0x8000_4005_u32 as HRESULT;
+pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_C000_000000000046);
+/// 系統圖示清單（SHGetImageList）的 IImageList
+pub const IID_IIMAGELIST: GUID = GUID::from_u128(0x46EB5926_582E_4017_9FDF_E8998DAA0950);
+
 // ---------------------------------------------------------------- 函式
 
 #[repr(C)]

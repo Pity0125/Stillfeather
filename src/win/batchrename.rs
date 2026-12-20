@@ -4,6 +4,7 @@
 
 use super::app;
 use super::controls::{self, Kind, Surface};
+use super::modal;
 use super::sys::*;
 use super::theme;
 use super::util::*;
@@ -138,11 +139,7 @@ unsafe fn state<'a>(hwnd: HWND) -> Option<&'a mut State> {
 /// （判斷新名稱是不是和不在這批裡的項目同名）。按「重新命名」時回傳要改的（來源, 目的地）完整路徑。
 pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String>>) -> Option<Vec<(String, String)>> {
     let t = app::theme();
-    let work = unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
-        mi.rcWork
-    };
+    let work = modal::work_area(owner);
     // 跟著文字大小放大；放不進螢幕的工作區時縮小（最小 100%）
     let px = |v: i32, pct: u32| scale(v * pct as i32 / 100, t.dpi);
     let mut percent = t.text_size.max(100);
@@ -156,39 +153,9 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     };
     let heading = trf!("重新命名 {} 個項目", "Rename {} items", items.len());
     let (cw, ch) = (px(BASE_W, percent), px(BASE_H, percent));
-    let class = wide(CLASS);
-    let title = wide(tr!("重新命名", "Rename"));
-    let dlg = unsafe {
-        let mut or = RECT::default();
-        GetWindowRect(owner, &mut or);
-        let x = (or.left + (or.width() - cw) / 2).clamp(work.left, (work.right - cw).max(work.left));
-        let y = (or.top + (or.height() - ch) / 2).clamp(work.top, (work.bottom - ch).max(work.top));
-        CreateWindowExW(
-            WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-            x,
-            y,
-            cw,
-            ch,
-            owner,
-            0,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        )
-    };
+    let dlg = modal::create(owner, CLASS, tr!("重新命名", "Rename"), cw, ch, &work);
     if dlg == 0 {
         return None;
-    }
-    unsafe {
-        // 依框線補足視窗大小，使內容區正好是 cw×ch
-        let mut wr = RECT::default();
-        GetWindowRect(dlg, &mut wr);
-        let cr = client_rect(dlg);
-        let (fw, fh) = (wr.width() - cr.width(), wr.height() - cr.height());
-        let top = wr.top.min((work.bottom - ch - fh).max(work.top));
-        SetWindowPos(dlg, 0, wr.left, top, cw + fw, ch + fh, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     theme::style_caption(dlg, &t.pal, t.pal.surface);
     let count = items.len();
@@ -289,27 +256,8 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
         SetFocus((*raw).find);
-        let mut msg: MSG = std::mem::zeroed();
-        let mut quit = None;
-        while !std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)) {
-            let r = GetMessageW(&mut msg, 0, 0, 0);
-            if r <= 0 {
-                quit = Some(msg.wParam as i32);
-                break;
-            }
-            let ours = msg.hwnd == dlg || IsChild(dlg, msg.hwnd) != 0;
-            // 對話方塊管理員在按到沒有對應的字母時會發出提示音：只有文字框需要字元
-            if ours && (msg.message == WM_CHAR || msg.message == WM_SYSCHAR) {
-                let is_edit = class_name(msg.hwnd).eq_ignore_ascii_case("Edit");
-                if msg.message == WM_SYSCHAR || !is_edit {
-                    continue;
-                }
-            }
-            if IsDialogMessageW(dlg, &mut msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+        // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
+        let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |_| false);
         if owner_enabled {
             EnableWindow(owner, 1);
         }

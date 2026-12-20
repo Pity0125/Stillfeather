@@ -28,7 +28,6 @@ use feather_core::workspace::Side;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
-const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_C000_000000000046);
 const IID_IDROPTARGET: GUID = GUID::from_u128(0x00000122_0000_0000_C000_000000000046);
 const IID_IDATAOBJECT: GUID = GUID::from_u128(0x0000010E_0000_0000_C000_000000000046);
 const CLSID_DRAGDROPHELPER: GUID = GUID::from_u128(0x4657278A_411B_11D2_839A_00C04FD918D0);
@@ -117,7 +116,6 @@ fn data_object(owner: HWND, items: &[String]) -> Option<*mut c_void> {
 
 const IID_IDRAGSOURCEHELPER: GUID = GUID::from_u128(0xDE5BF786_477A_11D2_839D_00C04FD918D0);
 const IID_IDRAGSOURCEHELPER2: GUID = GUID::from_u128(0x83E07D0D_0C5F_4163_BF1A_60B274051E40);
-const IID_IIMAGELIST: GUID = GUID::from_u128(0x46EB5926_582E_4017_9FDF_E8998DAA0950);
 const IID_IDROPSOURCE: GUID = GUID::from_u128(0x00000121_0000_0000_C000_000000000046);
 /// 拖曳圖示整體的不透明度（像檔案總管一樣半透明，有「被拖出來」的感覺）
 const GHOST_ALPHA: f32 = 0.82;
@@ -834,8 +832,6 @@ static VTBL: DropTargetVtbl = DropTargetVtbl {
     drag_leave: dt_drag_leave,
     drop: dt_drop,
 };
-
-const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as HRESULT;
 
 fn same_guid(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
