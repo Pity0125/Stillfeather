@@ -503,7 +503,7 @@ impl Wizard {
         let p = &self.pal;
         let pad = self.s(32);
         fill(dc, &c, p.bg);
-        // 標頭：白色羽毛圖示＋草書字樣
+        // 標頭：貓頭鷹圖示＋草書字樣
         let (icon_x, icon_y, icon_s) = (pad, self.s(28), self.s(44));
         unsafe {
             if self.icon != 0 {

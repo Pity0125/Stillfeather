@@ -354,14 +354,14 @@ struct State {
 enum LogoChoice {
     /// 照舊（開啟設定時是什麼就是什麼）
     Keep,
-    /// 用原本的羽毛圖示（儲存時刪掉自訂的圖片）
+    /// 用原本的圖示（儲存時刪掉自訂的圖片）
     Default,
     /// 換成這張圖片（儲存時寫入）
     New(Logo),
 }
 
 impl State {
-    /// 這次要用的自訂圖片（None：原本的羽毛圖示）。不複製像素
+    /// 這次要用的自訂圖片（None：原本的圖示）。不複製像素
     fn with_logo<R>(&self, f: impl FnOnce(Option<&Logo>) -> R) -> R {
         let choice = self.logo_choice.borrow();
         f(match &*choice {
@@ -381,7 +381,7 @@ impl State {
         Look { name: controls::is_checked(self.brand_name), ..self.logo_look.get() }
     }
 
-    /// 預覽與儲存時用的自訂圖片（None：原本的羽毛圖示）
+    /// 預覽與儲存時用的自訂圖片（None：原本的圖示）
     fn effective_logo(&self) -> Option<Logo> {
         match &*self.logo_choice.borrow() {
             LogoChoice::Keep => self.logo_current.clone(),

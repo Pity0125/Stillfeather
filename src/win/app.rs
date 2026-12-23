@@ -617,7 +617,7 @@ pub struct App {
     help_btn: HWND,
     /// 不顯示側欄的圖示與名稱時，說明按鈕改放在右上角（`top_buttons` 的第一個）
     help_top: HWND,
-    /// 側欄標頭的圖示（羽毛或自訂的圖片）與產生時的（寬, 高, 自訂圖片的版本）；大小或圖片換了才重建
+    /// 側欄標頭的圖示（貓頭鷹或自訂的圖片）與產生時的（寬, 高, 自訂圖片的版本）；大小或圖片換了才重建
     brand_icon: HICON,
     brand_icon_key: (i32, i32, u32),
     /// 自訂的側欄圖示（設定的 CustomLogo，見 feather_core::brand）與它的版本（換圖片時加一）
@@ -900,7 +900,7 @@ pub(super) fn logo_path() -> Result<String, String> {
     Ok(paths::join(&dir, feather_core::brand::FILE_NAME))
 }
 
-/// 設定選了自訂圖示時讀出來（讀不到或格式不對就用原本的羽毛）
+/// 設定選了自訂圖示時讀出來（讀不到或格式不對就用原本的圖示）
 pub(super) fn load_logo(s: &Settings) -> Option<feather_core::brand::Logo> {
     if !s.custom_logo {
         return None;

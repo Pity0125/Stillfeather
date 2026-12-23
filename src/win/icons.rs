@@ -510,9 +510,9 @@ pub fn logo_icon(logo: &feather_core::brand::Logo, w: i32, h: i32) -> HICON {
     unsafe { make_icon(&px, w, h) }
 }
 
-/// 側欄標頭的品牌圖示（白色羽毛），呼叫端負責 DestroyIcon。
+/// 側欄標頭的品牌圖示（貓頭鷹），呼叫端負責 DestroyIcon。
 /// .ico 裡剛好有這個尺寸就直接用；沒有時（例如 125%、150% 縮放）從大一號的那張以面積平均縮小，
-/// 邊緣比系統縮放圖示來得平滑，也保留同尺寸級距的細節（中尺寸有淡灰外框，在淺色側欄上才看得清楚）。
+/// 邊緣比系統縮放圖示來得平滑。
 pub fn brand_icon(size: i32) -> HICON {
     let size = size.clamp(16, 256);
     let Some(images) = winres::parse_ico(APP_ICO) else { return app_icon(size) };

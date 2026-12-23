@@ -264,7 +264,7 @@ mod tests {
     fn bigger_and_smaller() {
         let spec = HeaderSpec::for_sidebar(240, |v| v);
         assert_eq!(spec, HeaderSpec { width: 172, height: 44, mark: 40, room: 8, gap: 10, name_min: 48 });
-        // 原本的羽毛 200%：80×80，標頭跟著變高（上下各留 2），名稱與說明按鈕對齊圖示中間
+        // 原本的圖示 200%：80×80，標頭跟著變高（上下各留 2），名稱與說明按鈕對齊圖示中間
         let h = header(&spec, None, Look { size: 200, ..Look::default() });
         assert_eq!((h.x, h.y, h.w, h.h, h.height, h.band), (0, 2, 80, 80, 84, (0, 84)));
         assert_eq!(h.name_left, Some(90));

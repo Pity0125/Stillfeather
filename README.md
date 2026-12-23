@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/banner-en.png" width="100%" alt="Stillfeather: your files, quietly in order. A free, open-source file manager for Windows 11"></p>
+<p align="center"><img src="docs/banner-en.png" width="100%" alt="Stillfeather: silently, keeping files organized. A free, open-source Windows 11 file manager"></p>
 
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="Download for Windows"></a>
@@ -192,13 +192,13 @@ Put your own logo in the corner, pick the colors you like, and size text and but
 
 ### Your own sidebar logo
 
-The top-left corner starts with a feather and the name "Stillfeather". Swap in your company logo, a seal or any picture you like (Settings › Sidebar logo).
+The top-left corner starts with an owl and the name "Stillfeather". Swap in your company logo, a seal or any picture you like (Settings › Sidebar logo).
 
 ![In Settings › Sidebar logo, choosing a picture, hiding the "Stillfeather" name, then adjusting size and position](docs/logo-en.gif)
 
 - PNG, JPG, BMP, GIF, ICO and other common pictures work; a PNG with a transparent background looks best
 - Hide the name to give the picture the full width; nudge its size and position and watch the main window change
-- A resized copy is stored, so moving the original is fine, and the feather is one click away
+- A resized copy is stored, so moving the original is fine, and the owl is one click away
 - Don't want that corner at all? Turn it off and the folder tree moves up
 
 ### Eight themes, or your own colors
