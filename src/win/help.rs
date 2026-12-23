@@ -478,7 +478,7 @@ unsafe fn paint(hwnd: HWND, st: &State) {
 /// 「新功能」：最近幾版加的功能，一版一段，最新的在上面（內容在 feather_core::whatsnew::RELEASES，更新後跳出的視窗也用它）
 fn whats_new_page() -> Page {
     let s = |v: &str| v.to_string();
-    let current = env!("CARGO_PKG_VERSION");
+    let current = env!("STILLFEATHER_VERSION");
     let heading = |v: &str| if v == current { trf!("{v}（這一版）", "{v} (this version)") } else { v.to_string() };
     let mut blocks = vec![Block::Text(s(tr!(
         "Stillfeather 最近幾版加了這些功能。完整的更新紀錄在 GitHub 的 CHANGELOG。",
@@ -719,7 +719,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         title: s(tr!("關於", "About")),
         glyph: glyph::HELP_CIRCLE,
         blocks: vec![
-            Block::Text(format!("Stillfeather {} · {}", env!("CARGO_PKG_VERSION"), tr!("Rust／原生 Win32 版", "Rust / native Win32"))),
+            Block::Text(format!("Stillfeather {} · {}", env!("STILLFEATHER_VERSION"), tr!("Rust／原生 Win32 版", "Rust / native Win32"))),
             Block::Text(s(tr!(
                 "輕巧、安靜的 Windows 檔案總管：分頁與雙欄、快速預覽、檔名搜尋，和檔案總管一樣的右鍵選單與拖放。",
                 "A light, quiet file manager for Windows: tabs and dual panes, quick preview, file name search, and the same right-click menu and drag-and-drop rules as File Explorer."

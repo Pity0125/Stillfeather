@@ -1,8 +1,2 @@
-Simplified Chinese, Recycle Bin in the sidebar, and Ctrl+P to jump to folders:
-• The interface now comes in Simplified Chinese (with mainland wording); pick it in Settings › Text & language
-• Recycle Bin is in the sidebar: restore items or delete them permanently right there
-• Press Ctrl+P and type a few letters to jump to a recent or pinned folder; the path bar completes as you type
-• The search box filters the current list as you type; press Enter to search subfolders
-• Right-click menus now match Stillfeather's look, and toolbar icons and right-click menus can be made bigger
-• Right-drag and let go for a menu to copy, move, or extract with 7-Zip or WinRAR
-• Each folder remembers its sort order, and the window remembers its size and position
+A new icon:
+• The feather is now an owl, on the taskbar, title bar, installer and the top of the sidebar

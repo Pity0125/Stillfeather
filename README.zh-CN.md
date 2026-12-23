@@ -268,13 +268,13 @@ Office 文档只读文字和表格，不运行宏；云端还没下载的文件�
 
 ## 安装
 
-**系统需求**：Windows 10 或 Windows 11，64 位（x64）。不需要 .NET、Office 或其他运行环境。
+**系统需求**：Windows 11，64 位（x64）。不需要 .NET、Office 或其他运行环境。
 
 1. 到 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下载 `StillfeatherSetup.exe`。只有这一个文件，安装时不需要网络。
 2. 运行后选安装位置。默认是 `%LOCALAPPDATA%\Programs\Stillfeather`，只装给当前用户，不需要管理员权限。
 3. 勾选想要的项目（设为默认文件管理器、接管打开／保存窗口、桌面快捷方式、开始菜单），按“安装”。想先试用又不换掉文件资源管理器，就取消勾选“设为默认文件管理器”。
 
-已经装过时直接覆盖升级，设置与常用位置都会保留。Windows 10 的标题栏只能跟着系统的深浅色，不会和窗口内容同色。
+已经装过时直接覆盖升级，设置与常用位置都会保留。
 
 > [!NOTE]
 > 如果 Windows 显示“Windows 已保护你的电脑”，这是 SmartScreen 对下载量还少或没有数字签名的程序的提醒。请先确认文件是从这个项目的 [Releases](https://github.com/Pity0125/Stillfeather/releases) 页面下载的，再按“更多信息”→“仍要运行”。

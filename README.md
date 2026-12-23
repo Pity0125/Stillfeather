@@ -268,13 +268,13 @@ The first results show up within 0.1–0.16 s, more arrive as they're found, and
 
 ## Install
 
-**Requirements**: Windows 10 or Windows 11, 64-bit (x64). No .NET, Office or other runtime needed.
+**Requirements**: Windows 11, 64-bit (x64). No .NET, Office or other runtime needed.
 
 1. Download `StillfeatherSetup.exe` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest). It's a single file and needs no network to install.
 2. Run it and choose a location. The default is `%LOCALAPPDATA%\Programs\Stillfeather`, for the current user only, with no administrator rights needed.
 3. Tick what you want (default file manager, Open and Save dialogs, desktop shortcut, Start menu) and click **Install**. To try it without replacing File Explorer, untick **Set as default file manager**.
 
-Installing over an existing copy upgrades it and keeps your settings and pinned folders. On Windows 10 the title bar follows the system's light or dark color, so it won't exactly match the window.
+Installing over an existing copy upgrades it and keeps your settings and pinned folders.
 
 > [!NOTE]
 > If Windows shows "Windows protected your PC", that's SmartScreen warning about a program that is new or not code-signed. First make sure you downloaded the file from this project's [Releases](https://github.com/Pity0125/Stillfeather/releases) page, then click "More info" → "Run anyway".

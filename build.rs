@@ -40,6 +40,11 @@ fn main() {
         }
     };
     println!("cargo:rustc-env=STILLFEATHER_PICKER_FILE={picker}");
+    // 程式裡顯示與比較的版本號（env!("STILLFEATHER_VERSION")）：Cargo 的版本號只能有三段，
+    // 只修小地方時 Cargo.toml 寫成 0.2.3+1，這裡換成 0.2.3.1（feather_core::update::Version 認得四段，
+    // 0.2.3.1 比 0.2.3 新；寫成 0.2.3-1 會被當成預覽版、比 0.2.3 舊）。exe 的檔案版本由 winres::parse_version 取前四段。
+    let app_version = env::var("CARGO_PKG_VERSION").unwrap_or_default().replace('+', ".");
+    println!("cargo:rustc-env=STILLFEATHER_VERSION={app_version}");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || env::var_os("FEATHER_NO_ICON_RES").is_some() {
         return;
     }

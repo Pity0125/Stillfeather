@@ -53,7 +53,7 @@ pub fn run(args: &[String]) -> i32 {
     let _ = writeln!(
         r.text,
         "Stillfeather {} · Windows 程式路徑量測（--perf）· 處理器執行緒 {}",
-        env!("CARGO_PKG_VERSION"),
+        env!("STILLFEATHER_VERSION"),
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
     );
 

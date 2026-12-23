@@ -33,7 +33,7 @@ use sys::*;
 pub static PAYLOAD: &[u8] = include_bytes!(env!("STILLFEATHER_PAYLOAD"));
 /// 內嵌的「開啟檔案」視窗取代元件（STILLFEATHER_PICKER_PAYLOAD 指定；沒有指定時是空的，不安裝）
 pub static PICKER_PAYLOAD: &[u8] = include_bytes!(env!("STILLFEATHER_PICKER_FILE"));
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("STILLFEATHER_VERSION");
 
 fn main() {
     std::process::exit(run());

@@ -173,7 +173,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 ### 發佈新版本
 
-1. 修改 `Cargo.toml` 的 `version`（必須比上一版大），`picker-dll/Cargo.toml` 的版本跟著改；更新說明寫在 `release-notes.txt`，英文的寫在 `release-notes.en.txt`（分別放進 `update.json` 的 `notes` 與 `notes_en`，提醒對話方塊依介面語言顯示；沒有英文的就顯示中文的。0.1.2 以前的版本不認得 `notes_en`，會直接略過），也加到 `CHANGELOG.md`。使用者不看更新紀錄就不會發現的功能，也加到說明的「新功能」（`help.rs` 的 `whats_new_page`，見「更新後提示新功能」）。
+1. 修改 `Cargo.toml` 的 `version`（必須比上一版大；只修小地方、不想跳到下一個版本號時，寫成 `0.2.3+1` 這樣，程式、`update.json` 與標籤都會是 `0.2.3.1`。不要寫成 `0.2.3-1`：那是預覽版，比 `0.2.3` 舊，已安裝的收不到更新），`picker-dll/Cargo.toml` 的版本跟著改；更新說明寫在 `release-notes.txt`，英文的寫在 `release-notes.en.txt`（分別放進 `update.json` 的 `notes` 與 `notes_en`，提醒對話方塊依介面語言顯示；沒有英文的就顯示中文的。0.1.2 以前的版本不認得 `notes_en`，會直接略過），也加到 `CHANGELOG.md`。使用者不看更新紀錄就不會發現的功能，也加到說明的「新功能」（`help.rs` 的 `whats_new_page`，見「更新後提示新功能」）。
 2. 執行 `test.ps1`，再執行 `BuildSetup.cmd`（或 `.\build.ps1 -Setup`）：產生 `dist\StillfeatherSetup.exe`、`dist\update.json`（版本、下載網址、大小與 SHA-256）、`dist\update.json.sig`（私鑰在預設位置時）與 `dist\RestoreExplorer.cmd`。有程式碼簽章時，先簽好 exe 再產生 `update.json`（簽完安裝程式後要重新產生，否則 SHA-256 會不符），最後才簽 `update.json`。
 3. **掃毒**：把 `dist\StillfeatherSetup.exe`，以及裝好之後的 `Stillfeather.exe`、`StillfeatherPicker.dll`（在 `%LOCALAPPDATA%\Programs\Stillfeather`）丟到 [VirusTotal](https://www.virustotal.com) 掃一次。有誤判就到 Microsoft 的 [WDSI 檔案提交](https://www.microsoft.com/wdsi/filesubmission) 以「軟體開發人員」身分回報（選 Incorrectly detected as malware），其他防毒廠商也大多有誤判回報頁。
 4. **手動測試**：在乾淨的 Windows（例如 Windows 沙箱或虛擬機器）安裝、更新、解除安裝各一次；有改到開啟檔案視窗元件時，照「其他程式的開啟檔案視窗」的測試清單走一遍。

@@ -123,7 +123,7 @@ pub fn install_named(prefix: &str) {
         AddVectoredExceptionHandler(1, vectored);
         SetUnhandledExceptionFilter(Some(filter));
     }
-    crumb(concat!("啟動 Stillfeather ", env!("CARGO_PKG_VERSION")));
+    crumb(concat!("啟動 Stillfeather ", env!("STILLFEATHER_VERSION")));
 }
 
 /// 不配置記憶體的小型緩衝區（當機時堆積可能已損壞）

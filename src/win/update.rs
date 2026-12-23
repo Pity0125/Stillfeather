@@ -23,7 +23,7 @@ use feather_core::paths;
 use feather_core::update::{self, Manifest, Offer};
 use std::ffi::c_void;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("STILLFEATHER_VERSION");
 /// Cargo.toml 的 `repository`（GitHub 專案網址）；沒有填就不檢查更新
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// 啟動後多久第一次檢查，以及之後多久再看一次是不是該檢查了

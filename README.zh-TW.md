@@ -268,13 +268,13 @@ Office 文件只讀文字和表格，不執行巨集；雲端還沒下載的檔�
 
 ## 安裝
 
-**系統需求**：Windows 10 或 Windows 11，64 位元（x64）。不需要 .NET、Office 或其他執行環境。
+**系統需求**：Windows 11，64 位元（x64）。不需要 .NET、Office 或其他執行環境。
 
 1. 到 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下載 `StillfeatherSetup.exe`。只有這一個檔案，安裝時不需要網路。
 2. 執行後選安裝位置。預設是 `%LOCALAPPDATA%\Programs\Stillfeather`，只裝給目前使用者，不需要系統管理員權限。
 3. 勾選想要的項目（設為預設檔案總管、接管開啟／儲存視窗、桌面捷徑、開始功能表），按「安裝」。想先試用又不換掉檔案總管，就取消勾選「設為預設檔案總管」。
 
-已經裝過時直接覆蓋升級，設定與常用位置都會保留。Windows 10 的標題列只能跟著系統的深淺色，不會和視窗內容同色。
+已經裝過時直接覆蓋升級，設定與常用位置都會保留。
 
 > [!NOTE]
 > 如果 Windows 顯示「Windows 已保護您的電腦」，這是 SmartScreen 對下載量還少或沒有數位簽章的程式的提醒。請先確認檔案是從這個專案的 [Releases](https://github.com/Pity0125/Stillfeather/releases) 頁面下載的，再按「其他資訊」→「仍要執行」。

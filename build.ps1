@@ -238,6 +238,8 @@ try {
         # 更新資訊：和安裝程式一起上傳到 GitHub Releases，已安裝的 Stillfeather 會據此提醒更新（見 DEVELOPMENT.md「自動更新」）
         $cargoToml = Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw -Encoding UTF8
         $version = if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { '' }
+        # 四段版本號：Cargo.toml 的 0.2.3+1 就是 0.2.3.1（和 build.rs 的 STILLFEATHER_VERSION 相同），標籤是 v0.2.3.1
+        $version = $version -replace '\+', '.'
         $repo = if ($cargoToml -match '(?m)^repository\s*=\s*"([^"]+)"') { ($Matches[1].Trim().TrimEnd('/')) -replace '\.git$', '' } else { '' }
         if ($repo -match '^https://github\.com/[^/]+/[^/]+$') {
             $notesFile = Join-Path $root 'release-notes.txt'
