@@ -19,12 +19,14 @@ const PROPID_ACC_NAME: GUID = GUID::from_u128(0x608d3df8_8128_4aa7_a428_f55e4926
 const PROPID_ACC_ROLE: GUID = GUID::from_u128(0xcb905ff2_7bd1_4c05_b3c8_e6c241364d70);
 const PROPID_ACC_STATE: GUID = GUID::from_u128(0xa8d4d5b0_0a21_42d0_a5c0_514e984f457b);
 
-const OBJID_CLIENT: i32 = -4;
+pub const OBJID_CLIENT: i32 = -4;
 const CHILDID_SELF: i32 = 0;
+pub const EVENT_OBJECT_FOCUS: u32 = 0x8005;
 const EVENT_OBJECT_STATECHANGE: u32 = 0x800A;
 const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
 const VT_I4: u16 = 3;
 
+pub const ROLE_MENUITEM: i32 = 0x0C;
 pub const ROLE_DIALOG: i32 = 0x12;
 pub const ROLE_PUSHBUTTON: i32 = 0x2B;
 pub const ROLE_CHECKBUTTON: i32 = 0x2C;

@@ -6,6 +6,7 @@
 //!   不會因此多擋住資料夾改名、刪除或退出隨身碟。
 //! - 收到通知後稍等一下，在背景重新讀取；同一個分頁連續變更時約每秒更新一次。
 //! - 讀回來的內容和畫面上一樣就什麼都不動；不一樣才換掉，保留選取、焦點與捲動位置，不回到頂端。
+//! - 資源回收筒畫面監看各磁碟的 `$Recycle.Bin`（含子資料夾）：刪除、還原、清空（不管由哪個程式做）都會更新。
 //! - 正在重新命名、拖放、選單開著或按著滑鼠（框選、拖曳）時先等一下再更新。
 //! - 顯示中的資料夾本身被改名或搬走時改顯示新的位置；被刪除時改顯示還在的上一層。
 //! - 隱藏中的分頁不監看，切回來時補讀一次。
@@ -16,7 +17,9 @@ use super::app::{self, App, NavKind, WorkerMsg};
 use super::fs::{self, FsError, Listing};
 use super::sys::*;
 use super::util::*;
+use feather_core::entry::Entry;
 use feather_core::paths;
+use feather_core::recyclebin::BinItem;
 use feather_core::sorting;
 use feather_core::watch::{self, Effect, Schedule};
 use feather_core::workspace::{Side, TabId};
@@ -118,6 +121,8 @@ unsafe fn load_api() -> Option<Api> {
 /// 一個註冊中的資料夾。註冊失敗時 id 是 0，保留這一筆以免每次更新畫面都重試。
 struct Reg {
     path: String,
+    /// 連子資料夾一起監看（資源回收筒：每個使用者一個子資料夾）
+    recursive: bool,
     id: u32,
     pidl: *mut c_void,
 }
@@ -134,11 +139,13 @@ pub(super) struct Watches {
     regs: Vec<Reg>,
     tabs: HashMap<TabId, TabAuto>,
     epoch: Instant,
+    /// 資源回收筒要監看的資料夾（畫面上有回收筒時才查；插拔磁碟時重查）
+    bin_roots: Option<Vec<String>>,
 }
 
 impl Default for Watches {
     fn default() -> Self {
-        Watches { regs: Vec::new(), tabs: HashMap::new(), epoch: Instant::now() }
+        Watches { regs: Vec::new(), tabs: HashMap::new(), epoch: Instant::now(), bin_roots: None }
     }
 }
 
@@ -152,8 +159,8 @@ impl Watches {
     }
 }
 
-fn register(hwnd: HWND, path: &str) -> Reg {
-    let mut reg = Reg { path: path.to_string(), id: 0, pidl: std::ptr::null_mut() };
+fn register(hwnd: HWND, path: &str, recursive: bool) -> Reg {
+    let mut reg = Reg { path: path.to_string(), recursive, id: 0, pidl: std::ptr::null_mut() };
     let Some(api) = api() else { return reg };
     let w = wide(path);
     let mut pidl: *mut c_void = std::ptr::null_mut();
@@ -162,7 +169,7 @@ fn register(hwnd: HWND, path: &str) -> Reg {
             super::crashlog::crumb("自動重新整理：無法取得資料夾的項目識別碼，這個資料夾不自動更新");
             return reg;
         }
-        let entry = ShChangeNotifyEntry { pidl, recursive: 0 };
+        let entry = ShChangeNotifyEntry { pidl, recursive: recursive as BOOL };
         let id = (api.register)(hwnd, SHCNRF_INTERRUPT_LEVEL | SHCNRF_SHELL_LEVEL | SHCNRF_NEW_DELIVERY, EVENTS as i32, WM_APP_WATCH, 1, &entry);
         if id == 0 {
             CoTaskMemFree(pidl);
@@ -263,32 +270,75 @@ impl App {
         out
     }
 
+    /// 畫面上顯示的資源回收筒分頁。
+    fn shown_bin_tabs(&self) -> Vec<(Side, TabId)> {
+        self.ws
+            .visible_sides()
+            .iter()
+            .filter_map(|&side| {
+                let id = self.ws.current(side)?;
+                let bin = self.bound[side.index()] == Some(id) && self.tabs.get(&id).is_some_and(|t| t.recycle.is_some());
+                bin.then_some((side, id))
+            })
+            .collect()
+    }
+
     /// 依畫面上顯示的資料夾增減註冊。畫面狀態變動後呼叫（update_chrome）；沒有變化時只比對字串。
     pub(super) fn sync_watches(&mut self) {
         // 視窗已經關閉（選擇器按下確定後，按鍵處理還會再更新一次畫面）：不再註冊
         if self.hwnd == 0 || unsafe { IsWindow(self.hwnd) } == 0 {
             return;
         }
-        let mut wanted: Vec<String> = Vec::new();
+        let mut wanted: Vec<(String, bool)> = Vec::new();
         for (_, _, p) in self.watched_tabs() {
-            if !wanted.iter().any(|w| paths::same_path(w, &p)) {
-                wanted.push(p);
+            if !wanted.iter().any(|(w, _)| paths::same_path(w, &p)) {
+                wanted.push((p, false));
             }
         }
+        if self.shown_bin_tabs().is_empty() {
+            self.watch.bin_roots = None;
+        } else {
+            let roots = self.watch.bin_roots.get_or_insert_with(super::recyclebin::roots);
+            wanted.extend(roots.iter().map(|r| (r.clone(), true)));
+        }
+        let same = |r: &Reg, w: &(String, bool)| r.recursive == w.1 && paths::same_path(&r.path, &w.0);
         let mut i = 0;
         while i < self.watch.regs.len() {
-            if wanted.iter().any(|w| paths::same_path(w, &self.watch.regs[i].path)) {
+            if wanted.iter().any(|w| same(&self.watch.regs[i], w)) {
                 i += 1;
             } else {
                 unregister(self.watch.regs.remove(i));
             }
         }
         for w in wanted {
-            if !self.watch.regs.iter().any(|r| paths::same_path(&r.path, &w)) {
-                let reg = register(self.hwnd, &w);
+            if !self.watch.regs.iter().any(|r| same(r, &w)) {
+                let reg = register(self.hwnd, &w.0, w.1);
                 self.watch.regs.push(reg);
             }
         }
+    }
+
+    /// 插拔磁碟之後：資源回收筒要監看的資料夾可能多了或少了，開著的回收筒重讀一次
+    pub(super) fn bin_drives_changed(&mut self) {
+        self.watch.bin_roots = None;
+        self.bins_changed();
+        self.sync_watches();
+    }
+
+    /// 切回視窗：通知可能漏掉了，畫面上的回收筒再讀一次（沒有變化就不動畫面）
+    pub(super) fn bins_catch_up(&mut self) {
+        for (_, id) in self.shown_bin_tabs() {
+            self.watch_catch_up(id);
+        }
+    }
+
+    /// 資源回收筒裡有變化：畫面上的回收筒分頁排定重新讀取
+    fn bins_changed(&mut self) {
+        let now = self.watch.now();
+        for (_, id) in self.shown_bin_tabs() {
+            self.watch.auto(id).sched.changed(now);
+        }
+        self.arm_watch_timer();
     }
 
     /// 主視窗關閉：取消所有註冊。
@@ -321,7 +371,9 @@ impl App {
 
     fn on_folder_event(&mut self, event: u32, first: Option<&str>, second: Option<&str>) {
         let renamed = event & SHCNE_RENAMEFOLDER != 0;
-        let folders: Vec<String> = self.watch.regs.iter().filter(|r| r.id != 0).map(|r| r.path.clone()).collect();
+        let folders: Vec<String> = self.watch.regs.iter().filter(|r| r.id != 0 && !r.recursive).map(|r| r.path.clone()).collect();
+        // 刪到回收筒、從回收筒還原、清空（任何程式做的）：路徑在 $Recycle.Bin 底下
+        let bin = [first, second].into_iter().flatten().any(watch::in_recycle_bin);
         let mut hit: Vec<String> = Vec::new();
         let mut moved: Vec<(String, String)> = Vec::new();
         for f in &folders {
@@ -331,9 +383,13 @@ impl App {
                 None => {}
             }
         }
-        if hit.is_empty() && moved.is_empty() {
-            // 看不出是哪一個資料夾（例如通知裡是虛擬位置）：顯示中的資料夾都重新讀一次，內容沒變就不會動到畫面
+        // 看不出是哪一個資料夾（例如通知裡是虛擬位置）：顯示中的資料夾與回收筒都重新讀一次，內容沒變就不會動到畫面
+        let unknown = hit.is_empty() && moved.is_empty() && !bin;
+        if unknown {
             hit = folders;
+        }
+        if bin || unknown {
+            self.bins_changed();
         }
         let mut followed = false;
         for (from, to) in moved {
@@ -384,7 +440,8 @@ impl App {
     /// 分頁重新顯示（切換分頁、雙欄重新顯示右欄）：隱藏期間的變更沒有收到通知，稍後補讀一次。
     pub(super) fn watch_catch_up(&mut self, id: TabId) {
         let Some(t) = self.tabs.get(&id) else { return };
-        if t.working() || t.search_mode || t.path.is_empty() || t.stale {
+        let bin = t.recycle.is_some();
+        if t.working() || t.stale || (!bin && (t.search_mode || t.path.is_empty())) {
             return;
         }
         let now = self.watch.now();
@@ -417,10 +474,12 @@ impl App {
         let now = self.watch.now();
         self.watch.tabs.retain(|id, _| self.tabs.contains_key(id));
         let shown = self.watched_tabs();
+        let bins = self.shown_bin_tabs();
         let busy = ui_busy();
         let due: Vec<TabId> = self.watch.tabs.iter().filter(|(_, a)| a.sched.is_due(now)).map(|(id, _)| *id).collect();
         for id in due {
-            let Some((side, _, _)) = shown.iter().find(|(_, t, _)| *t == id) else {
+            let folder = shown.iter().find(|(_, t, _)| *t == id).map(|(s, _, _)| (*s, false));
+            let Some((side, bin)) = folder.or_else(|| bins.iter().find(|(_, t)| *t == id).map(|(s, _)| (*s, true))) else {
                 // 已經不在畫面上（切到別的分頁、改成搜尋結果）：切回來時再補讀
                 self.watch.auto(id).sched.cancel();
                 continue;
@@ -429,17 +488,20 @@ impl App {
             let generation = tab.generation;
             let working = tab.working();
             let editing = send(self.lists[side.index()], LVM_GETEDITCONTROL, 0, 0) != 0;
+            // 自己的還原、永久刪除、清空進行中：等做完再讀
+            let restoring = bin && self.op_busy;
             let auto = self.watch.auto(id);
             let reading = auto.sched.reading && auto.generation == generation;
             if !reading {
                 auto.sched.finish();
             }
-            if reading || working || editing || busy {
+            if reading || working || editing || busy || restoring {
                 auto.sched.postpone(now);
                 continue;
             }
             auto.sched.start(now);
-            match self.start_auto_read(id) {
+            let started = if bin { self.start_bin_read(id) } else { self.start_auto_read(id) };
+            match started {
                 Some(g) => self.watch.auto(id).generation = g,
                 None => self.watch.auto(id).sched.finish(),
             }
@@ -521,6 +583,41 @@ impl App {
         tab.resummarize();
         self.restore_view(side, kept);
         self.sync_tree_folder(&path, &folders);
+        self.update_chrome();
+    }
+
+    /// 在背景重新讀取資源回收筒（和 start_auto_read 一樣：不顯示「正在讀取」、不收起預覽）。
+    fn start_bin_read(&mut self, id: TabId) -> Option<u64> {
+        let tab = self.tabs.get_mut(&id)?;
+        let (generation, cancel) = tab.begin_work();
+        std::thread::spawn(move || {
+            let (entries, items, truncated) = super::recyclebin::list(&cancel);
+            app::post(WorkerMsg::RecycleAuto { tab: id, generation, entries, items, truncated });
+        });
+        Some(generation)
+    }
+
+    /// 資源回收筒自動重新讀取的結果：有變才換清單（保留選取、焦點與捲動位置）。
+    pub(super) fn on_auto_bin(&mut self, id: TabId, generation: u64, entries: Vec<Entry>, items: Vec<BinItem>, truncated: bool) {
+        let Some(tab) = self.tabs.get(&id) else { return };
+        if tab.generation != generation || tab.recycle.is_none() {
+            return;
+        }
+        let same = tab.truncated == truncated && tab.recycle.as_deref() == Some(&items);
+        self.watch.auto(id).sched.finish();
+        if same {
+            return;
+        }
+        let Some(side) = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id) && self.ws.visible_sides().contains(s)) else { return };
+        if ui_busy() {
+            let now = self.watch.now();
+            self.watch.auto(id).sched.postpone(now);
+            self.arm_watch_timer();
+            return;
+        }
+        let kept = self.keep_view(side);
+        self.fill_bin(id, entries, items, truncated);
+        self.restore_view(side, kept);
         self.update_chrome();
     }
 

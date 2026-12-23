@@ -29,6 +29,8 @@ pub(super) struct Transfer {
     category: Category,
     date: Option<DateSpec>,
     size: Option<SizeRange>,
+    /// 分頁顯示的是資源回收筒（`path` 是原本的資料夾）
+    recycle: bool,
 }
 
 fn encode_date(date: Option<DateSpec>) -> String {
@@ -62,7 +64,7 @@ fn decode_date(text: &str) -> Option<Option<DateSpec>> {
 impl Transfer {
     fn encode(&self) -> String {
         let strings = |v: &[String]| format!("[{}]", v.iter().map(|s| json::quote(s)).collect::<Vec<_>>().join(","));
-        let flags = format!("{} {} {} {} {} {} {} {}", self.x, self.y, self.search, self.global, self.recursive, self.sort, self.desc, self.category as usize);
+        let flags = format!("{} {} {} {} {} {} {} {} {}", self.x, self.y, self.search, self.global, self.recursive, self.sort, self.desc, self.category as usize, self.recycle);
         let size = self.size.map_or("-".into(), |s| format!("{} {}", s.min, s.max));
         [flags, size, encode_date(self.date), json::quote(&self.path), json::quote(&self.query),
             strings(&self.back), strings(&self.forward), strings(&self.selected)].join("\n")
@@ -94,6 +96,8 @@ impl Transfer {
             search: flags.next()?.parse().ok()?, global: flags.next()?.parse().ok()?, recursive: flags.next()?.parse().ok()?,
             sort: flags.next()?.parse().ok()?, desc: flags.next()?.parse().ok()?,
             category: *category::ALL.get(flags.next()?.parse::<usize>().ok()?)?, size, date,
+            // 舊版送來的沒有這一項
+            recycle: flags.next() == Some("true"),
             path: string(lines.next()?)?, query: string(lines.next()?)?, back: list(lines.next()?)?,
             forward: list(lines.next()?)?, selected: list(lines.next()?)?,
         })
@@ -141,8 +145,9 @@ impl App {
     fn transfer_of(&self, id: TabId, x: i32, y: i32) -> Option<Transfer> {
         let tab = self.tabs.get(&id)?;
         Some(Transfer { x, y, path: tab.display_path(), back: tab.back.clone(), forward: tab.forward.clone(),
-            selected: self.bound_selection_paths(id), query: tab.query.clone(), search: tab.search_mode, global: tab.search_global,
-            recursive: tab.recursive, sort: tab.sort_col, desc: tab.desc, category: tab.filter, date: tab.date.map(|d| d.0), size: tab.size })
+            selected: self.bound_selection_paths(id), query: tab.query.clone(), search: tab.search_mode && tab.recycle.is_none(), global: tab.search_global,
+            recursive: tab.recursive, sort: tab.sort_col, desc: tab.desc, category: tab.filter, date: tab.date.map(|d| d.0), size: tab.size,
+            recycle: tab.recycle.is_some() })
     }
 
     /// 分頁拖到另一個 Stillfeather 視窗的分頁列放開（見 tabs::peer_at）：送過去，那個視窗收下了就關掉這邊的
@@ -200,7 +205,7 @@ impl App {
             tab.back = std::mem::take(&mut transfer.back);
             tab.forward = std::mem::take(&mut transfer.forward);
             tab.recursive = transfer.recursive;
-            if !transfer.search { tab.sort_col = transfer.sort; tab.desc = transfer.desc; }
+            if !transfer.search && !transfer.recycle { tab.preset_sort = Some((transfer.sort, transfer.desc)); }
             self.tabs.insert(id, tab);
             let path = transfer.path.clone();
             self.incoming_tabs.push((id, transfer, false));
@@ -248,7 +253,7 @@ impl App {
         tab.back = std::mem::take(&mut transfer.back);
         tab.forward = std::mem::take(&mut transfer.forward);
         tab.recursive = transfer.recursive;
-        if !transfer.search { tab.sort_col = transfer.sort; tab.desc = transfer.desc; }
+        if !transfer.search && !transfer.recycle { tab.preset_sort = Some((transfer.sort, transfer.desc)); }
         let path = transfer.path.clone();
         self.incoming_tabs.push((id, transfer, true));
         self.navigate(id, &path, NavKind::NoHistory, Vec::new());
@@ -259,17 +264,34 @@ impl App {
         let Some(at) = self.incoming_tabs.iter().position(|(incoming, _, _)| *incoming == id) else { return };
         let (_, transfer, reply) = self.incoming_tabs.remove(at);
         if ok && self.tabs.contains_key(&id) {
+            // 資源回收筒：先切過去（會清掉篩選），下面再套用帶過來的篩選
+            if transfer.recycle {
+                self.show_recycle(id);
+                if let Some(tab) = self.tabs.get_mut(&id) {
+                    tab.sort_col = transfer.sort;
+                    tab.desc = transfer.desc;
+                }
+            }
             let tab = self.tabs.get_mut(&id).unwrap();
             tab.filter = transfer.category;
             tab.date = transfer.date.map(|d| (d, date_range(&d)));
             tab.size = transfer.size;
+            // 邊打邊篩的字跟著分頁過去
+            if !transfer.search {
+                tab.query = transfer.query.clone();
+                tab.live = search::live_of(&tab.query).ok().flatten();
+            }
             tab.refilter();
             tab.resummarize();
             if transfer.search {
                 tab.sort_col = transfer.sort;
                 tab.desc = transfer.desc;
                 self.run_search(id, transfer.query, transfer.global, true, None);
-                self.tabs.get_mut(&id).unwrap().pending_select = transfer.selected;
+                let folder_sort = self.sort_for(&transfer.path);
+                let tab = self.tabs.get_mut(&id).unwrap();
+                // 離開搜尋時回到這個資料夾記住的排序
+                tab.saved_sort = Some(folder_sort);
+                tab.pending_select = transfer.selected;
             } else {
                 tab.pending_select = transfer.selected;
                 if let Some(side) = self.ws.side_of(id) {
@@ -296,6 +318,7 @@ mod tests {
             selected: vec![r"\\nas\專案\新檔案.txt".into()], query: "word \"two words\"".into(),
             search: true, global: false, recursive: true, sort: 2, desc: true, category: Category::Document,
             date: Some(DateSpec::Range { from: Ymd::new(2026, 11, 1), to: None }), size: Some(SizeRange { min: 1, max: u64::MAX }),
+            recycle: true,
         };
         let data = t.encode();
         assert_eq!(Transfer::decode(&data).unwrap().encode(), data);

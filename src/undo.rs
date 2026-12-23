@@ -5,6 +5,8 @@
 //! 復原刪除時依「原路徑相同、刪除時間落在這次操作期間」找出對應的項目，搬回原位並移除紀錄。
 
 use crate::paths;
+use crate::plan::Stamp;
+use std::collections::HashMap;
 
 /// 最多記住幾個可以復原的操作
 pub const MAX_UNDO: usize = 30;
@@ -16,8 +18,8 @@ pub enum Action {
     Rename { from: String, to: String },
     /// 批次重新命名：每一項是（原本的位置, 改名後的位置）；按一次 Ctrl+Z 全部改回來
     Renames { items: Vec<(String, String)> },
-    /// 移動：每一項是（原本的位置, 移動後的位置）
-    Move { items: Vec<(String, String)> },
+    /// 移動：每一項是（原本的位置, 移動後的位置）。`expect` 見 [`Moved`]
+    Move { items: Vec<(String, String)>, expect: HashMap<String, Stamp> },
     /// 刪除到資源回收筒：原本的位置，以及操作期間（FILETIME，100 奈秒單位）
     Recycle { items: Vec<String>, since: u64, until: u64 },
     /// 移到新資料夾：在 `dir` 建了 `folder`（完整路徑；建好後馬上改了名就跟著換，見 `History::renamed`），
@@ -32,8 +34,8 @@ impl Action {
             Action::Rename { .. } => tr!("重新命名", "rename").to_string(),
             Action::Renames { items } if items.len() == 1 => tr!("重新命名", "rename").to_string(),
             Action::Renames { items } => trf!("重新命名 {} 個項目", "rename of {} items", items.len()),
-            Action::Move { items } if items.len() == 1 => tr!("移動", "move").to_string(),
-            Action::Move { items } => trf!("移動 {} 個項目", "move of {} items", items.len()),
+            Action::Move { items, .. } if items.len() == 1 => tr!("移動", "move").to_string(),
+            Action::Move { items, .. } => trf!("移動 {} 個項目", "move of {} items", items.len()),
             Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion").to_string(),
             Action::Recycle { items, .. } => trf!("刪除 {} 個項目", "deletion of {} items", items.len()),
             Action::NewFolder { .. } => tr!("移到新資料夾", "move to a new folder").to_string(),
@@ -51,7 +53,7 @@ impl History {
     pub fn push(&mut self, action: Action) {
         let empty = match &action {
             Action::Rename { .. } => false,
-            Action::Renames { items } | Action::Move { items } => items.is_empty(),
+            Action::Renames { items } | Action::Move { items, .. } => items.is_empty(),
             Action::Recycle { items, .. } => items.is_empty(),
             Action::NewFolder { names, .. } => names.is_empty(),
         };
@@ -104,6 +106,48 @@ pub fn move_pairs(sources: &[String], dest: &str) -> Vec<(String, String)> {
         .filter(|s| !paths::file_name(s).is_empty())
         .map(|s| (s.clone(), paths::join(dest, paths::file_name(s))))
         .collect()
+}
+
+/// 一次移動裡之後可以搬回來的項目（移動前看過目的地才決定，見 [`before_move`]）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    /// （原本的位置, 移動後的位置）
+    pub items: Vec<(String, String)>,
+    /// 目的地原本就有同名項目的（鍵是原本的位置）：來源的大小與修改時間，移完對得上才能搬回來
+    pub expect: HashMap<String, Stamp>,
+}
+
+/// 移動開始前呼叫：`stat` 回傳（是不是資料夾, 大小與修改時間），不存在時是 None。
+///
+/// 目的地的名字已經有人用（或這次有兩個來源同名）時，移完之後那個名字底下不一定是搬過去的項目：
+/// 衝突時選「兩個都保留」，搬過去的會改叫「名稱 (2)」；同名資料夾則是合併在一起。只照名字搬回來，
+/// 會把原本就在目的地的東西搬走，所以這種資料夾不記，檔案要和來源對得上（覆蓋）才搬回來。
+pub fn before_move(sources: &[String], dest: &str, stat: impl Fn(&str) -> Option<(bool, Stamp)>) -> Moved {
+    let pairs = move_pairs(sources, dest);
+    let mut targets: HashMap<String, usize> = HashMap::new();
+    for (_, to) in &pairs {
+        *targets.entry(paths::path_key(to)).or_default() += 1;
+    }
+    let mut out = Moved::default();
+    for (from, to) in pairs {
+        if targets[&paths::path_key(&to)] > 1 || stat(&to).is_some() {
+            match stat(&from) {
+                Some((false, stamp)) => out.expect.insert(from.clone(), stamp),
+                _ => continue,
+            };
+        }
+        out.items.push((from, to));
+    }
+    out
+}
+
+/// 移完之後 `to` 底下的是不是搬過去的那一個。只有 [`before_move`] 記了大小與時間（`expect`）的需要比；
+/// 同一磁碟改路徑不會動到修改時間，跨磁碟時目的地的時間格式可能比較粗（FAT 是 2 秒）。
+pub fn is_moved_item(from: &str, to: &str, expect: Option<&Stamp>, now: Option<(bool, Stamp)>) -> bool {
+    let Some(want) = expect else { return true };
+    let root = |p: &str| paths::fold_case(p.get(..paths::root_len(p)).unwrap_or(""));
+    let slack = if root(from) == root(to) { 0 } else { 2_000_000_000 };
+    matches!(now, Some((false, s)) if s.size == want.size && s.modified.abs_diff(want.modified) <= slack)
 }
 
 /// 現在時間（FILETIME：自 1601-01-01 起的 100 奈秒數，UTC）。
@@ -242,9 +286,52 @@ mod tests {
     }
 
     #[test]
+    fn move_onto_existing_name_is_checked() {
+        let stamp = |size, modified| Stamp { size, modified };
+        // 目的地原本就有 same.txt（另一個檔案）和資料夾 dir
+        let before = |p: &str| match p {
+            r"C:\dest\same.txt" => Some((false, stamp(5, 100))),
+            r"C:\dest\dir" | r"C:\a\dir" => Some((true, stamp(0, 7))),
+            r"C:\a\same.txt" => Some((false, stamp(9, 200))),
+            r"C:\a\new.txt" => Some((false, stamp(1, 1))),
+            _ => None,
+        };
+        let src = [r"C:\a\new.txt", r"C:\a\same.txt", r"C:\a\dir"].map(String::from);
+        let m = before_move(&src, r"C:\dest", before);
+        // 資料夾是合併，不能整個搬回來
+        assert_eq!(m.items.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), [r"C:\a\new.txt", r"C:\a\same.txt"]);
+        assert_eq!(m.expect.get(r"C:\a\same.txt"), Some(&stamp(9, 200)));
+        assert!(!m.expect.contains_key(r"C:\a\new.txt"));
+        let check = |now| is_moved_item(r"C:\a\same.txt", r"C:\dest\same.txt", m.expect.get(r"C:\a\same.txt"), now);
+        // 覆蓋：目的地現在是來源那個檔案
+        assert!(check(Some((false, stamp(9, 200)))));
+        // 兩個都保留：那個名字底下還是原本的檔案
+        assert!(!check(Some((false, stamp(5, 100)))));
+        assert!(!check(None));
+        // 同一磁碟改路徑時間不會變；跨磁碟容許 2 秒
+        let want = stamp(9, 10_000_000_000);
+        let near = Some((false, stamp(9, 11_000_000_000)));
+        assert!(!is_moved_item(r"C:\a\x", r"C:\b\x", Some(&want), near));
+        assert!(is_moved_item(r"C:\a\x", r"E:\b\x", Some(&want), near));
+        assert!(is_moved_item(r"C:\a\x", r"C:\b\x", None, None));
+    }
+
+    #[test]
+    fn two_sources_with_one_name_are_checked() {
+        let stat = |p: &str| match p {
+            r"C:\a\x.txt" => Some((false, Stamp { size: 1, modified: 1 })),
+            r"C:\b\X.txt" => Some((false, Stamp { size: 2, modified: 2 })),
+            _ => None,
+        };
+        let m = before_move(&[r"C:\a\x.txt".to_string(), r"C:\b\X.txt".to_string()], r"C:\dest", stat);
+        assert_eq!(m.items.len(), 2);
+        assert_eq!(m.expect.len(), 2);
+    }
+
+    #[test]
     fn history_is_bounded_and_skips_empty() {
         let mut h = History::default();
-        h.push(Action::Move { items: vec![] });
+        h.push(Action::Move { items: vec![], expect: HashMap::new() });
         h.push(Action::Recycle { items: vec![], since: 0, until: 0 });
         assert!(h.is_empty());
         for i in 0..(MAX_UNDO + 5) {
@@ -257,7 +344,7 @@ mod tests {
 
     #[test]
     fn labels() {
-        let one = Action::Move { items: vec![("a".into(), "b".into())] };
+        let one = Action::Move { items: vec![("a".into(), "b".into())], expect: HashMap::new() };
         assert_eq!(one.label(), "移動");
         let many = Action::Recycle { items: vec!["a".into(), "b".into(), "c".into()], since: 0, until: 0 };
         assert!(!Action::Renames { items: vec![("a".into(), "b".into()), ("c".into(), "d".into())] }.label().is_empty());

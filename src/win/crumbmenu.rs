@@ -251,16 +251,9 @@ fn note(m: &Menu) -> Option<String> {
     }
 }
 
+/// 麵包屑按鈕下方那個螢幕的工作區
 fn work_area(r: &RECT) -> RECT {
-    let pt = POINT { x: r.left, y: r.bottom };
-    unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
-            mi.rcWork
-        } else {
-            RECT { left: pt.x - 800, top: pt.y - 600, right: pt.x + 800, bottom: pt.y + 600 }
-        }
-    }
+    super::popup::work_area(POINT { x: r.left, y: r.bottom })
 }
 
 /// 依內容決定大小與位置並顯示（不搶焦點）。

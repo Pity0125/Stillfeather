@@ -27,7 +27,6 @@ const CHK_PICKER: u16 = 14;
 const EDIT_ID: usize = 100;
 
 static ICO: &[u8] = include_bytes!("../../assets/FeatherFiles.ico");
-const UI_FACE: &str = "Microsoft JhengHei UI";
 const BASE_W: i32 = 560;
 /// 更新完成後自動重新開啟 Stillfeather 的計時器
 const DONE_TIMER: usize = 1;
@@ -106,7 +105,7 @@ struct Fonts {
 impl Fonts {
     fn new(dpi: u32) -> Fonts {
         let f = |pt: i32, weight: i32| {
-            let face = ops::w(UI_FACE);
+            let face = ops::w(feather_core::i18n::ui_face());
             unsafe { CreateFontW(-(pt * dpi as i32 / 72), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr()) }
         };
         Fonts { body: f(10, FW_NORMAL), small: f(9, FW_NORMAL), title: f(16, 700), button: f(10, FW_SEMIBOLD) }

@@ -1,315 +1,383 @@
-<p align="center"><img src="assets/FeatherFiles-1024.png" width="72" alt=""></p>
-
-<h1 align="center">Stillfeather</h1>
-
-<p align="center">免費、開源的 Windows 檔案管理器。左右兩欄各有分頁，搬檔案、看預覽都能在同一個視窗完成。</p>
+<p align="center"><img src="docs/banner-en.png" width="100%" alt="Stillfeather: your files, quietly in order. A free, open-source file manager for Windows 11"></p>
 
 <p align="center">
-  <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-24654e?style=for-the-badge" alt="下載 Windows 版"></a>
+  <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="Download for Windows"></a>
 </p>
-<p align="center">Windows 11 · GPL-3.0 · <b>繁體中文</b> · <a href="README.en.md">English</a></p>
+<p align="center">Windows 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
-![Stillfeather 主畫面，左半是淺色、右半是深色：左欄列出專案企劃的文件，右欄是旅行相片的縮圖](docs/main-window.png)
+<p align="center">The small things File Explorer can't do, in a quiet, good-looking and very light window.<br>It takes over <b>Win+E</b> and double-clicked folders as soon as it's installed. To go back, untick one box.</p>
 
-<p align="center">
-  <a href="#在同一個視窗整理兩個資料夾">雙欄與分頁</a> ·
-  <a href="#快速預覽">快速預覽</a> ·
-  <a href="#相片拍攝日期尺寸長度">相片欄位</a> ·
-  <a href="#批次重新命名">批次重新命名</a> ·
-  <a href="#搜尋">搜尋</a> ·
-  <a href="#八組主題自己配色">主題</a> ·
-  <a href="#安裝">安裝</a> ·
-  <a href="#快捷鍵">快捷鍵</a>
-</p>
+![Stillfeather's main window, light on the left half and dark on the right: proposal documents in the left pane and photo thumbnails in the right pane](docs/main-window-en.png)
 
-**v0.2.2** 更新後第一次開啟會跳出視窗，列出這次更新了什麼；設定多了「意見回報」，寫好按「送出」就直接寄給開發者，不用填 email。搜尋完按 ×、Esc，或清空搜尋框按 Enter 就回到原本的資料夾。[完整 0.2.2 發行說明](docs/release-v0.2.2.md#新增功能)
+<table align="center">
+  <tr>
+    <td align="center"><b>0.13 s</b><br><sub>to open the window</sub></td>
+    <td align="center"><b>0.06 s</b><br><sub>to open 32,000 items</sub></td>
+    <td align="center"><b>0 %</b><br><sub>CPU when idle</sub></td>
+    <td align="center"><b>26 MB</b><br><sub>memory at launch</sub></td>
+    <td align="center"><b>3.1 MB</b><br><sub>main program</sub></td>
+  </tr>
+</table>
+<p align="center"><sub>All measured on a real PC. Conditions and full numbers under <a href="#performance">Performance</a></sub></p>
 
-## 在同一個視窗整理兩個資料夾
+<a name="toc"></a>
 
-按 **Ctrl+\\** 開啟雙欄。左右兩欄各有自己的分頁和上一頁／下一頁紀錄（按上一頁回到剛才的資料夾，選取的項目和捲動位置都還在），檔案直接從一欄拖到另一欄就好，也可以按工具列的「複製到另一欄」。搬錯了按 **Ctrl+Z**，檔案就回到原來的位置。
+## Contents
 
-![在左欄切換分頁，把右欄的相片拖進左欄的專案企劃資料夾，再按 Ctrl+Z 搬回原處](docs/demo.gif)
+<table>
+  <tr><td align="center">01</td><td><a href="#takeover"><b>Take over File Explorer</b></a></td><td>Win+E, folders and upload dialogs open here</td></tr>
+  <tr><td align="center">02</td><td><a href="#in-use"><b>See who has your file open</b></a></td><td>Named at a glance, closed with a tick</td></tr>
+  <tr><td align="center">03</td><td><a href="#dual-pane"><b>Two panes</b></a></td><td>Two folders, one window</td></tr>
+  <tr><td align="center">04</td><td><a href="#preview"><b>Look without opening</b></a></td><td>Even Office files, without Office</td></tr>
+  <tr><td align="center">05</td><td><a href="#rename"><b>Batch rename</b></a></td><td>Find, replace, number, and check before you commit</td></tr>
+  <tr><td align="center">06</td><td><a href="#jump"><b>Type and you're there</b></a></td><td>Filter as you type, jump with Ctrl+P</td></tr>
+  <tr><td align="center">07</td><td><a href="#paste"><b>Paste the clipboard as a file</b></a></td><td>Pictures, text and links, with Ctrl+V</td></tr>
+  <tr><td align="center">08</td><td><a href="#more"><b>Small time-savers</b></a></td><td>Folder sizes, the full right-click menu, filter chips…</td></tr>
+  <tr><td align="center">09</td><td><a href="#personalize"><b>Make it yours</b></a></td><td>Your logo, colors, sizes and shortcuts</td></tr>
+  <tr><td align="center">10</td><td><a href="#performance"><b>Performance</b></a></td><td>How fast, how light</td></tr>
+</table>
 
-將 Stillfeather 設為預設檔案總管後，在桌面依序雙擊不同資料夾，每個資料夾都會在同一個視窗中以獨立分頁開啟，不會再跳出一堆視窗。
+<p align="center"><a href="#install">Install</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#update">Updates &amp; uninstall</a> · <a href="#privacy">Privacy &amp; feedback</a> · <a href="#build">Building &amp; license</a></p>
 
-## 與 Windows 檔案總管比較
+<a name="takeover"></a>
 
-| 日常操作 | Windows 檔案總管 | Stillfeather |
-| --- | --- | --- |
-| 同時整理兩個資料夾 | 將兩個視窗並排 | 一個視窗分成兩欄，每欄各有自己的分頁 |
-| 看一眼檔案內容 | 按 Alt+P 開關預覽窗格 | 游標停在檔案上即可預覽，按住空白鍵放大 |
-| 使用右鍵擴充功能 | Windows 11 的部分傳統指令收在「顯示其他選項」 | 直接開啟傳統選單，列出已安裝且支援的擴充指令 |
+## 01　Take over File Explorer
 
-## 安裝、切回原版與解除安裝
+**Set as default file manager** is ticked by default in the installer. While it's on:
 
-- **先試用。** 點上方 Download，到最新版下載 `StillfeatherSetup.exe`。若想保留目前開啟資料夾的方式，安裝時取消勾選「設為預設檔案總管」。[完整安裝選項](#安裝)
-- **切回 Windows 檔案總管。** 在 Stillfeather「設定」取消勾選「設為預設檔案總管」。若也開啟了「開啟／另存新檔」視窗接管，一併關閉該選項。若程式已無法啟動，可從[最新版發行頁](https://github.com/Pity0125/Stillfeather/releases/latest)下載並執行 `RestoreExplorer.cmd`。
-- **解除安裝。** 到 Windows「設定 → 應用程式」，從已安裝的清單找到 Stillfeather，選「解除安裝」。解除安裝程式會還原先前開啟資料夾的設定。[解除安裝細節](#解除安裝)
+- **Win+E** opens Stillfeather
+- Double-clicking a folder or drive on the desktop, or in other programs, opens it here too
+- "Show in folder" in your browser and "Open containing folder" in other programs open it with the file selected
+- If it's already open, you get a new tab (or the tab that already shows that folder), not a pile of windows
 
-## 功能
+![Pressing Win+E opens Stillfeather; double-clicking a folder on the desktop opens it as a tab in the same window](docs/win-e-en.gif)
 
-### 快速預覽
+To go back to File Explorer, untick it in Settings and it takes effect right away; uninstalling restores it too. If you later switch to another file manager, Stillfeather won't take over again.
 
-滑鼠停在檔案上，旁邊就會出現預覽。按住空白鍵放大到視窗中央，放開就關閉，按住時還可以用方向鍵換下一個。
+Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off by default) and uploading files on the web, **Open** and **Save As** use a compact Stillfeather window, with previews, drag and drop and the right-click menu.
 
-![游標依序停在 Word、Excel、PowerPoint 檔與相片上顯示預覽，最後按住空白鍵放大相片](docs/space-preview.gif)
-
-| 類型 | 預覽內容 |
-|---|---|
-| 圖片 | 常見格式都可以；WebP、HEIC 等只要系統裝有解碼器也可以 |
-| 影片 | 縮圖、解析度與長度 |
-| PDF | 第一頁與總頁數 |
-| 文字與程式碼 | 自動判斷 UTF-8、UTF-16 或 Big5，附行號，二十多種語言有語法上色 |
-| Word、Excel、PowerPoint、OpenDocument | **不需要安裝 Office**，直接讀出段落、標題、清單、投影片與表格，一般文件幾毫秒就好 |
-
-預覽 Office 文件時只讀取文字與表格，不會執行巨集或任何內嵌內容。雲端尚未下載的檔案，也不會因為預覽而被下載。
-
-不喜歡自動跳出來的話，可以在設定 › 預覽把「預覽方式」改成「空白鍵預覽」，只有按住空白鍵才預覽；也可以取消「啟用快速預覽」整個關掉（右鍵選單的「快速預覽」照樣可以用）。
-
-### 相片：拍攝日期、尺寸、長度
-
-相片資料夾的詳細資料多出「拍攝日期」「尺寸」「長度」三欄（跟 Windows 要的資料，在背景慢慢補上）。手機或相機匯入的相片，修改日期常常不準，依拍攝日期排序才找得到。
-
-![相片資料夾的詳細資料檢視，依拍攝日期排序，旁邊是尺寸與影片長度](docs/photo-columns.png)
-
-- 圖片與影片佔一半以上的資料夾，沒改過檢視時直接用大圖示顯示縮圖；不想要的話在「檢視 › 顯示」取消「相片資料夾用大圖示」。
-- 縮圖在另一個程序產生，某個檔案的縮圖程式出錯也不會讓 Stillfeather 當掉。
-- 搜尋也能用 `taken:2024-07`、`taken:thisyear` 找某段期間拍的相片。
-
-### 批次重新命名
-
-選多個檔案按 **F2**，可以尋找取代、加上編號（加在前面或後面，起始數字、位數、分隔符號都能調）。下面即時列出改名前後的對照，名稱重複的會標出來；按一次 **Ctrl+Z** 就全部改回來。
-
-![批次重新命名視窗：把 10 個相片與影片依拍攝日期改成「花蓮_01」到「花蓮_10」，下方列出改名前後的對照](docs/batch-rename.png)
-
-### 搜尋
-
-搜尋目前資料夾（可以包含子資料夾）或整台電腦的檔名：搜尋框裡的範圍按鈕（寫著目前的範圍）三選一：只搜這個資料夾、含子資料夾、整台電腦，搜尋框的提示也會寫出這次搜尋的範圍。結果的「所在位置」寫成從搜尋起點開始的相對位置，滑鼠停在格子上看完整路徑。多個執行緒同時搜尋，結果邊找邊出現，可以隨時取消。在搜尋框按 ↓ 列出最近 10 次搜尋（連篩選條件一起記）。沒有搜尋完整時（例如結果太多，或有資料夾讀不到）會明確標示。
-
-![用 ext:docx;pdf;xlsx 在示範資料夾與所有子資料夾裡找出 5 份文件，旁邊列出各自的所在位置](docs/search.png)
-
-類型篩選籤後面有「日期 ▾」「大小 ▾」兩個按鈕：日期可選今天、昨天、本週、本月、今年或自訂範圍，大小可選小於 1 MB、1～100 MB、100 MB～1 GB、大於 1 GB 或自訂。選了的條件顯示在按鈕上（例如「本週 ×」），按 × 清除；條件一改，現有的結果馬上跟著篩選，不必重新搜尋。只選條件、搜尋框空著也能搜尋：在「下載」選「文件」「本週」後按 Enter，就列出這週的文件。
-
-進階一點，可以直接在搜尋框寫條件（冒號用全形的「：」也可以）：
-
-| 寫法 | 意思 |
-|---|---|
-| `報告 2025` | 檔名同時有這些詞，順序不限 |
-| `"年度 報告"` | 完整的詞組（也可以用「」） |
-| `-草稿` | 排除檔名有「草稿」的 |
-| `*.pdf` | 萬用字元比對整個檔名：`*` 是任意個字，`?` 是一個字 |
-| `ext:pdf;docx` | 依副檔名 |
-| `size:>100mb`、`size:1mb..10mb` | 依大小（也可以 `<`、`>=`、`<=`；`size:empty` 是空檔案；資料夾不會顯示） |
-| `dm:today`、`dm:7d`、`dm:2026-11-01..2026-11-20` | 依修改日期（`yesterday`、`thisweek`、`thismonth`、`thisyear`、`2w`；也可以寫 `datemodified:`） |
-| `taken:2024-07`、`taken:thisyear` | 依相片、影片的拍攝日期（寫法同 `dm:`；只找圖片與影片，也可以寫 `datetaken:`） |
-| `folder:`、`file:` | 只要資料夾／只要檔案 |
-
-搜尋結果預設依相關性排序：檔名（不算副檔名）完全相同的最前面，再來是開頭相同、在詞的開頭出現、中間有出現；同一級時路徑淺的、比較新的在前。按欄位標題改依那一欄排序，「排序 › 相關性」換回來。說明頁（F1 或右上角的 ?）的「搜尋」也有這張表。
-
-### 八組主題，自己配色
-
-在設定裡點選主題、深淺色或文字大小，主視窗馬上換成那個樣子，按「取消」就改回去。
-
-預設以米白（淺色）或近黑灰（深色）為底，搭配柔和的陶土橘重點色、大圓角卡片與膠囊形按鈕。另有鼠尾草、海港、薰衣草、玫瑰、琥珀、湖水綠、石墨七組調好的主題，每一組都有淺色與深色。深淺色可以跟隨 Windows，也可以自己固定成淺色或深色。
-
-![八組主題，每一張左半是淺色、右半是深色：陶土、鼠尾草、海港、薰衣草、玫瑰、琥珀、湖水綠、石墨](docs/themes.png)
-
-想要完全自己配色，可以在設定 › 主題與顏色勾選「自訂顏色（進階）」，填重點色與背景色，或按「選色…」用色盤挑。選色視窗會提示這個顏色上的文字用深色還是淺色、對比多少，方向鍵可以一格一格微調（按住 Shift 一次 10 格）。
-
-<p align="center">
-  <img src="docs/settings-theme.png" width="55%" alt="設定的「主題與顏色」頁：深淺色、八組主題與自訂顏色">
-  <img src="docs/color-picker.png" width="43%" alt="選色視窗：色盤、色相條、色碼與 RGB／HSV 欄位，下方是各主題調好的顏色">
-</p>
-
-- 側欄左上角的圖示可以換成自己的圖片，也可以連名稱一起不顯示，讓資料夾樹往上補滿（設定 › 側欄圖示）。
-- 確認、錯誤等訊息都用 Stillfeather 自己的對話方塊，不再有 Windows 的「叮」聲。
-- 換資料夾、切換分頁、選取與懸停都有細緻的淡入淡出。關閉 Windows 的「在 Windows 中顯示動畫」時，一律直接切換。
-- 「檢視 › 文字大小」或 設定 › 文字與語言 可以把檔名、欄位、側欄、分頁、路徑列、篩選籤與對話方塊的字放大到 150%，重開後仍有效。
-- 支援高 DPI，在不同縮放比例的螢幕之間移動也會重新調整。
-- 介面有繁體中文與英文：預設跟隨 Windows 的顯示語言（中文用繁體中文，其他語言用英文），也可以在設定的「**語言**」選擇。換了語言要重新開啟才套用，Stillfeather 會問要不要立即重新開啟（分頁會照原樣開回來）。
-
-### 熟悉，但更順手
-
-- **分頁**：分頁可以拖曳調整順序、移到另一欄，或拖出視窗邊界獨立開窗；拖到另一個 Stillfeather 視窗的分頁列就移過去（獨立視窗的分頁可以拖回主視窗）；Ctrl+Shift+T 重新開啟剛關掉的分頁。最大化時，把分頁往下拖進清單即可獨立開窗；單欄只剩一個分頁時會移動視窗。新視窗成功載入後，原分頁才會關閉。
-- **還原上次的分頁**：下次開啟時，主視窗左右欄的分頁、選取的分頁與雙欄都照上次關閉時的樣子開回來；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。顯示中的分頁馬上讀取，其他的切過去時才讀。從 Win+E 或雙擊資料夾開啟時，要開的位置會開在新分頁（已經開著就切過去）。不想要的話在「設定」取消勾選「還原上次的分頁」。
-- **中鍵開新分頁**：在清單、側欄或路徑列用中鍵點資料夾，就在目前分頁後面開一個新分頁（不切過去，按住 Shift 時切過去）。
-- **麵包屑路徑列**：點任何一層直接前往；點每一層右邊的箭頭，列出那一層的子資料夾，選一個就切換過去（方向鍵、Enter、Esc 也能操作）。按 Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（`..`、子資料夾名稱），或檔案路徑（會開啟所在資料夾並選取那個檔案）。也可以像 Win+R 一樣執行程式、捷徑與指令（`cmd` 會在目前的資料夾開命令提示字元），或輸入 `shell:startup` 這類位置。只想找到檔案、不要執行時按 Shift+Enter：開啟所在資料夾並選取它。
-- **網路位置與 NAS**：在路徑列輸入 `\\電腦名稱` 就列出它分享的資料夾。需要帳號密碼時跳出 Windows 的登入視窗，登入後自動開啟。
-- **每個資料夾記住自己的檢視**：從超大圖示到內容共八種檢視。把某個資料夾換成大圖示，其他資料夾不受影響。圖示類的檢視（超大、大、中圖示、並排與內容）顯示圖片、影片的縮圖，裝了對應的縮圖處理程式時 PDF、PSD 等也有；裡面有相片的資料夾，資料夾圖示裡會露出相片，和檔案總管一樣。
-- **篩選籤**：一鍵只看資料夾、圖片、文件、影音或壓縮檔，每一類都標示數量。
-- **清單佔大部分視窗**：目前資料夾顯示在路徑列最後一段，篩選籤和常用操作同一列，底部只有一行狀態列（項目數，或「已選取 N 個項目」與大小），清單約佔視窗七成。
-- **側欄標籤**：在側欄的空白處按右鍵新增標籤，和「常用位置」「磁碟」同一層，把資料夾拖到標籤上即可釘選；點標題可以收起或展開，按住標題拖曳可以調整順序。在側欄裡直接拖曳資料夾就能換順序、移到其他標籤，或把子資料夾、磁碟釘選到某個標籤裡（只改釘選，不搬資料夾）；拖出側欄就能把資料夾複製或移動到清單、檔案總管、桌面或其他程式；也可以用右鍵移到其他標籤。在標籤上按右鍵可改名或刪除，裡面的資料夾會移回「常用位置」。使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive 預設就釘選在「常用位置」，一樣可以移走或取消釘選。
-- **自訂快速鍵**：「設定 › 快速鍵」依功能分成五頁，點一下命令，再直接按鍵盤上想要的組合就設定好（Esc 取消）。和別的命令衝突時會先問，「還原」改回預設、「不用快速鍵」停用，儲存後立即套用。
-- **完整的右鍵選單**：除了 Stillfeather 自己的命令，也包含已安裝程式加入的項目（在終端中開啟、7-Zip、Git、傳送到…），不必再按「顯示其他選項」。
-- **在這裡開啟 PowerShell 視窗**：在資料夾空白處、資料夾或側欄按右鍵，不必按住 Shift。裝了 PowerShell 7 時用它，否則用 Windows 內建的 PowerShell。
-- **框選與空白處**：和檔案總管一樣，選取的底色只到最後一欄。在項目旁邊或最後一列下面的空白處按住拖曳，拉出方框選取多個項目（按住 Ctrl 反轉、Shift 加入原本的選取）；點一下空白處取消選取。拖放檔案照舊從項目上拖。
-- **拖放規則和檔案總管一樣**：同一個磁碟預設移動、不同磁碟預設複製，按住 Ctrl／Shift／Alt 改成複製、移動或建立捷徑。拖到分頁上停一下，就會切換到那個分頁。
-- **自動更新清單**：其他程式在畫面上的資料夾新增、刪除、改名或修改檔案時，清單和側欄會自己更新，不必按 F5，選取和捲動位置也不會跳掉。正在看的資料夾被改名就跟著到新的名稱，被刪除就回到上一層。
-- **最近使用的檔案**：側欄「常用位置」的第一項，讀 Windows 自己的最近清單，列出任何程式最近開過的檔案（由新到舊，最多 150 個），清單和搜尋結果一樣有「所在位置」欄。
-- **資料夾大小與磁碟空間**：選取一個資料夾時，狀態列在背景算出它的大小與檔案數。側欄每個磁碟下面有一條細的用量條和「剩 45 GB」，剩不到一成時變紅色；沒有選取時狀態列也寫目前磁碟還剩多少。
-- **剪貼簿直接貼成檔案**：剪貼簿裡沒有檔案、但有圖片或文字時，Ctrl+V 存成檔案並直接改名。用 Win+Shift+S 截圖後貼進資料夾就是「螢幕擷取畫面 2026-12-06 160212.png」；一個網址存成網際網路捷徑，其他文字存成 .txt。
-- **移到新資料夾**：選幾個項目按右鍵「移到新資料夾…」，建好資料夾、搬進去，接著直接改名。
-- **說出是哪個程式開著檔案**：刪除、搬移、重新命名時檔案「正在使用中」，Stillfeather 用 Windows 內建的 Restart Manager 找出是哪些程式，勾選要結束的、略過或重試；不用再猜。桌面上刪除時 Windows 跳出的「檔案使用中」，Stillfeather 也會在上面列出是哪些程式（設定裡可以關掉）。
-- **說明頁**：按 F1 或右上角的 ? 開啟獨立的說明視窗，列出目前的快速鍵、搜尋語法、快速預覽、拖放與復原。
-
-### 按錯了也沒關係
-
-Ctrl+Z 可以復原最近 30 個重新命名（批次重新命名一次全部改回來）、移動、刪除與「移到新資料夾」。Delete 先送到資源回收筒，復原時從回收筒搬回原位；原位置已經有同名檔案時，不會覆蓋它。Shift+Delete 是永久刪除，會先確認，無法復原。丟資源回收筒要不要先確認，照 Windows 資源回收筒「內容」裡的「顯示刪除確認對話方塊」。
-
-## 安裝
-
-**系統需求**：Windows 10 或 Windows 11，64 位元（x64）。不需要 .NET、Office 或其他執行環境。Windows 10 的標題列只有系統的深色或淺色（1809 以後才有深色），不會和視窗內容同色；這是 Windows 10 的限制。
-
-1. 到 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下載 `StillfeatherSetup.exe`。安裝程式只有這一個檔案，安裝時不需要網路。
-2. 執行後選擇安裝位置，預設是 `%LOCALAPPDATA%\Programs\Stillfeather`，只裝給目前使用者，不需要系統管理員權限。選到 `C:\Program Files` 這類需要權限的位置時，Windows 會詢問是否允許。
-3. 選擇選項：
-   - **設為預設檔案總管**（預設勾選，見[和 Windows 整合](#和-windows-整合)）
-   - **其他程式開啟或儲存檔案時也用 Stillfeather**（預設不勾；想用的話勾選，之後也可以在設定開啟）
-   - 建立桌面捷徑
-   - 加入開始功能表
-4. 按「安裝」。
-
-已經裝過時會直接覆蓋升級，設定與常用位置都會保留。
-
-> [!NOTE]
-> 如果 Windows 顯示「Windows 已保護您的電腦」，這是 SmartScreen 對下載量還少或沒有數位簽章的程式的提醒。請先確認檔案是從這個專案的 [Releases](https://github.com/Pity0125/Stillfeather/releases) 頁面下載的，再按「其他資訊」→「仍要執行」。
->
-> 少數防毒軟體也可能把還沒有數位簽章的新程式誤判為可疑。每個版本發佈前都會用 [VirusTotal](https://www.virustotal.com) 檢查；遇到誤判歡迎[回報](https://github.com/Pity0125/Stillfeather/issues)。
+<p align="center"><img src="docs/takeover-en.png" width="80%" alt="The Windows integration page in Settings: set as default file manager, intercept Win+E, and use Stillfeather for other programs' file dialogs"></p>
 
 <details>
-<summary><b>命令列安裝（大量部署用）</b></summary>
+<summary><b>Integration details and safety nets</b></summary>
 
-| 參數 | 說明 |
-|---|---|
-| `/S` | 靜默安裝，不顯示畫面（和畫面上的預設一樣會設為預設檔案總管） |
-| `/D=路徑`（放在最後）或 `--dir 路徑` | 安裝位置 |
-| `--no-default-explorer` | 不設為預設檔案總管 |
-| `--file-picker` | 其他程式開啟或儲存檔案時也用 Stillfeather（預設不使用） |
-| `--desktop` | 建立桌面捷徑（靜默安裝預設不建立） |
-| `--no-start-menu` | 不加入開始功能表 |
-| `--launch` | 安裝完成後開啟 Stillfeather |
-
-靜默解除安裝：`"…\Stillfeather\Uninstall.exe" /S`。完整參數見 [DEVELOPMENT.md](DEVELOPMENT.md)。
+- These settings only affect the current user, and you can turn any of them off in Stillfeather's Settings (F12).
+- Windows 11 updates rolling out since October 2026 make Win+E open File Explorer directly (double-clicking folders isn't affected). So there's also **Intercept Win+E and open Stillfeather** (on by default): a small windowless background helper catches Win+E. It only checks whether E is pressed together with the Windows key and never records or sends any keystrokes. When a window running as administrator is in front, Win+E still opens File Explorer. Some antivirus software may treat the interception as suspicious; untick it if you'd rather not.
+- Open and Save dialogs: programs running as administrator, 32-bit programs, and dialogs with their own extra options (an encoding drop-down, say) get the standard Windows dialog, and **Use Windows dialog** in the top-right corner switches back at any time. This feature loads a Stillfeather component into other programs; if one misbehaves when opening files, untick it.
+- Safety nets: if Stillfeather fails to start three times within a minute, it hands folders back to File Explorer and still opens what you asked for. If it's open but not responding, File Explorer opens the location instead.
+- If it won't open at all, or its folder was deleted without uninstalling: download `RestoreExplorer.cmd` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) and double-click it. It only puts the current user's settings back; your files are never touched.
 
 </details>
 
-## 和 Windows 整合
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-以下設定都只修改目前使用者，不影響這台電腦的其他使用者，隨時可以在 Stillfeather 的「設定」（F12）關閉。
+<a name="in-use"></a>
 
-### 設為預設檔案總管
+## 02　See who has your file open
 
-設為預設後，**Win+E** 以及在桌面或其他程式裡雙擊資料夾、磁碟，都會用 Stillfeather 開啟。Stillfeather 已經開著時，會開在新分頁；那個資料夾已經開在某個分頁時，直接切到那個分頁，不會多開一個一樣的。瀏覽器下載清單的「在資料夾中顯示」與其他程式的「開啟所在資料夾」也會用 Stillfeather 開啟，並選取那個檔案。
+When a delete, move or rename hits a file that's in use, File Explorer often just says it's "open in another program" and leaves you to guess. Stillfeather tells you **which program**, checking every file inside a folder too:
 
-- 在設定取消勾選，立即改回 Windows 檔案總管。
-- Windows 原本的「開啟」仍保留在右鍵選單裡。
-- 關掉後會記住，不會再自動開回來。之後改用別的檔案管理程式時，Stillfeather 也不會搶回來。
+- One program: **Switch to** takes you there; close the file and press **Try again**
+- Several programs: tick the ones to close, or press **Skip** to leave those files and handle the rest
+- As your default file manager, it also names the program on top of Windows' own "File In Use" box when you delete from the desktop
 
-### 新版 Windows 11 的 Win+E
+![Deleting an estimate that's open in Excel: the dialog names Microsoft Excel; switching there, closing the file and pressing Try again deletes it, and Ctrl+Z brings it back](docs/inuse-en.gif)
 
-2026 年 10 月起陸續推出的 Windows 11 更新，讓 Win+E 直接開 Windows 檔案總管，不看預設檔案總管的設定（雙擊資料夾不受影響）。所以設定裡另有「**攔截 Win+E 按鍵，改開 Stillfeather**」，預設開啟：
+<p align="center"><img src="docs/inuse-en.png" width="80%" alt="The dialog when two files are open in Word and Excel, with a checkbox for each program to close"></p>
 
-- 開著時，Stillfeather 會在背景執行一個沒有視窗的小程式（登入時自動啟動），接住 Win+E 改開 Stillfeather。它只看 E 鍵是不是和 Win 鍵一起按，其他按鍵直接放行，不記錄、也不傳送任何按鍵。
-- 不想要背景程式的話取消勾選，Win+E 就照 Windows 的行為。
-- 以系統管理員身分執行的視窗在最前面時，Win+E 仍會開 Windows 檔案總管。
-- 有些防毒軟體可能會把攔截按鍵當成可疑行為。
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-### 用 Stillfeather 選擇要開啟、上傳或儲存的檔案
+<a name="dual-pane"></a>
 
-「**其他程式開啟或儲存檔案時也用 Stillfeather**」預設關閉，在設定勾選就會開啟。開啟後，網頁上傳檔案、各種程式的「開啟舊檔」「另存新檔」與「選擇資料夾」，都會跳出 Stillfeather 的精簡視窗：
+## 03　Two panes
 
-- 只保留選檔需要的部分：上一頁／下一頁／上一層、路徑列、重新整理、搜尋、新增資料夾、排序與檢視、左側資料夾樹、檔案清單，以及底部的檔名欄、檔案類型與確定／取消。一樣可以懸停預覽、拖放、按右鍵。
-- 雙擊資料夾進去，雙擊檔案（或選好按「開啟」）就交給那個程式；可以多選的程式就能一次選多個。檔名欄可以直接打名稱、路徑，或 `*.png` 這種篩選。
-- 另存新檔時檔名欄一開始就選好主檔名，直接打字就換掉；存檔時自動補上副檔名（換檔案類型時跟著換），檔案已經存在時會先問要不要取代。名稱加引號（`"README"`）或結尾打一個點（`README.`）就不加副檔名。
-- 每個程式會記住上次用的資料夾。
-- 右上角的「使用 Windows 視窗」隨時可以改回 Windows 原本的視窗。以系統管理員身分執行的程式、32 位元程式，以及找不到 Stillfeather 時，都會直接用 Windows 的視窗，所以永遠選得到檔案。
-- 程式在開檔或存檔視窗裡加了自己的選項（例如「編碼」下拉選單、「以唯讀開啟」），或存檔時要填檔案內容（作者、標籤）時，會照常用 Windows 的視窗，那些選項才不會不見。
-- 這個功能會在其他程式裡載入 Stillfeather 的元件。某個程式開檔時出現異常的話，取消勾選即可改回，並歡迎回報是哪個程式。
-- 已經開著的程式，可能要重新開啟後才會套用。
+Press **Ctrl+\\** to split the window. Each pane has its own tabs and back/forward history. Drag files straight across, or use **Copy to the other pane** on the toolbar; if you move the wrong thing, **Ctrl+Z** puts it back.
 
-### 如果資料夾打不開
+![Two panes with different folders: dragging a photo from the right pane to the left, then pressing Ctrl+Z to move it back](docs/dual-en.gif)
 
-- Stillfeather 在一分鐘內連續三次沒能正常開啟時，會自動改回 Windows 檔案總管（預設檔案總管、Win+E、開啟檔案視窗都改回 Windows 的），用 Windows 檔案總管開啟你要開的位置，並說明怎麼回報。問題排除後，在設定重新勾選即可。
-- 已經開著的 Stillfeather 沒有回應（例如卡在其他程式的右鍵選單擴充）時，雙擊資料夾或按 Win+E 會改用 Windows 檔案總管開啟你要開的位置。
-- Stillfeather 完全打不開，或安裝資料夾被直接刪掉而沒有解除安裝時：從 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下載 `RestoreExplorer.cmd`，雙擊執行。它只修改目前使用者的設定，會結束 Stillfeather、把開啟資料夾與 Win+E 改回 Windows 檔案總管、開啟檔案視窗改回 Windows 原本的，不會動到你的檔案。
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-## 快捷鍵
+<a name="preview"></a>
 
-以下列出預設按法。按 `F1` 或點右上角的 `?` 可在獨立視窗查看目前的按鍵綁定；搜尋中按 `F1` 會直接開啟語法表。`Ctrl+C` 複製整頁，`Esc` 關閉說明。
+## 04　Look without opening
 
-| 按鍵 | 功能 |
+Rest the pointer on a file and a preview appears beside it. **Hold Space** to enlarge it, release to close (use the arrow keys to move to the next item while holding). Tap Space and it stays open.
+
+![Hovering over a Word document, a slide deck, a PDF and photos to preview them, then holding Space to enlarge a photo](docs/preview-en.gif)
+
+| Type | What you see |
 |---|---|
-| Ctrl+T、Ctrl+N | 新增分頁 |
-| Ctrl+W、用中鍵點分頁 | 關閉分頁 |
-| Ctrl+Tab、Ctrl+Shift+Tab、Ctrl+PgUp／PgDn | 切換分頁 |
-| Ctrl+1～8、Ctrl+9 | 跳到第 1～8 個分頁、最後一個分頁 |
-| Ctrl+Shift+T | 重新開啟剛關掉的分頁 |
-| Ctrl+Shift+PgUp／PgDn、拖曳分頁 | 調整分頁順序 |
-| Ctrl+\\ | 切換單欄／雙欄 |
-| Ctrl+E、Alt+D | 編輯路徑 |
-| Ctrl+F | 搜尋 |
-| 搜尋框按 ↓ | 最近搜尋 |
-| 用中鍵點資料夾 | 在新分頁開啟 |
-| Alt+←／→／↑、Backspace | 上一頁／下一頁／上一層 |
-| F5 | 重新整理 |
-| F2 | 重新命名（選多個時是批次重新命名） |
-| Delete、Ctrl+D | 刪除到資源回收筒 |
-| Shift+Delete | 永久刪除（會先確認） |
-| Ctrl+C／X／V | 複製／剪下／貼上 |
-| Ctrl+Z | 復原 |
-| Ctrl+Shift+C | 複製路徑 |
-| Ctrl+Shift+N | 新增資料夾 |
-| Alt+Enter | 內容 |
-| 按住空白鍵 | 放大預覽，放開就關閉（按住時方向鍵換項目） |
-| Ctrl+Shift+1～8 | 切換檢視（記在目前的資料夾） |
-| F12、Ctrl+, | 設定 |
-| F1 | 說明頁（快速鍵一覽、搜尋語法、快速預覽、拖放與復原） |
-| 在清單或側欄直接打字 | 跳到名稱開頭相符的項目 |
+| Word, Excel, PowerPoint, OpenDocument | Paragraphs, tables and slides, **without Office installed** |
+| PDF | The first page and the page count |
+| Text and code | Line numbers, syntax highlighting for 20+ languages (UTF-8, UTF-16, Big5) |
+| Images and video | A large picture; videos show resolution and length |
 
-## 更新
+Office documents are read for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, set them to Space only in Settings, or turn them off.
 
-Stillfeather 會在背景檢查有沒有新版（最多每 20 小時一次）。有新版時會顯示新版本、下載大小與更新說明，你可以選擇「更新」「略過這個版本」或「稍後」。
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-- 發佈資訊（`update.json`）必須有 Stillfeather 的簽章才會被接受：簽章用的私鑰離線保存，不在 GitHub 上，所以即使 GitHub 帳號被盜，也做不出能讓 Stillfeather 更新的假版本。
-- 下載的安裝程式必須和發佈資訊裡的大小與 SHA-256 完全相符才會執行；目前的版本有數位簽章時，新版也必須有有效的簽章。
-- 更新後會保留原本的捷徑與預設檔案總管設定，並自動重新開啟；第一次開啟時跳出「已更新到 …」視窗，說明這次更新了什麼（依介面語言顯示中文或英文）。
-- 不想收到提醒的話，在 設定 › 關於與更新 取消勾選「啟動時提醒更新」。上面的「檢查更新」可以隨時手動檢查，找到新版本時按鈕會變成「立即更新」，按一下就開始更新。
+<a name="rename"></a>
 
-## 解除安裝
+## 05　Batch rename
 
-在 Windows 的「設定 › 應用程式 › 已安裝的應用程式」找到 Stillfeather，按「解除安裝」。它會：
+Select several files and press **F2**: find and replace, add numbers (before or after the name, with your own start, digits and separator), and see every name before and after, with duplicates flagged. One **Ctrl+Z** undoes the whole batch.
 
-- 把預設檔案總管改回 Windows 檔案總管（或安裝前的設定），把開啟檔案視窗改回 Windows 原本的，並停止背景攔截 Win+E
-- 移除程式與捷徑，以及 Stillfeather 的設定、記錄與暫存檔
+![Selecting ten photos, pressing F2, giving them a new numbered name, checking the list, renaming them all, then undoing with Ctrl+Z](docs/rename-en.gif)
 
-**你的檔案不會受到任何影響。**
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-安裝資料夾已經被刪掉、沒辦法從設定解除安裝時，見[如果資料夾打不開](#如果資料夾打不開)的 `RestoreExplorer.cmd`。
+<a name="jump"></a>
 
-## 隱私
+## 06　Type and you're there
 
-- Stillfeather 不收集、也不上傳任何使用資料。平常唯一的連線是向 GitHub 檢查更新，可以在設定關閉。
-- 只有在 設定 › 意見回報 按「送出」時，才會把你寫的內容連同 Stillfeather 版本、Windows 版本與介面語言，透過 FormSubmit 服務寄給開發者；不需要、也不會附上你的 email、帳號、電腦名稱、檔案或資料夾名稱。
-- 設定與記錄都存放在你的電腦上：`%LOCALAPPDATA%\Stillfeather`。
+- **Filter as you type**: the list shrinks to the matching names as you type in the search box. Press Enter to search the chosen scope (this folder, its subfolders, or the whole PC); results appear as they're found.
+- **Quick go, Ctrl+P**: type a few letters to jump to a folder you visited recently or pinned (Ctrl+Enter opens it in a new tab).
 
-## 回報問題
+![Filtering the list by typing in the search box, then pressing Ctrl+P and typing a few letters to jump to another folder](docs/quick-en.gif)
 
-最簡單的方式是 設定 › 意見回報：寫下遇到的問題或想要的功能，按「送出」就直接寄給開發者，不用填 email（Ctrl+Enter 也能送出）。送出後可以直接關掉設定視窗，會在背景繼續傳送，寄好時狀態列會告訴你。這是最好的回報方式；萬一擔心沒寄到，同一頁右下角的「到 GitHub 回報」會開啟 GitHub 的回報頁面，寫好的內容也會先複製起來。
+<details>
+<summary><b>Search syntax</b> (full-width colons work too)</summary>
 
-也歡迎到 [Issues](https://github.com/Pity0125/Stillfeather/issues) 回報。請描述發生了什麼、怎麼重現，並附上 Stillfeather 的版本（在「設定 › 應用程式 › 已安裝的應用程式」可以看到）。
+| Syntax | Meaning |
+|---|---|
+| `report 2025` | Names containing all of these words, in any order |
+| `"annual report"` | The exact phrase |
+| `-draft` | Exclude names containing the word |
+| `*.pdf` | Wildcards match the whole name: `*` is any text, `?` is one character |
+| `ext:pdf;docx` | By extension |
+| `size:>100mb`, `size:1mb..10mb` | By size (also `<`, `>=`, `<=`; `size:empty` for empty files) |
+| `dm:today`, `dm:7d`, `dm:2026-11-01..2026-11-20` | By date modified (`yesterday`, `thisweek`, `thismonth`, `thisyear`, `2w`) |
+| `taken:2024-07`, `taken:thisyear` | By the date photos and videos were taken |
+| `folder:`, `file:` | Folders only / files only |
 
-如果程式意外關閉，`%LOCALAPPDATA%\Stillfeather\logs` 裡的 `trace.log` 與 `crash.log` 能幫助找出原因（連續當掉而自動改回 Windows 檔案總管時，是 `trace-before-rescue.log` 與 `crash-before-rescue.log`）。記錄檔可能包含資料夾路徑，附上之前可以先看過一遍。
+Switch the scope with the button inside the search box. Results are sorted by relevance; press ↓ in the box for your last 10 searches.
 
-## 從原始碼建置
+</details>
 
-Stillfeather 沒有任何第三方依賴。在 Windows 上：
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-- 雙擊 `Launch.cmd`：建置並啟動（電腦沒有 Rust 時會詢問是否自動安裝）。
-- 雙擊 `BuildSetup.cmd`：產生安裝程式 `dist\StillfeatherSetup.exe`。
-- 在 PowerShell 執行 `.\test.ps1`：跑全部測試。
+<a name="paste"></a>
 
-建置細節、測試、專案結構與發佈新版本的步驟，請見 [DEVELOPMENT.md](DEVELOPMENT.md)。各版本的變更見 [CHANGELOG.md](CHANGELOG.md)。
+## 07　Paste the clipboard as a file
 
-## 授權
+A fresh screenshot, a picture copied from a web page, a bit of text or a link: press **Ctrl+V** in a folder and it's saved as a file, ready to rename. No need to open Paint or Notepad first.
 
-Stillfeather 以 [GNU General Public License v3.0](LICENSE)（或之後的版本）授權：可以自由使用、修改與散布；散布修改過的版本時，也必須以同樣的授權公開原始碼。
+| On the clipboard | Saved as |
+|---|---|
+| A picture | `Screenshot 2026-12-06 160212.png` |
+| A single web address | An internet shortcut (such as `youtube.com.url`) you can double-click |
+| Other text | A `.txt` file |
+
+![Pressing Ctrl+V to save a screenshot on the clipboard as an image file, then renaming it](docs/paste-en.gif)
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="more"></a>
+
+## 08　Small time-savers
+
+- **Folder sizes**: select a folder and the status bar shows its size and file count
+- **The full right-click menu**: 7-Zip, Git, Send to… are right there, without "Show more options"
+- **Move to new folder**: select some files, right-click, and they're moved into a new folder you name right away
+- **Filter chips**: show only folders, images, documents, media or archives in one click, with a count for each
+- **Back where you left off**: both panes, their tabs and the selected tab come back next time
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="personalize"></a>
+
+## 09　Make it yours
+
+Put your own logo in the corner, pick the colors you like, and size text and buttons to suit your eyes.
+
+### Your own sidebar logo
+
+The top-left corner starts with a feather and the name "Stillfeather". Swap in your company logo, a seal or any picture you like (Settings › Sidebar logo).
+
+![In Settings › Sidebar logo, choosing a picture, hiding the "Stillfeather" name, then adjusting size and position](docs/logo-en.gif)
+
+- PNG, JPG, BMP, GIF, ICO and other common pictures work; a PNG with a transparent background looks best
+- Hide the name to give the picture the full width; nudge its size and position and watch the main window change
+- A resized copy is stored, so moving the original is fine, and the feather is one click away
+- Don't want that corner at all? Turn it off and the folder tree moves up
+
+### Eight themes, or your own colors
+
+An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows. Mix your own with **Custom colors**; a note tells you whether text stays readable.
+
+![The eight themes, each tile split into light on the left and dark on the right: Clay, Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite](docs/themes-en.png)
+
+### Sizes, keys and language
+
+- Text, toolbar icons and right-click menus each have their own size setting
+- Every command can have the keys you like
+- Add sidebar sections such as "Current" or "Done" and drop folders into them
+- The interface comes in English, Traditional Chinese and Simplified Chinese
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="performance"></a>
+
+## 10　Performance
+
+Written in Rust straight on the Windows API, with no third-party libraries, and no .NET or other runtime to install. When there's nothing to do, it does nothing.
+
+**Opening and browsing**
+
+| What | Measured |
+|---|---|
+| Launch to window on screen | 0.13 s |
+| Launch to start folder listed | 0.2 s |
+| Open System32 (4,725 items) | 0.03 s |
+| Open WinSxS (32,087 items) | 0.06 s |
+| Read a folder of 100,000 files | 0.16 s |
+| Sort 100,000 items by name | 0.06 s |
+
+**Searching file names (with subfolders)**
+
+| Where | First time | After that |
+|---|---|---|
+| User folder (about 160,000 items) | 1.2 s | 0.2 s |
+| Windows folder (about 280,000 items) | 3.7 s | 0.7 s |
+
+The first results show up within 0.1–0.16 s, more arrive as they're found, and you can cancel at any time.
+
+**Quick preview**
+
+| File | First time | Again |
+|---|---|---|
+| 1 MB of code | 0.07 s | 0.001 s |
+| 1920×1080 image | 0.16 s | 0.001 s |
+| First page of a PDF | 0.8 s | 0.001 s |
+
+**Resources**
+
+| What | Measured |
+|---|---|
+| CPU over 30 s idle | 0–0.05 % |
+| Memory right after launch | 26 MB, of which 6 MB private |
+| Memory after opening big folders | 40 MB, of which 14 MB private |
+| Closing the window to process exit | 0.07 s |
+| Main program size | 3.1 MB |
+
+<sub>Measured on an Intel Core Ultra 5 245KF, 32 GB RAM, NVMe SSD, Windows 11 Home (build 26200), 2026-12-23. Other hardware, disk caching, antivirus and file contents will change the numbers. Most of them can be measured again on your PC with `perf.ps1` from this repository.</sub>
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="install"></a>
+
+## Install
+
+**Requirements**: Windows 10 or Windows 11, 64-bit (x64). No .NET, Office or other runtime needed.
+
+1. Download `StillfeatherSetup.exe` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest). It's a single file and needs no network to install.
+2. Run it and choose a location. The default is `%LOCALAPPDATA%\Programs\Stillfeather`, for the current user only, with no administrator rights needed.
+3. Tick what you want (default file manager, Open and Save dialogs, desktop shortcut, Start menu) and click **Install**. To try it without replacing File Explorer, untick **Set as default file manager**.
+
+Installing over an existing copy upgrades it and keeps your settings and pinned folders. On Windows 10 the title bar follows the system's light or dark color, so it won't exactly match the window.
+
+> [!NOTE]
+> If Windows shows "Windows protected your PC", that's SmartScreen warning about a program that is new or not code-signed. First make sure you downloaded the file from this project's [Releases](https://github.com/Pity0125/Stillfeather/releases) page, then click "More info" → "Run anyway".
+>
+> A few antivirus products may also flag new programs that aren't code-signed yet. Every release is checked on [VirusTotal](https://www.virustotal.com) before it's published; if you run into a false positive, please [report it](https://github.com/Pity0125/Stillfeather/issues).
+
+<details>
+<summary><b>Command-line install (for deployment)</b></summary>
+
+| Option | Description |
+|---|---|
+| `/S` | Silent install, no UI (sets Stillfeather as the default file manager, same as the UI default) |
+| `/D=path` (must be last) or `--dir path` | Install location |
+| `--no-default-explorer` | Don't set as the default file manager |
+| `--file-picker` | Use Stillfeather for other programs' file dialogs (off by default) |
+| `--desktop` | Create a desktop shortcut (not created by default in silent installs) |
+| `--no-start-menu` | Don't add to the Start menu |
+| `--launch` | Open Stillfeather when the install finishes |
+
+Silent uninstall: `"…\Stillfeather\Uninstall.exe" /S`. See [DEVELOPMENT.md](DEVELOPMENT.md) (in Chinese) for every option.
+
+</details>
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="shortcuts"></a>
+
+## Keyboard shortcuts
+
+Press `F1` or click `?` at the top right to see your current keys (during a search, `F1` opens the syntax guide). These are the defaults; you can change them in Settings.
+
+<details>
+<summary><b>Show all shortcuts</b></summary>
+
+| Keys | Action |
+|---|---|
+| Ctrl+T, Ctrl+N | New tab |
+| Ctrl+W, middle-click a tab | Close tab |
+| Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PgUp / PgDn | Switch tabs |
+| Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
+| Ctrl+Shift+T | Reopen the tab you just closed |
+| Ctrl+Shift+PgUp / PgDn, drag a tab | Reorder tabs |
+| Ctrl+\\ | Toggle single/dual pane |
+| Ctrl+E, Alt+D | Edit path |
+| Ctrl+P | Quick go to a recent or pinned folder |
+| Ctrl+F | Search |
+| Typing / Enter in the search box | Filter the list / search |
+| ↓ in the search box | Recent searches |
+| Middle-click a folder | Open in a new tab |
+| Alt+← / → / ↑, Backspace | Back / forward / up |
+| F5 | Refresh |
+| F2 | Rename (batch rename when several are selected) |
+| Tab / Shift+Tab while renaming | Rename the next / previous item |
+| Delete, Ctrl+D | Delete to Recycle Bin |
+| Shift+Delete | Delete permanently (asks first) |
+| Ctrl+C / X / V | Copy / cut / paste |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+C | Copy path |
+| Ctrl+Shift+N | New folder |
+| Alt+Enter | Properties |
+| Hold Space | Enlarged preview, release to close (arrow keys change items while held) |
+| Tap Space | Enlarged preview that stays open; press again or Esc to close |
+| Ctrl+Shift+1–8 | Switch view (remembered for the current folder) |
+| F12, Ctrl+, | Settings |
+| F1 | Help |
+| Right-click Back / Forward | Folders you've been to |
+| Type in the list or sidebar | Jump to the first item whose name starts with what you typed |
+
+</details>
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="update"></a>
+
+## Updates and uninstall
+
+Stillfeather checks for new versions in the background (at most once every 20 hours) and shows what changed, with **Update**, **Skip this version** or **Later**. You can turn the reminders off under Settings › About & updates.
+
+- A release is only accepted if it carries Stillfeather's signature, made with a key that's kept offline rather than on GitHub, and a downloaded installer only runs if its size and SHA-256 match exactly.
+- To uninstall, go to Windows **Settings › Apps › Installed apps** and find Stillfeather. It restores your File Explorer settings and removes the program, shortcuts and its own settings and logs. **Your files are never touched.**
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="privacy"></a>
+
+## Privacy and feedback
+
+- No usage data is collected or uploaded. The only regular connection is the update check against GitHub, which you can turn off.
+- Only when you press **Send** under Settings › Feedback is your note sent to the developer through the FormSubmit service, with the Stillfeather version, Windows version and interface language. Your email address isn't needed or sent, nor are your account, computer name, files or folder names.
+- Settings and logs stay on your PC in `%LOCALAPPDATA%\Stillfeather`.
+
+The easiest way to report a problem or ask for a feature is Settings › Feedback: write it and press **Send** (or Ctrl+Enter). If you're worried it didn't arrive, **Report on GitHub** on the same page opens [Issues](https://github.com/Pity0125/Stillfeather/issues) and copies what you wrote first.
+
+If Stillfeather closes unexpectedly, `trace.log` and `crash.log` in `%LOCALAPPDATA%\Stillfeather\logs` help find the cause (after an automatic switch back to File Explorer, they're `trace-before-rescue.log` and `crash-before-rescue.log`). Logs may contain folder paths, so look them over before attaching them.
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="build"></a>
+
+## Building and license
+
+On Windows, double-click `Launch.cmd` to build and run (it offers to install Rust if it's missing), `BuildSetup.cmd` to make the installer, or run `.\test.ps1` in PowerShell for all tests. Details are in [DEVELOPMENT.md](DEVELOPMENT.md) and changes in [CHANGELOG.md](CHANGELOG.md) (both in Chinese).
+
+Stillfeather is licensed under the [GNU General Public License v3.0](LICENSE) or later: you're free to use, modify and share it, and if you distribute a modified version you must publish its source under the same license.
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>

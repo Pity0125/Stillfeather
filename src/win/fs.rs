@@ -205,7 +205,7 @@ impl Finder {
 
     fn entry(&self, dir: &Arc<str>) -> Entry {
         let a = self.attrs();
-        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), media: None }
+        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None }
     }
 }
 
@@ -278,7 +278,7 @@ pub fn list_shares(server: &str, show_hidden: bool, sort_col: usize, desc: bool,
                 }
                 let name = unsafe { from_wide_ptr(it.shi1_netname) };
                 if !name.is_empty() {
-                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, media: None });
+                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None });
                 }
             }
             unsafe {
@@ -415,7 +415,7 @@ fn skip_in_computer_scope(dir: &str, name: &str) -> bool {
     if at_root {
         return name.eq_ignore_ascii_case("$Recycle.Bin") || name.eq_ignore_ascii_case("System Volume Information") || name.eq_ignore_ascii_case("$WinREAgent");
     }
-    name.eq_ignore_ascii_case("WinSxS") && dir.len() == 10 && dir[3..].eq_ignore_ascii_case("Windows")
+    name.eq_ignore_ascii_case("WinSxS") && dir.len() == 10 && dir.get(3..).is_some_and(|d| d.eq_ignore_ascii_case("Windows"))
 }
 
 /// 等待列舉的資料夾（多個執行緒共用）
@@ -873,6 +873,26 @@ pub fn reparse_in_ancestors(path: &str, leaf_may_be_missing: bool) -> Result<Opt
 #[cfg_attr(windows, link(name = "kernel32", kind = "raw-dylib"))]
 extern "system" {
     fn GetDiskFreeSpaceExW(dir: *const u16, available: *mut u64, total: *mut u64, total_free: *mut u64) -> BOOL;
+}
+
+/// 磁碟區名稱（沒有設定時是空字串）；讀不到（沒放光碟、網路斷線）回傳 None。可能要等磁碟或網路，在背景呼叫
+pub fn volume_label(root: &str) -> Option<String> {
+    let w = wide(root);
+    let mut name = [0u16; 261];
+    let ok = unsafe { GetVolumeInformationW(w.as_ptr(), name.as_mut_ptr(), name.len() as u32, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0) } != 0;
+    ok.then(|| from_wide(&name))
+}
+
+/// 磁碟代號的種類（不讀磁碟，很快）
+pub fn drive_kind(root: &str) -> paths::DriveKind {
+    let w = wide(root);
+    match unsafe { GetDriveTypeW(w.as_ptr()) } {
+        DRIVE_REMOVABLE => paths::DriveKind::Removable,
+        DRIVE_CDROM => paths::DriveKind::Optical,
+        DRIVE_REMOTE => paths::DriveKind::Network,
+        DRIVE_RAMDISK => paths::DriveKind::RamDisk,
+        _ => paths::DriveKind::Fixed,
+    }
 }
 
 /// 磁碟的剩餘空間與總容量（剩餘是目前使用者可以用的，同檔案總管；有配額時可能比實際剩的少）。

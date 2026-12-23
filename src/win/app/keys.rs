@@ -76,11 +76,26 @@ impl App {
         if let Some(handled) = self.picker_key(vk, ctrl, shift, alt, focus) {
             return handled;
         }
+        // 改名中按 Tab（Shift+Tab 上一個）：存起來接著改下一個，同檔案總管
+        if matches!(vk, VK_TAB | VK_RETURN) && !ctrl && !alt && focus != 0 {
+            let editing = [Side::Left, Side::Right].into_iter().find(|s| send(self.lists[s.index()], LVM_GETEDITCONTROL, 0, 0) == focus);
+            if let Some(side) = editing {
+                if vk == VK_TAB {
+                    self.rename_step(side, shift);
+                    return true;
+                }
+                self.rename_enter = true; // Enter 本身照舊交給編輯框
+            }
+        }
         if !in_edit && focus != 0 && class_name(focus).eq_ignore_ascii_case("Edit") {
             return false; // 清單的就地重新命名
         }
         // 按鍵（空白鍵與 Shift／Ctrl／Alt／Windows 鍵除外）關掉懸停的預覽，滑鼠移到別的項目前不再出現
         let modifier = matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+        // 記下空白鍵按下的時間（放開時分辨輕點，見 space_tapped）
+        if vk == VK_SPACE && msg.lParam & (1 << 30) == 0 {
+            self.space_down_at = msg.time;
+        }
         if vk != VK_SPACE && !modifier {
             let hovering = preview::mode(&self.preview) == Some(preview::Mode::Hover);
             self.cancel_hover();
@@ -124,6 +139,10 @@ impl App {
         // 搜尋框按 ↓（或 Alt+↓）：最近搜尋
         if focus == self.query && vk == VK_DOWN && !ctrl && !shift {
             self.recent_search_menu();
+            return true;
+        }
+        // 路徑列的建議清單開著時：↑↓ 選、Tab 補上、Enter 前往、Esc 收起
+        if focus == self.address && self.suggest_key(vk, ctrl, shift, alt) {
             return true;
         }
         // 快速鍵表（feather_core::keymap）：分頁、雙欄、檢視、導覽、剪貼簿、刪除等。說明的快速鍵一覽也從同一張表產生。
@@ -245,6 +264,7 @@ impl App {
             }
             // 舊的 Ctrl+Shift+D：保留一兩個版本，只提示新的按鍵（不會落到清單的 Ctrl+D 刪除）
             Cmd::OldDualShortcut => self.set_footer(tr!("切換雙欄改成 Ctrl+\\", "Single/dual pane is now Ctrl+\\").into()),
+            Cmd::QuickGo => self.open_quick_go(),
             Cmd::OldPathShortcut => self.set_footer(tr!("輸入路徑改成 Ctrl+E（Alt+D 也可以）", "Editing the path is now Ctrl+E (or Alt+D)").into()),
             Cmd::View(d) => {
                 if let Some(mode) = feather_core::view::ViewMode::from_digit(d) {
@@ -257,6 +277,7 @@ impl App {
             Cmd::Refresh => {
                 let id = self.active_tab_id();
                 self.refresh_tab(id);
+                self.refresh_drive_space(true);
             }
             Cmd::Back => self.go_back(),
             Cmd::Forward => self.go_forward(),
@@ -353,6 +374,9 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
         // 先處理焦點，點擊本身照常交給目標視窗
         if let Some(a) = app_opt() {
             a.blur_inputs_on_click(msg.hwnd);
+            if msg.message == WM_RBUTTONDOWN {
+                a.swallow_context_menu = false;
+            }
         }
         return false;
     }
@@ -383,6 +407,10 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
                 vk = unsafe { ImmGetVirtualKey(msg.hwnd) };
             }
             if vk == VK_SPACE {
+                // 輕點：滑鼠停著的項目的預覽留著
+                if a.space_tapped(msg.time) && preview::mode(&a.preview) == Some(preview::Mode::Hover) {
+                    a.pin_preview();
+                }
                 a.close_space_gate();
                 return true;
             }
@@ -394,7 +422,12 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
             }
             if vk == VK_SPACE {
                 crate::win::crashlog::crumb("按鍵：空白鍵放開");
-                a.hide_preview();
+                // 輕點就留著（同右鍵選單開的預覽），按住的放開就關
+                if a.space_tapped(msg.time) {
+                    a.pin_preview();
+                } else {
+                    a.hide_preview();
+                }
                 return true;
             }
         }

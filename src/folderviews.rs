@@ -1,14 +1,18 @@
-//! 每個資料夾各自的檢視模式（Rust 版專用，存在設定檔旁的 `folder-views.json`）。
+//! 每個資料夾各自的檢視模式與排序（Rust 版專用，存在設定檔旁的 `folder-views.json`）。
 //!
-//! - 只記錄和預設檢視不同的資料夾；改回預設就移除。
+//! - 檢視與排序分開記，只記和該資料夾預設不同的部分；兩項都改回預設就移除整筆。
 //! - 路徑不分大小寫，結尾的反斜線不算（`C:\` 這種根目錄除外）。
-//! - 最多記住 [`MAX_FOLDERS`] 個，超過時移除最久沒有改過的。
-//! - 搜尋結果用 [`SEARCH_KEY`] 另外記一份。
+//! - 最多記住 [`MAX_FOLDERS`] 個資料夾，超過時移除最久沒有改過的。
+//! - 搜尋結果的檢視用 [`SEARCH_KEY`] 另外記一份（搜尋結果的排序不記）。
 //! - 副檔名、隱藏項目等顯示選項是整體設定，不在這裡。
 
 use crate::json::{self, Value};
+use crate::sorting;
 use crate::view::ViewMode;
 use std::collections::HashMap;
+
+/// 排序：欄位（`sorting::COL_*`）與是否遞減
+pub type Sort = (usize, bool);
 
 pub const MAX_FOLDERS: usize = 5_000;
 /// 搜尋結果的檢視
@@ -16,10 +20,20 @@ pub const SEARCH_KEY: &str = "::search";
 /// 檔案大小上限（讀取時）
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq)]
+struct Record {
+    /// 原本的路徑
+    path: String,
+    view: Option<ViewMode>,
+    sort: Option<Sort>,
+    /// 最後修改的順序
+    n: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FolderViews {
-    /// 鍵（小寫）→（原本的路徑、檢視、最後修改的順序）
-    map: HashMap<String, (String, ViewMode, u64)>,
+    /// 鍵（小寫）→ 記錄
+    map: HashMap<String, Record>,
     counter: u64,
 }
 
@@ -40,30 +54,69 @@ impl FolderViews {
         self.map.is_empty()
     }
 
+    /// 記住檢視（不是只記排序）的資料夾有幾個
+    pub fn view_count(&self) -> usize {
+        self.map.values().filter(|r| r.view.is_some()).count()
+    }
+
     /// 這個資料夾記住的檢視；沒有記錄時回傳 None（用預設）。
     pub fn get(&self, path: &str) -> Option<ViewMode> {
         if path.trim().is_empty() {
             return None;
         }
-        self.map.get(&key(path)).map(|(_, m, _)| *m)
+        self.map.get(&key(path)).and_then(|r| r.view)
     }
 
-    /// 記下資料夾的檢視；和預設相同就移除記錄。回傳內容是否有變。
+    /// 這個資料夾記住的排序；沒有記錄時回傳 None（用預設）。
+    pub fn sort(&self, path: &str) -> Option<Sort> {
+        if path.trim().is_empty() {
+            return None;
+        }
+        self.map.get(&key(path)).and_then(|r| r.sort)
+    }
+
+    /// 記下資料夾的檢視；和預設相同就不記。回傳內容是否有變。
     pub fn set(&mut self, path: &str, mode: ViewMode, default: ViewMode) -> bool {
+        let view = (mode != default).then_some(mode);
+        self.update(path, |r| r.view = view)
+    }
+
+    /// 記下資料夾的排序；和預設相同、或是不能記的欄位（相關性）就不記。回傳內容是否有變。
+    pub fn set_sort(&mut self, path: &str, sort: Sort, default: Sort) -> bool {
+        if sorting::column_key(sort.0).is_none() {
+            return false;
+        }
+        let sort = (sort != default).then_some(sort);
+        self.update(path, |r| r.sort = sort)
+    }
+
+    /// 改一筆記錄：兩項都沒有了就移除整筆
+    fn update(&mut self, path: &str, change: impl FnOnce(&mut Record)) -> bool {
         if path.trim().is_empty() {
             return false;
         }
         let k = key(path);
-        if mode == default {
+        let old = self.map.get(&k).cloned();
+        let mut new = old.clone().unwrap_or_else(|| Record { path: path.trim().to_string(), view: None, sort: None, n: 0 });
+        change(&mut new);
+        if new.view.is_none() && new.sort.is_none() {
             return self.map.remove(&k).is_some();
         }
-        if self.map.get(&k).is_some_and(|(_, m, _)| *m == mode) {
+        if old.is_some_and(|o| o.view == new.view && o.sort == new.sort) {
             return false;
         }
         self.counter += 1;
-        self.map.insert(k, (path.trim().to_string(), mode, self.counter));
+        new.path = path.trim().to_string();
+        new.n = self.counter;
+        self.map.insert(k, new);
+        self.trim();
+        true
+    }
+
+    /// 超過上限時移除最久沒有改過的
+    fn trim(&mut self) {
         while self.map.len() > MAX_FOLDERS {
-            let oldest = self.map.iter().min_by_key(|(_, (_, _, n))| *n).map(|(k, _)| k.clone());
+            let oldest = self.map.iter().min_by_key(|(_, r)| r.n).map(|(k, _)| k.clone());
             match oldest {
                 Some(k) => {
                     self.map.remove(&k);
@@ -71,17 +124,20 @@ impl FolderViews {
                 None => break,
             }
         }
-        true
     }
 
-    pub fn clear(&mut self) {
-        self.map.clear();
+    /// 清掉所有資料夾記住的檢視（「套用到所有資料夾」）；排序留著
+    pub fn clear_views(&mut self) {
+        for r in self.map.values_mut() {
+            r.view = None;
+        }
+        self.map.retain(|_, r| r.sort.is_some());
     }
 
     /// 依最後修改的順序（舊到新）
-    fn ordered(&self) -> Vec<&(String, ViewMode, u64)> {
+    fn ordered(&self) -> Vec<&Record> {
         let mut v: Vec<_> = self.map.values().collect();
-        v.sort_by_key(|(_, _, n)| *n);
+        v.sort_by_key(|r| r.n);
         v
     }
 
@@ -89,7 +145,17 @@ impl FolderViews {
         let items: Vec<String> = self
             .ordered()
             .iter()
-            .map(|(path, mode, _)| format!("    {{ \"Path\": {}, \"View\": {} }}", json::quote(path), json::quote(mode.as_str())))
+            .map(|r| {
+                let mut line = format!("    {{ \"Path\": {}", json::quote(&r.path));
+                if let Some(mode) = r.view {
+                    line.push_str(&format!(", \"View\": {}", json::quote(mode.as_str())));
+                }
+                if let Some((column, descending)) = r.sort.and_then(|(c, d)| Some((sorting::column_key(c)?, d))) {
+                    line.push_str(&format!(", \"Sort\": {}, \"Descending\": {descending}", json::quote(column)));
+                }
+                line.push_str(" }");
+                line
+            })
             .collect();
         if items.is_empty() {
             "{\n  \"Version\": 1,\n  \"Folders\": []\n}".to_string()
@@ -106,20 +172,25 @@ impl FolderViews {
         };
         let mut views = FolderViews::default();
         for item in items {
-            let (Some(Value::Str(path)), Some(Value::Str(view))) = (item.get("Path"), item.get("View")) else { continue };
-            let Some(mode) = ViewMode::parse(view) else { continue };
+            let Some(Value::Str(path)) = item.get("Path") else { continue };
             if path.trim().is_empty() {
                 continue;
             }
-            views.counter += 1;
-            views.map.insert(key(path), (path.trim().to_string(), mode, views.counter));
-        }
-        while views.map.len() > MAX_FOLDERS {
-            let oldest = views.map.iter().min_by_key(|(_, (_, _, n))| *n).map(|(k, _)| k.clone());
-            if let Some(k) = oldest {
-                views.map.remove(&k);
+            let view = match item.get("View") {
+                Some(Value::Str(v)) => ViewMode::parse(v),
+                _ => None,
+            };
+            let sort = match item.get("Sort") {
+                Some(Value::Str(c)) => sorting::column_from_key(c).map(|c| (c, matches!(item.get("Descending"), Some(Value::Bool(true))))),
+                _ => None,
+            };
+            if view.is_none() && sort.is_none() {
+                continue;
             }
+            views.counter += 1;
+            views.map.insert(key(path), Record { path: path.trim().to_string(), view, sort, n: views.counter });
         }
+        views.trim();
         Ok(views)
     }
 }
@@ -175,6 +246,64 @@ mod tests {
         assert_eq!(v.get("C:\\B"), Some(ViewMode::List));
         assert!(FolderViews::from_json("[]").is_err());
         assert!(FolderViews::from_json("not json").is_err());
+    }
+
+    #[test]
+    fn sort_is_kept_apart_from_view() {
+        let by_date = (sorting::COL_MODIFIED, true);
+        let by_name = (sorting::COL_NAME, false);
+        let mut v = FolderViews::default();
+        // 和預設相同不記
+        assert!(!v.set_sort("C:\\Downloads", by_date, by_date));
+        assert!(v.is_empty());
+        // 預設是新的在前的資料夾改回依名稱，要記下來
+        assert!(v.set_sort("C:\\Downloads", by_name, by_date));
+        assert_eq!(v.sort("c:\\downloads\\"), Some(by_name));
+        assert_eq!(v.get("C:\\Downloads"), None);
+        assert_eq!(v.view_count(), 0);
+        // 檢視改回預設時，排序的記錄還在
+        assert!(v.set("C:\\Downloads", ViewMode::Large, ViewMode::Details));
+        assert!(v.set("C:\\Downloads", ViewMode::Details, ViewMode::Details));
+        assert_eq!(v.sort("C:\\Downloads"), Some(by_name));
+        // 兩項都回到預設才移除整筆
+        assert!(v.set_sort("C:\\Downloads", by_date, by_date));
+        assert!(v.is_empty());
+        // 相關性不能記
+        assert!(!v.set_sort("C:\\x", (sorting::COL_RELEVANCE, false), by_name));
+        assert!(!v.set_sort("", by_date, by_name));
+    }
+
+    #[test]
+    fn sort_roundtrip_and_old_files() {
+        let mut v = FolderViews::default();
+        v.set_sort("C:\\A", (sorting::COL_SIZE, true), (sorting::COL_NAME, false));
+        v.set("C:\\B", ViewMode::List, ViewMode::Details);
+        v.set_sort("C:\\B", (sorting::COL_TYPE, false), (sorting::COL_NAME, false));
+        let text = v.to_json();
+        let back = FolderViews::from_json(&text).unwrap();
+        assert_eq!(back.sort("C:\\A"), Some((sorting::COL_SIZE, true)));
+        assert_eq!(back.get("C:\\A"), None);
+        assert_eq!(back.sort("C:\\B"), Some((sorting::COL_TYPE, false)));
+        assert_eq!(back.get("C:\\B"), Some(ViewMode::List));
+        assert_eq!(back.view_count(), 1);
+        assert_eq!(back.to_json(), text);
+        // 舊版寫的檔案只有 View
+        let old = FolderViews::from_json(r#"{"Folders":[{"Path":"C:\\C","View":"Tiles"},{"Path":"C:\\D","Sort":"Bogus"}]}"#).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old.get("C:\\C"), Some(ViewMode::Tiles));
+        assert_eq!(old.sort("C:\\C"), None);
+    }
+
+    #[test]
+    fn clearing_views_keeps_sorts() {
+        let mut v = FolderViews::default();
+        v.set("C:\\A", ViewMode::List, ViewMode::Details);
+        v.set("C:\\B", ViewMode::List, ViewMode::Details);
+        v.set_sort("C:\\B", (sorting::COL_SIZE, true), (sorting::COL_NAME, false));
+        v.clear_views();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v.view_count(), 0);
+        assert_eq!(v.sort("C:\\B"), Some((sorting::COL_SIZE, true)));
     }
 
     #[test]

@@ -1,6 +1,8 @@
-A What's new window, Feedback, and getting back from search:
-• The first time you open Stillfeather after an update, a window lists what changed
-• Settings › Feedback: describe a problem or a feature you'd like and press Send to email it straight to the developer; no email address needed
-• After searching, click the × in the search box, press Esc, or clear it and press Enter to go back to the folder
-• Batch rename's preview flags name clashes up front instead of failing when you apply it
-• Reversed date ranges in search are swapped automatically, and size:>1,5mb now means 1.5 MB
+Simplified Chinese, Recycle Bin in the sidebar, and Ctrl+P to jump to folders:
+• The interface now comes in Simplified Chinese (with mainland wording); pick it in Settings › Text & language
+• Recycle Bin is in the sidebar: restore items or delete them permanently right there
+• Press Ctrl+P and type a few letters to jump to a recent or pinned folder; the path bar completes as you type
+• The search box filters the current list as you type; press Enter to search subfolders
+• Right-click menus now match Stillfeather's look, and toolbar icons and right-click menus can be made bigger
+• Right-drag and let go for a menu to copy, move, or extract with 7-Zip or WinRAR
+• Each folder remembers its sort order, and the window remembers its size and position

@@ -12,6 +12,12 @@ pub(super) const RECENT_KEY_MARK: LPARAM = 0x5346_5253;
 /// 選單上的搜尋文字最多顯示幾個字
 const RECENT_TITLE_MAX: usize = 60;
 
+/// 搜尋框的字換成邊打邊篩的條件；None＝不篩（空的，或含 taken:，要讀拍攝日期，按 Enter 搜尋時才套用）
+pub(super) fn live_of(query: &str) -> Result<Option<Filter>, String> {
+    let q = Query::parse(query)?;
+    Ok((!q.is_empty() && q.taken.is_empty()).then(|| Filter::new(&q, query_time(&q))))
+}
+
 /// 搜尋框「範圍 ▾」的三個選項
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ScopeChoice {
@@ -67,8 +73,10 @@ impl App {
     /// 搜尋框裡的「範圍 ▾」按鈕也在這裡跟著換文字與圖示。
     pub(in crate::win) fn sync_search_cue(&mut self) {
         let scope = self.search_scope();
-        let name = self.active_tab().map(|t| paths::tab_title(&t.path)).unwrap_or_default();
+        let name = self.active_tab().map(|t| self.location_title(&t.path)).unwrap_or_default();
         let cue = match scope {
+            // 資源回收筒：打字就是篩選
+            _ if self.active_in_recycle() => tr!("篩選資源回收筒…", "Filter the Recycle Bin…").to_string(),
             Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…").to_string(),
             Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…"),
             Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…"),
@@ -90,6 +98,13 @@ impl App {
             }
         }
         controls::set_menu_glyph(self.scope_btn, choice.glyph());
+        // 資源回收筒沒有搜尋範圍：收起按鈕
+        if self.scope_hidden != self.active_in_recycle() {
+            self.scope_hidden = !self.scope_hidden;
+            if self.layout.top_row.width() > 0 {
+                self.place_top_row();
+            }
+        }
     }
 
     /// 「範圍 ▾」按鈕的寬度：圖示、目前範圍的文字、箭頭
@@ -144,7 +159,7 @@ impl App {
         }
         // 已經有搜尋（或正在搜尋）就用新的範圍重新搜尋（最近使用的檔案不是搜尋）
         let rerun = before != Some(choice)
-            && self.active_tab().is_some_and(|t| (t.search_mode || t.searching) && !t.recent && (!window_text(self.query).trim().is_empty() || t.has_chip_conditions()));
+            && self.active_tab().is_some_and(|t| (t.search_mode || t.searching) && !t.recent && t.recycle.is_none() && (!window_text(self.query).trim().is_empty() || t.has_chip_conditions()));
         if rerun {
             self.start_search();
         }
@@ -262,7 +277,7 @@ impl App {
     fn search_wanted(&self) -> bool {
         let focus = unsafe { GetFocus() };
         let focused = if focus == 0 { self.last_focus == self.query } else { focus == self.query };
-        focused || self.active_tab().is_some_and(|t| t.searching || t.search_mode)
+        focused || self.active_tab().is_some_and(|t| t.searching || t.search_mode || t.live.is_some())
     }
 
     fn set_search_open(&mut self, open: bool) {
@@ -303,6 +318,11 @@ impl App {
 
     pub(super) fn start_search(&mut self) {
         let id = self.active_tab_id();
+        // 資源回收筒：打字時清單已經篩好了，Enter 把焦點移到清單，不去搜尋資料夾
+        if self.active_in_recycle() {
+            self.focus_list(self.active_side());
+            return;
+        }
         let text = window_text(self.query);
         // 沒有資料夾（例如「本機」）時搜尋整台電腦
         let global = self.search_scope() == Some(ScopeChoice::Computer);
@@ -359,6 +379,7 @@ impl App {
         let filter = Filter::new(&query, query_time(&query)).with_taken(query_taken(&query)).and(baked.size, baked.time);
         let recursive = tab.recursive;
         tab.recent = false;
+        tab.recycle = None;
         tab.query = text;
         tab.search_global = global;
         let (generation, cancel) = tab.begin_work();
@@ -373,6 +394,7 @@ impl App {
             tab.desc = false;
         }
         tab.search_mode = true;
+        tab.live = None;
         tab.entries.clear();
         tab.scores.clear();
         tab.scorer = Some(Scorer::new(&query));
@@ -426,8 +448,10 @@ impl App {
         tab.desc = false;
         tab.search_mode = true;
         tab.recent = true;
+        tab.recycle = None;
         tab.search_global = true;
         tab.query.clear();
+        tab.live = None;
         tab.filter = Category::All;
         tab.date = None;
         tab.size = None;
@@ -579,7 +603,7 @@ impl App {
             self.remember_search(id, true);
         }
         let Some(tab) = self.tabs.get(&id) else { return };
-        if tab.search_mode && !tab.recent && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
+        if tab.search_mode && !tab.recent && tab.recycle.is_none() && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
             let only_filters = Query::parse(&tab.query).is_ok_and(|q| q.is_empty());
             if only_filters && !tab.has_chip_conditions() {
                 // 只靠篩選條件搜尋，條件又全部清掉了：回到資料夾
@@ -617,13 +641,17 @@ impl App {
     pub(in crate::win) fn clear_filters(&mut self) {
         let id = self.active_tab_id();
         let Some(t) = self.tabs.get_mut(&id) else { return };
-        if !t.has_chip_conditions() {
+        if !t.has_chip_conditions() && t.live.is_none() {
             return;
         }
         t.filter = Category::All;
         t.date = None;
         t.size = None;
+        if t.live.take().is_some() {
+            t.query.clear();
+        }
         self.filters_changed(id);
+        self.sync_search();
     }
 
     fn set_date_condition(&mut self, id: TabId, spec: Option<DateSpec>) {
@@ -788,6 +816,42 @@ impl App {
         }
     }
 
+    /// 搜尋框的字改了：邊打邊篩選目前的清單（資料夾內容、最近使用的檔案），按 Enter 才搜尋子資料夾。
+    /// 搜尋結果不即時篩選：改了字要按 Enter 重新搜尋。
+    pub(in crate::win) fn live_filter(&mut self) {
+        let id = self.active_tab_id();
+        let Some(t) = self.tabs.get_mut(&id) else { return };
+        if t.search_mode && !t.recent && t.recycle.is_none() {
+            return;
+        }
+        // 條件還沒打完（例如「size:」）：先照前一個字篩選
+        let Ok(live) = live_of(&t.query) else { return };
+        if live.is_none() && t.live.is_none() {
+            return;
+        }
+        t.live = live;
+        self.show_filtered(id);
+    }
+
+    /// 邊打邊篩的條件改了：重新篩選清單，保留還看得到的選取
+    fn show_filtered(&mut self, id: TabId) {
+        let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
+        let selected = side.map(|s| self.selected_paths(s)).unwrap_or_default();
+        let Some(tab) = self.tabs.get_mut(&id) else { return };
+        tab.refilter();
+        tab.resummarize();
+        tab.view = ViewState::default();
+        // 讀取中的分頁保留讀好後要選的項目
+        if !tab.loading {
+            tab.pending_select = selected;
+        }
+        self.hide_preview();
+        if let Some(s) = side {
+            self.refresh_list(s, true);
+        }
+        self.update_chrome();
+    }
+
     /// 搜尋框的 ×、Esc：正在搜尋就取消；不然清掉搜尋，回到原本的資料夾（見 [`App::exit_search`]）
     pub(super) fn clear_or_cancel(&mut self) {
         let id = self.active_tab_id();
@@ -804,9 +868,10 @@ impl App {
     /// 清掉搜尋框；這個分頁正在顯示搜尋結果（或「最近使用的檔案」）時回到原本的資料夾
     /// （沒有資料夾時回首頁），排序換回搜尋前的。篩選籤的條件留著，變回資料夾清單的篩選。
     pub(super) fn exit_search(&mut self, id: TabId) {
-        let default_path = self.default_path.clone();
+        let default_path = self.start_folder();
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         tab.query.clear();
+        let filtering = tab.live.take().is_some();
         let showing = tab.search_mode;
         let path = if tab.path.is_empty() { default_path } else { tab.path.clone() };
         if self.active_tab_id() == id {
@@ -818,6 +883,8 @@ impl App {
             crate::win::crashlog::crumb("搜尋：取消，回到資料夾");
             let select = self.bound_selection_paths(id);
             self.navigate(id, &path, NavKind::NoHistory, select);
+        } else if filtering {
+            self.show_filtered(id);
         }
         self.update_chrome();
     }

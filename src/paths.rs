@@ -257,6 +257,18 @@ pub fn same_path(a: &str, b: &str) -> bool {
     eq_ignore_case(trim_end_sep(&normalize_separators(a)), trim_end_sep(&normalize_separators(b)))
 }
 
+/// 查表用的鍵：兩個路徑 [`same_path`] 時鍵相同。要在很多項目裡找路徑時先做成集合或對照表，
+/// 一項一項比對的話項目多時畫面會卡住
+pub fn path_key(p: &str) -> String {
+    fold_case(trim_end_sep(&normalize_separators(p)))
+}
+
+/// 兩份清單是不是同一批路徑（順序不拘；比對方式同 [`same_path`]）。項目很多時也只花線性時間
+pub fn same_path_set(a: &[String], b: &[String]) -> bool {
+    let b_keys: std::collections::HashSet<String> = b.iter().map(|p| path_key(p)).collect();
+    a.len() == b.len() && a.iter().all(|p| b_keys.contains(&path_key(p)))
+}
+
 /// 拖放目標檢查：不能放進被拖曳的項目本身或它的子資料夾，
 /// 也不必放回它們原本所在的資料夾（全部都已經在那裡）。
 pub fn drop_target_ok(target: &str, sources: &[String]) -> bool {
@@ -267,8 +279,18 @@ pub fn drop_target_ok(target: &str, sources: &[String]) -> bool {
     if sources.iter().any(|s| is_same_or_descendant(s, target)) {
         return false;
     }
-    let already_there = !sources.is_empty() && sources.iter().all(|s| parent(s).is_some_and(|p| same_path(&p, target)));
-    !already_there
+    !all_in_folder(target, sources)
+}
+
+/// 右鍵拖曳的放置目標：和 [`drop_target_ok`] 一樣，但可以放回原本的資料夾（同檔案總管，
+/// 在空白處放開會出現選單：建立捷徑、複製一份、壓縮程式的解壓縮…）。
+pub fn right_drop_target_ok(target: &str, sources: &[String]) -> bool {
+    drop_target_ok(target, sources) || (unc_server(target).is_none() && all_in_folder(target, sources))
+}
+
+/// 來源全都直接在 `folder` 裡（拖放到原本的位置）
+pub fn all_in_folder(folder: &str, sources: &[String]) -> bool {
+    !sources.is_empty() && sources.iter().all(|s| parent(s).is_some_and(|p| same_path(&p, folder)))
 }
 
 /// candidate 等於 ancestor 或位於其下。
@@ -326,6 +348,21 @@ pub fn is_reserved_device_name(name: &str) -> bool {
     RESERVED_DEVICE_NAMES.iter().any(|r| r.eq_ignore_ascii_case(stem))
 }
 
+/// 清單上就地改名打完字後的新檔名：去掉頭尾空白；副檔名沒顯示時（`keep_ext`）把原本的副檔名接回去。
+/// 名稱清空時回傳 None（不然會改成只剩副檔名，例如「.docx」）。
+pub fn renamed(typed: &str, old_name: &str, keep_ext: bool) -> Option<String> {
+    let mut name = typed.trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    if keep_ext {
+        if let Some(i) = old_name.rfind('.').filter(|i| *i > 0) {
+            name.push_str(&old_name[i..]);
+        }
+    }
+    Some(name)
+}
+
 /// 路徑每個元件都不含 Shell 不支援、或會被 Windows 自動正規化的名稱。
 pub fn components_valid(p: &str) -> bool {
     let rl = root_len(p);
@@ -364,6 +401,43 @@ pub fn resolve_relative(base: &str, input: &str) -> Option<String> {
         return Some(format!("{}{}", trim_end_sep(&base[..rl]).trim_end_matches(is_sep), input));
     }
     Some(join(base, input))
+}
+
+/// 磁碟種類（沒有磁碟區名稱時決定顯示什麼）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Optical,
+    Network,
+    RamDisk,
+}
+
+/// 磁碟顯示的名稱，和檔案總管相同：「Windows (C:)」；沒有磁碟區名稱時依種類，例如「本機磁碟 (D:)」。
+/// 不是磁碟代號根目錄時回傳 None
+pub fn drive_name(root: &str, label: &str, kind: DriveKind) -> Option<String> {
+    let root = drive_root(root)?;
+    let letter = &root[..2];
+    let label = label.trim();
+    let name = if !label.is_empty() {
+        label.to_string()
+    } else {
+        match kind {
+            DriveKind::Fixed => tr!("本機磁碟", "Local Disk"),
+            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive"),
+            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
+            DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
+            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
+        }
+        .to_string()
+    };
+    Some(format!("{name} ({letter})"))
+}
+
+/// 路徑就是磁碟代號的根目錄（「C:\」「c:」），不是它底下的項目
+pub fn is_drive_root(path: &str) -> bool {
+    let p = path.strip_prefix("\\\\?\\").unwrap_or(path);
+    drive_root(p).is_some() && p[2..].chars().all(is_sep)
 }
 
 /// 分頁標題：資料夾名稱，根目錄則顯示整個根路徑。
@@ -483,6 +557,12 @@ mod tests {
         assert_eq!(drive_root("\\\\?\\UNC\\nas\\share"), None);
         assert_eq!(drive_root("\\\\?\\Volume{1234}\\"), None);
         assert_eq!(drive_root("relative\\x"), None);
+        assert_eq!(drive_name("c:", "Windows", DriveKind::Fixed).as_deref(), Some("Windows (C:)"));
+        assert_eq!(drive_name("D:\\", "  ", DriveKind::Fixed).as_deref(), Some("本機磁碟 (D:)"));
+        assert_eq!(drive_name("E:\\", "", DriveKind::Removable).as_deref(), Some("USB 磁碟機 (E:)"));
+        assert_eq!(drive_name("\\\\nas\\share", "x", DriveKind::Network), None);
+        assert!(is_drive_root("C:\\") && is_drive_root("c:"));
+        assert!(!is_drive_root("C:\\a") && !is_drive_root("\\\\nas\\share"));
         assert_eq!(drive_root("下載"), None);
     }
 
@@ -643,6 +723,22 @@ mod tests {
     }
 
     #[test]
+    fn right_drops_may_return_to_the_same_folder() {
+        let src = vec!["C:\\Work\\a.zip".to_string()];
+        assert!(right_drop_target_ok("C:\\Work", &src));
+        assert!(right_drop_target_ok("c:\\work\\", &src));
+        assert!(right_drop_target_ok("D:\\Backup", &src));
+        assert!(all_in_folder("C:\\Work", &src));
+        assert!(!all_in_folder("D:\\Backup", &src));
+        assert!(!all_in_folder("C:\\Work", &[]));
+        // 放進自己或子資料夾、共用資料夾清單仍然不行
+        let dir = vec!["C:\\Work\\Photos".to_string()];
+        assert!(!right_drop_target_ok("C:\\Work\\Photos", &dir));
+        assert!(!right_drop_target_ok("C:\\Work\\Photos\\2024", &dir));
+        assert!(!right_drop_target_ok("\\\\nas", &["\\\\nas\\share".to_string()]));
+    }
+
+    #[test]
     fn reparse_tags() {
         // 連結：junction／掛載點、符號連結、WSL 符號連結
         assert!(reparse_is_link(0xA000_0003));
@@ -652,6 +748,27 @@ mod tests {
         for tag in [0x9000_001A, 0x9000_101A, 0x9000_F01A, 0x8000_0021, 0x8000_0013, 0x8000_001B, 0x9000_001C] {
             assert!(!reparse_is_link(tag), "{tag:#x}");
         }
+    }
+
+    #[test]
+    fn same_set_of_paths() {
+        use super::same_path_set;
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(same_path_set(&v(&["C:\\a", "C:\\B\\"]), &v(&["c:/b", "C:\\A"])));
+        assert!(!same_path_set(&v(&["C:\\a"]), &v(&["C:\\a", "C:\\b"])));
+        assert!(!same_path_set(&v(&["C:\\a", "C:\\c"]), &v(&["C:\\a", "C:\\b"])));
+    }
+
+    #[test]
+    fn renaming_in_place() {
+        use super::renamed;
+        assert_eq!(renamed(" b ", "a.docx", true).as_deref(), Some("b.docx"));
+        assert_eq!(renamed("b.txt", "a.docx", false).as_deref(), Some("b.txt"));
+        // 清空名稱：不能只剩副檔名
+        assert_eq!(renamed("", "a.docx", true), None);
+        assert_eq!(renamed("  ", "a.docx", true), None);
+        // 開頭是句點的名稱整個是主檔名
+        assert_eq!(renamed("x", ".gitignore", true).as_deref(), Some("x"));
     }
 
     #[test]

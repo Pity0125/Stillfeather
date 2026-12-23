@@ -62,7 +62,7 @@ impl App {
         // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
         let original = self.settings_backup.take();
         if let Some((new, want)) = result {
-            let english = new.language.english(system_ui_chinese());
+            let lang = new.language.resolve(system_ui_langid());
             if current != *original.as_ref().unwrap_or(&self.settings) {
                 if let Some(o) = original {
                     self.apply_settings(o);
@@ -103,8 +103,8 @@ impl App {
                 self.set_picker_enabled(want.picker);
             }
             // 換了語言：重新開啟才套用（畫面上的文字都是建立時就決定的）
-            if saved && english != feather_core::i18n::english() {
-                self.offer_language_restart(english);
+            if saved && lang != feather_core::i18n::lang() {
+                self.offer_language_restart(lang);
             }
         } else if let Some(o) = original {
             // 取消：預覽過的設定改回原本的樣子
@@ -157,9 +157,9 @@ impl App {
     }
 
     /// 問要不要現在重新開啟，套用新的語言。問題用新的語言寫（使用者剛選了它）。
-    fn offer_language_restart(&mut self, english: bool) {
-        let old = feather_core::i18n::english();
-        feather_core::i18n::set_english(english);
+    fn offer_language_restart(&mut self, lang: feather_core::i18n::Lang) {
+        let old = feather_core::i18n::lang();
+        feather_core::i18n::set_language(lang);
         let body = if self.settings.restore_tabs {
             tr!("新的語言會在重新開啟 Stillfeather 後套用。分頁會照現在的樣子開回來。", "The new language applies after Stillfeather restarts. Your tabs will be reopened as they are now.")
         } else {
@@ -169,7 +169,7 @@ impl App {
             .body(body)
             .buttons(vec![dialog::Button::primary(1, tr!("立即重新開啟", "Restart now")), dialog::Button::normal(0, tr!("稍後", "Later"))], 0)
             .show(self.hwnd);
-        feather_core::i18n::set_english(old);
+        feather_core::i18n::set_language(old);
         if choice == 1 {
             self.restart();
         } else {
@@ -231,6 +231,10 @@ impl App {
         self.apply_settings(new);
         self.logo = logo;
         self.logo_gen = self.logo_gen.wrapping_add(1);
+        // 側欄標頭的高度看圖片的比例：換成預覽的圖片後重排一次（apply_settings 排的是存著的那張）
+        if self.settings.show_brand {
+            self.relayout();
+        }
         unsafe {
             InvalidateRect(self.hwnd, std::ptr::null(), 0);
         }
@@ -244,6 +248,8 @@ impl App {
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
         let text_changed = new.text_size != self.settings.text_size;
         self.settings = new;
+        // 右鍵選單每次打開時才照這個大小建立字型
+        self.theme.menu_size = self.settings.menu_size;
         // 側欄的圖示：設定裡可能換了圖片（檔案換了，設定值不一定變），一律重讀、重建
         self.logo = load_logo(&self.settings);
         self.logo_gen = self.logo_gen.wrapping_add(1);
@@ -257,6 +263,7 @@ impl App {
         if compact_changed || text_changed {
             self.rebuild_icons();
         }
+        // 工具列圖示的大小：下面 relayout 依設定（放不下時縮小一點）換工具列按鈕的圖示字型、把按鈕放大
         self.apply_theme_to_controls();
         if favorites_changed {
             self.build_tree();

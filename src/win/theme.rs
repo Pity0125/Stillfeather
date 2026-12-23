@@ -245,6 +245,10 @@ pub struct Fonts {
     pub body_icon_small: HFONT,
     /// 圖示字型的名稱（Segoe Fluent Icons，舊版 Windows 是 Segoe MDL2 Assets）：對話方塊依自己的比例建立
     pub icon_face: &'static str,
+    /// 工具列（動作列）按鈕的圖示：`icon`、`icon_small` 放大「工具列圖示大小」（`Theme::icon_size`）。
+    /// 只有標成工具列的按鈕用（`controls::set_toolbar`）
+    pub bar_icon: HFONT,
+    pub bar_icon_small: HFONT,
 }
 
 fn create_font(face: &str, points: i32, weight: i32, dpi: u32) -> HFONT {
@@ -262,12 +266,12 @@ fn create_font_scaled(face: &str, points: i32, percent: u32, weight: i32, dpi: u
 /// 介面字型（微軟正黑體 UI）`points` 點放大 `percent`%；`bold` 用半粗體。呼叫端負責 DeleteObject。
 /// 設定視窗依文字大小建立自己的字型、預覽各個文字大小時用。
 pub fn ui_font(points: i32, percent: u32, bold: bool, dpi: u32) -> HFONT {
-    create_font_scaled(UI_FACE, points, percent, if bold { FW_SEMIBOLD } else { FW_NORMAL }, dpi)
+    create_font_scaled(feather_core::i18n::ui_face(), points, percent, if bold { FW_SEMIBOLD } else { FW_NORMAL }, dpi)
 }
 
 /// 同 [`ui_font`]，可指定字重（標題用 FW_BOLD）
 pub fn ui_font_weight(points: i32, percent: u32, weight: i32, dpi: u32) -> HFONT {
-    create_font_scaled(UI_FACE, points, percent, weight, dpi)
+    create_font_scaled(feather_core::i18n::ui_face(), points, percent, weight, dpi)
 }
 
 /// 圖示字型 `points` 點放大 `percent`%。呼叫端負責 DeleteObject。
@@ -302,17 +306,16 @@ fn font_exists(font: HFONT, face: &str) -> bool {
     }
 }
 
-const UI_FACE: &str = "Microsoft JhengHei UI";
 pub const FW_BOLD: i32 = 700;
 
 impl Fonts {
-    fn new(dpi: u32, text_size: u32) -> Fonts {
-        let ui = create_font(UI_FACE, 9, FW_NORMAL, dpi);
-        let ui_bold = create_font(UI_FACE, 9, FW_SEMIBOLD, dpi);
-        let small = create_font(UI_FACE, 8, FW_NORMAL, dpi);
-        let small_bold = create_font(UI_FACE, 8, FW_SEMIBOLD, dpi);
-        let brand = create_font(UI_FACE, 13, FW_BOLD, dpi);
-        let title = create_font(UI_FACE, 21, FW_BOLD, dpi);
+    fn new(dpi: u32, text_size: u32, icon_size: u32) -> Fonts {
+        let ui = create_font(feather_core::i18n::ui_face(), 9, FW_NORMAL, dpi);
+        let ui_bold = create_font(feather_core::i18n::ui_face(), 9, FW_SEMIBOLD, dpi);
+        let small = create_font(feather_core::i18n::ui_face(), 8, FW_NORMAL, dpi);
+        let small_bold = create_font(feather_core::i18n::ui_face(), 8, FW_SEMIBOLD, dpi);
+        let brand = create_font(feather_core::i18n::ui_face(), 13, FW_BOLD, dpi);
+        let title = create_font(feather_core::i18n::ui_face(), 21, FW_BOLD, dpi);
         let mut icon_face = "Segoe Fluent Icons";
         let probe = create_font(icon_face, 11, FW_NORMAL, dpi);
         if !font_exists(probe, icon_face) {
@@ -324,14 +327,15 @@ impl Fonts {
         let icon = create_font(icon_face, 11, FW_NORMAL, dpi);
         let icon_small = create_font(icon_face, 8, FW_NORMAL, dpi);
         let ui_height = line_height(ui);
-        let body = create_font_scaled(UI_FACE, 9, text_size, FW_NORMAL, dpi);
-        let body_bold = create_font_scaled(UI_FACE, 9, text_size, FW_SEMIBOLD, dpi);
-        let body_small = create_font_scaled(UI_FACE, 8, text_size, FW_NORMAL, dpi);
-        let body_small_bold = create_font_scaled(UI_FACE, 8, text_size, FW_SEMIBOLD, dpi);
+        let body = create_font_scaled(feather_core::i18n::ui_face(), 9, text_size, FW_NORMAL, dpi);
+        let body_bold = create_font_scaled(feather_core::i18n::ui_face(), 9, text_size, FW_SEMIBOLD, dpi);
+        let body_small = create_font_scaled(feather_core::i18n::ui_face(), 8, text_size, FW_NORMAL, dpi);
+        let body_small_bold = create_font_scaled(feather_core::i18n::ui_face(), 8, text_size, FW_SEMIBOLD, dpi);
         let body_height = line_height(body);
-        let body_heading = create_font_scaled(UI_FACE, 12, text_size, FW_SEMIBOLD, dpi);
+        let body_heading = create_font_scaled(feather_core::i18n::ui_face(), 12, text_size, FW_SEMIBOLD, dpi);
         let body_heading_height = line_height(body_heading);
         let body_icon_small = create_font_scaled(icon_face, 8, text_size, FW_NORMAL, dpi);
+        let (bar_icon, bar_icon_small) = bar_icon_fonts(icon_face, icon_size, dpi);
         Fonts {
             ui,
             ui_bold,
@@ -351,6 +355,8 @@ impl Fonts {
             body_heading_height,
             body_icon_small,
             icon_face,
+            bar_icon,
+            bar_icon_small,
         }
     }
 
@@ -371,6 +377,8 @@ impl Fonts {
                 self.body_small_bold,
                 self.body_heading,
                 self.body_icon_small,
+                self.bar_icon,
+                self.bar_icon_small,
             ] {
                 if f != 0 {
                     DeleteObject(f);
@@ -380,6 +388,11 @@ impl Fonts {
     }
 }
 
+/// 工具列按鈕的圖示字型（一般、小）：同 `Fonts::icon`、`icon_small`，放大 `icon_size`%
+fn bar_icon_fonts(icon_face: &str, icon_size: u32, dpi: u32) -> (HFONT, HFONT) {
+    (create_font_scaled(icon_face, 11, icon_size, FW_NORMAL, dpi), create_font_scaled(icon_face, 8, icon_size, FW_NORMAL, dpi))
+}
+
 pub struct Theme {
     pub pal: Palette,
     pub brushes: Brushes,
@@ -387,12 +400,16 @@ pub struct Theme {
     pub dpi: u32,
     /// 內容文字大小（百分比，見 `Fonts::body`）
     pub text_size: u32,
+    /// 工具列按鈕與圖示的大小（百分比，見 `Fonts::bar_icon`）
+    pub icon_size: u32,
+    /// 右鍵選單的大小（百分比，見 popup.rs）
+    pub menu_size: u32,
 }
 
 impl Theme {
     pub fn new(settings: &Settings, dpi: u32) -> Theme {
         let pal = Palette::from_settings(settings);
-        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size), pal, dpi, text_size: settings.text_size }
+        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size, settings.icon_size), pal, dpi, text_size: settings.text_size, icon_size: settings.icon_size, menu_size: settings.menu_size }
     }
 
     pub fn set_palette(&mut self, settings: &Settings) {
@@ -403,15 +420,36 @@ impl Theme {
 
     pub fn set_dpi(&mut self, dpi: u32) {
         self.fonts.destroy();
-        self.fonts = Fonts::new(dpi, self.text_size);
+        self.fonts = Fonts::new(dpi, self.text_size, self.icon_size);
         self.dpi = dpi;
     }
 
     /// 換內容文字大小：重建字型（呼叫端要把新字型套到清單、樹狀圖並重排）
     pub fn set_text_size(&mut self, text_size: u32) {
         self.fonts.destroy();
-        self.fonts = Fonts::new(self.dpi, text_size);
+        self.fonts = Fonts::new(self.dpi, text_size, self.icon_size);
         self.text_size = text_size;
+    }
+
+    /// 換工具列圖示的大小：只重建工具列的兩個圖示字型（其他字型不變，清單、樹狀圖不必換字型）。
+    /// 按鈕畫的時候才讀字型，呼叫端重排、重畫就好
+    pub fn set_icon_size(&mut self, icon_size: u32) {
+        if icon_size == self.icon_size {
+            return;
+        }
+        let (icon, small) = bar_icon_fonts(self.fonts.icon_face, icon_size, self.dpi);
+        unsafe {
+            DeleteObject(self.fonts.bar_icon);
+            DeleteObject(self.fonts.bar_icon_small);
+        }
+        self.fonts.bar_icon = icon;
+        self.fonts.bar_icon_small = small;
+        self.icon_size = icon_size;
+    }
+
+    /// 工具列按鈕的尺寸：跟著工具列圖示大小放大
+    pub fn si(&self, v: i32) -> i32 {
+        scale(v * self.icon_size as i32 / 100, self.dpi)
     }
 
     pub fn s(&self, v: i32) -> i32 {
@@ -519,6 +557,26 @@ pub fn fill(hdc: HDC, r: &RECT, color: COLORREF) {
     unsafe {
         SetDCBrushColor(hdc, color);
         FillRect(hdc, r, GetStockObject(DC_BRUSH));
+    }
+}
+
+/// 在已經畫好的內容上蓋一層半透明的顏色（`alpha` 0–255）：和背景同色時，上面的圖示就變淡了
+pub fn wash(hdc: HDC, r: &RECT, color: COLORREF, alpha: u8) {
+    unsafe {
+        let mem = CreateCompatibleDC(hdc);
+        if mem == 0 {
+            return;
+        }
+        let bmp = CreateCompatibleBitmap(hdc, 1, 1);
+        if bmp != 0 {
+            let old = SelectObject(mem, bmp);
+            fill(mem, &RECT { left: 0, top: 0, right: 1, bottom: 1 }, color);
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 0 };
+            GdiAlphaBlend(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, mem, 0, 0, 1, 1, blend);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+        }
+        DeleteDC(mem);
     }
 }
 
@@ -652,6 +710,9 @@ pub mod glyph {
     pub const BACK: char = '\u{E72B}';
     pub const FORWARD: char = '\u{E72A}';
     pub const UP: char = '\u{E74A}';
+    /// 向下的箭頭、減號（設定 › 側欄圖示 的移動與縮小）
+    pub const DOWN: char = '\u{E74B}';
+    pub const REMOVE: char = '\u{E738}';
     pub const REFRESH: char = '\u{E72C}';
     pub const NEW_FOLDER: char = '\u{E8F4}';
     pub const CUT: char = '\u{E8C6}';
@@ -698,9 +759,13 @@ pub mod glyph {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const LINK: char = '\u{E71B}';
+    /// 右鍵拖曳選單的「移動到這裡」
+    pub const MOVE_TO: char = '\u{E8DE}';
     pub const SELECT_ALL: char = '\u{E8B3}';
     pub const UNDO: char = '\u{E7A7}';
     pub const PREVIEW: char = '\u{E8FF}';
+    /// 地球：設定的介面語言
+    pub const GLOBE: char = '\u{E774}';
     /// 命令提示字元（「在這裡開啟 PowerShell 視窗」）
     pub const TERMINAL: char = '\u{E756}';
     // 排序、檢視選單（碼位依 Microsoft Segoe Fluent Icons 文件）

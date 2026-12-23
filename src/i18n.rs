@@ -1,24 +1,57 @@
-//! 介面語言：繁體中文或英文。
+//! 介面語言：繁體中文、简体中文或英文。
 //!
-//! 文字直接寫在用到的地方，兩種語言並列：`tr!("開啟", "Open")`、`trf!("找不到 {name}", "Can't find {name}")`
-//! （`trf!` 和 `format!` 一樣，可以用 `{name}` 或後面接參數）。啟動時依設定（或 Windows 的顯示語言）呼叫一次
-//! [`set_english`]，之後整個程序都用那個語言；改了設定要重新開啟才套用。
+//! 文字直接寫在用到的地方，繁體中文與英文並列：`tr!("開啟", "Open")`、`trf!("找不到 {name}", "Can't find {name}")`
+//! （`trf!` 和 `format!` 一樣，可以用 `{name}` 或後面接參數）。简体中文不另外寫：選了简体中文時，繁體的字串在
+//! 執行時轉成大陆的用語與简体字（見 [`zhcn`]）。啟動時依設定（或 Windows 的顯示語言）呼叫一次
+//! [`set_language`]，之後整個程序都用那個語言；改了設定要重新開啟才套用。
 //!
-//! picker/ 的取代元件以 `#[path]` 引入這個檔案（src/picker.rs 用到 `tr!`），它不設定語言，一律是中文，
+//! picker/ 的取代元件以 `#[path]` 引入這個檔案（src/picker.rs 用到 `tr!`），它不設定語言，一律是繁體中文，
 //! 反正元件本身沒有畫面。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+#[path = "zhcn.rs"]
+pub mod zhcn;
 
-/// 整個程序改用英文（啟動時呼叫一次）
-pub fn set_english(on: bool) {
-    ENGLISH.store(on, Ordering::Relaxed);
+/// 介面語言
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    /// 繁體中文（程式裡寫的就是這個）
+    Traditional,
+    /// 简体中文：繁體的字串轉換過（見 [`zhcn`]）
+    Simplified,
+    English,
 }
 
-/// 目前是不是英文介面
-pub fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
+static LANG: AtomicU8 = AtomicU8::new(0);
+
+/// 整個程序改用這個語言（啟動時呼叫一次）
+pub fn set_language(lang: Lang) {
+    LANG.store(lang as u8, Ordering::Relaxed);
+}
+
+/// 目前的介面語言
+pub fn lang() -> Lang {
+    match LANG.load(Ordering::Relaxed) {
+        1 => Lang::Simplified,
+        2 => Lang::English,
+        _ => Lang::Traditional,
+    }
+}
+
+/// 目前是不是简体中文介面
+pub fn simplified() -> bool {
+    lang() == Lang::Simplified
+}
+
+/// 介面字型：简体中文用微軟雅黑（字形照大陆的寫法，也有全部的简体字），其他用微軟正黑體
+pub fn ui_face() -> &'static str {
+    if simplified() {
+        "Microsoft YaHei UI"
+    } else {
+        "Microsoft JhengHei UI"
+    }
 }
 
 /// Windows 的介面語言（GetUserDefaultUILanguage 的值）是不是中文：主要語言 0x04（繁體、簡體都算）
@@ -26,26 +59,88 @@ pub fn is_chinese_langid(langid: u16) -> bool {
     langid & 0x3FF == 0x04
 }
 
-/// 兩種語言的文字選一個：`tr!("開啟", "Open")`
+/// 「跟隨系統」時用哪個語言：Windows 的顯示語言是中国大陆、新加坡或「中文（简体）」用简体中文，
+/// 臺灣、香港、澳門或「中文（繁體）」用繁體中文，其他語言用英文
+pub fn lang_for_langid(langid: u16) -> Lang {
+    if !is_chinese_langid(langid) {
+        return Lang::English;
+    }
+    // 子語言：0 中文（简体，不分地區）、2 中国大陆、4 新加坡；1 臺灣、3 香港、5 澳門、0x1F 中文（繁體）
+    match langid >> 10 {
+        0 | 2 | 4 => Lang::Simplified,
+        _ => Lang::Traditional,
+    }
+}
+
+/// `tr!` 選了简体中文時怎麼處理繁體的那一個：字串轉成简体，數字等照原樣
+pub trait Pick: Sized {
+    fn hans(zh: Self, en: Self) -> Self;
+}
+
+impl Pick for &'static str {
+    fn hans(zh: Self, en: Self) -> Self {
+        zhcn::convert_static(zh, en)
+    }
+}
+
+macro_rules! pick_same {
+    ($($t:ty),*) => {
+        $(impl Pick for $t {
+            fn hans(zh: Self, _en: Self) -> Self {
+                zh
+            }
+        })*
+    };
+}
+pick_same!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64, bool, char);
+
+/// `trf!`、`trn!` 選了简体中文時：照繁體的樣板格式化，只把樣板本身的文字換成简体，填進去的值（檔名、
+/// 路徑、錯誤訊息）照原樣。`format_args!` 寫出時，樣板的每一段文字是單獨的一次寫入，和預先拆好的段落
+/// 一一對上（見 [`zhcn::template_pieces`]）；對不上的是填進去的值
+pub fn format_hans(template: &'static str, args: fmt::Arguments) -> String {
+    struct Out {
+        text: String,
+        pieces: &'static [(String, String)],
+        next: usize,
+    }
+    impl fmt::Write for Out {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            match self.pieces.get(self.next) {
+                Some((tw, cn)) if tw == s => {
+                    self.text.push_str(cn);
+                    self.next += 1;
+                }
+                _ => self.text.push_str(s),
+            }
+            Ok(())
+        }
+    }
+    let mut out = Out { text: String::new(), pieces: zhcn::template_pieces(template), next: 0 };
+    let _ = fmt::write(&mut out, args);
+    out.text
+}
+
+/// 兩種語言的文字選一個：`tr!("開啟", "Open")`（简体中文由繁體轉換）
 #[macro_export]
 macro_rules! tr {
     ($zh:expr, $en:expr $(,)?) => {
-        if $crate::i18n::english() {
-            $en
-        } else {
-            $zh
+        match $crate::i18n::lang() {
+            $crate::i18n::Lang::English => $en,
+            $crate::i18n::Lang::Traditional => $zh,
+            $crate::i18n::Lang::Simplified => $crate::i18n::Pick::hans($zh, $en),
         }
     };
 }
 
-/// 兩種語言的 `format!`：`trf!("找不到 {name}", "Can't find {name}")`、`trf!("共 {} 項", "{} items", n)`
+/// 兩種語言的 `format!`：`trf!("找不到 {name}", "Can't find {name}")`、`trf!("共 {} 項", "{} items", n)`。
+/// 參數不要寫字串常值（例如 `"檔案"`）：編譯器會把它併進樣板，简体中文就對不上樣板的段落（單元測試檢查）
 #[macro_export]
 macro_rules! trf {
     ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        if $crate::i18n::english() {
-            format!($en $(, $arg)*)
-        } else {
-            format!($zh $(, $arg)*)
+        match $crate::i18n::lang() {
+            $crate::i18n::Lang::English => format!($en $(, $arg)*),
+            $crate::i18n::Lang::Traditional => format!($zh $(, $arg)*),
+            $crate::i18n::Lang::Simplified => $crate::i18n::format_hans($zh, format_args!($zh $(, $arg)*)),
         }
     };
 }
@@ -54,12 +149,11 @@ macro_rules! trf {
 #[macro_export]
 macro_rules! trn {
     ($n:expr; $zh:literal, $one:literal, $many:literal $(, $arg:expr)* $(,)?) => {
-        if !$crate::i18n::english() {
-            format!($zh $(, $arg)*)
-        } else if $n == 1 {
-            format!($one $(, $arg)*)
-        } else {
-            format!($many $(, $arg)*)
+        match $crate::i18n::lang() {
+            $crate::i18n::Lang::English if $n == 1 => format!($one $(, $arg)*),
+            $crate::i18n::Lang::English => format!($many $(, $arg)*),
+            $crate::i18n::Lang::Traditional => format!($zh $(, $arg)*),
+            $crate::i18n::Lang::Simplified => $crate::i18n::format_hans($zh, format_args!($zh $(, $arg)*)),
         }
     };
 }
@@ -75,10 +169,40 @@ mod tests {
         assert!(is_chinese_langid(0x0C04)); // zh-HK
         assert!(!is_chinese_langid(0x0409)); // en-US
         assert!(!is_chinese_langid(0x0411)); // ja-JP
+        assert_eq!(lang_for_langid(0x0404), Lang::Traditional); // zh-TW
+        assert_eq!(lang_for_langid(0x0C04), Lang::Traditional); // zh-HK
+        assert_eq!(lang_for_langid(0x1404), Lang::Traditional); // zh-MO
+        assert_eq!(lang_for_langid(0x7C04), Lang::Traditional); // zh-Hant
+        assert_eq!(lang_for_langid(0x0804), Lang::Simplified); // zh-CN
+        assert_eq!(lang_for_langid(0x1004), Lang::Simplified); // zh-SG
+        assert_eq!(lang_for_langid(0x0004), Lang::Simplified); // zh-Hans
+        assert_eq!(lang_for_langid(0x0409), Lang::English);
+        assert_eq!(lang_for_langid(0x0411), Lang::English);
         let n = 2;
-        // 測試時不切換全域的語言（其他測試同時在跑），只確認兩種寫法都能展開
+        // 測試時不切換全域的語言（其他測試同時在跑），只確認寫法都能展開
         assert_eq!(trf!("{n} 個", "{n} items"), "2 個");
         assert_eq!(tr!("開啟", "Open"), "開啟");
+        assert_eq!(tr!(96, 110), 96);
         assert_eq!(trn!(n; "{} 個項目", "{} item", "{} items", n), "2 個項目");
+    }
+
+    #[test]
+    fn simplified_formatting_keeps_the_values() {
+        // 樣板轉成简体，填進去的檔名、路徑照原樣（不會把使用者的「資料夾A」改成「资料夹A」）
+        let (name, e) = ("資料夾A", "存取被拒");
+        assert_eq!(format_hans("無法開啟「{name}」：{e}", format_args!("無法開啟「{name}」：{e}")), "无法打开“資料夾A”：存取被拒");
+        // （參數不能寫字串或整數常值：編譯器會把它併進樣板，見 trf!）
+        let (twelve, five, six, three, seven, code) = (12, 5, 6, 3, 7, 255);
+        assert_eq!(format_hans("{} 個檔案", format_args!("{} 個檔案", twelve)), "12 个文件");
+        assert_eq!(format_hans("{} 列 × {} 欄", format_args!("{} 列 × {} 欄", five, six)), "5 行 × 6 列");
+        // 值剛好和樣板的文字一樣：照順序對，不會亂掉
+        let v = "個檔案";
+        assert_eq!(format_hans("{v}：{} 個檔案", format_args!("{v}：{} 個檔案", three)), "個檔案：3 个文件");
+        // 格式設定（寬度、對齊、{{ }}）照樣有效
+        assert_eq!(format_hans("{{檔案}} {:>4}", format_args!("{{檔案}} {:>4}", seven)), "{文件}    7");
+        assert_eq!(format_hans("錯誤 0x{:08X}", format_args!("錯誤 0x{:08X}", code)), "错误 0x000000FF");
+        // trn! 與 trf! 的展開（全域語言不切換，直接呼叫简体的那一條）
+        let n = 3;
+        assert_eq!(format_hans("{} 個項目", format_args!("{} 個項目", n)), "3 个项目");
     }
 }

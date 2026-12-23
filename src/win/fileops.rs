@@ -9,6 +9,7 @@ use super::sys::*;
 use super::util::*;
 use feather_core::paths;
 use feather_core::plan::{self, OpKind, Planned};
+use feather_core::recyclebin::BinItem;
 use feather_core::undo::{self, Action, RecycleInfo};
 use std::collections::HashMap;
 
@@ -21,11 +22,13 @@ pub struct OpReport {
     pub cancelled: bool,
     /// 這是復原操作（不再記入復原紀錄）
     pub undo: bool,
+    /// 這次複製、移動在目的地新出現或覆蓋掉的項目（完整路徑；完成後選取它們）
+    pub created: Vec<String>,
 }
 
 impl OpReport {
     fn rejected(kind: OpKind, count: usize, error: String) -> OpReport {
-        OpReport { kind, completed: 0, skipped: count, errors: vec![error], cancelled: false, undo: false }
+        OpReport { kind, completed: 0, skipped: count, errors: vec![error], cancelled: false, undo: false, created: vec![] }
     }
 }
 
@@ -35,12 +38,61 @@ pub fn start(kind: OpKind, sources: Vec<String>, destination: Option<String>, ow
         unsafe {
             CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         }
-        let report = execute(kind, &sources, destination.as_deref(), owner);
+        // 貼上、搬移：記下目的地原本有什麼，完成後才知道哪些是這次貼上的
+        let into = destination.as_deref().filter(|_| matches!(kind, OpKind::Copy | OpKind::Move));
+        let before = into.map(|d| (stamps(d), pasted_sources(&sources, d)));
+        let mut report = execute(kind, &sources, destination.as_deref(), owner);
+        if let (Some(dest), Some((before, mut from))) = (into, before) {
+            report.created = pasted_in(dest, before, &mut from, &sources, kind == OpKind::Move);
+        }
         unsafe {
             CoUninitialize();
         }
         app::post(WorkerMsg::FileOp(report));
     });
+}
+
+fn stamp_of(m: &std::fs::Metadata) -> plan::Stamp {
+    plan::Stamp { size: if m.is_dir() { 0 } else { m.len() }, modified: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64) }
+}
+
+/// （是不是資料夾, 大小與修改時間）；不存在或讀不到時是 None
+pub(super) fn stat(path: &str) -> Option<(bool, plan::Stamp)> {
+    let m = std::fs::symlink_metadata(paths::to_long_path(path)).ok()?;
+    Some((m.is_dir(), stamp_of(&m)))
+}
+
+/// 資料夾裡每個項目的名稱、大小與修改時間（讀不到時是空的）
+fn stamps(dir: &str) -> Vec<(String, plan::Stamp)> {
+    let Ok(read) = std::fs::read_dir(paths::to_long_path(dir)) else { return Vec::new() };
+    read.flatten().filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), stamp_of(&e.metadata().ok()?)))).collect()
+}
+
+fn pasted_sources(sources: &[String], dest: &str) -> Vec<plan::PastedSource> {
+    sources
+        .iter()
+        .map(|src| {
+            let m = std::fs::symlink_metadata(paths::to_long_path(src)).ok();
+            plan::PastedSource {
+                name: paths::file_name(src).to_string(),
+                is_dir: m.as_ref().is_some_and(|m| m.is_dir()),
+                stamp: m.as_ref().map(stamp_of).unwrap_or_default(),
+                same_dir: paths::parent(src).is_some_and(|p| paths::same_path(&p, dest)),
+                gone: false,
+            }
+        })
+        .collect()
+}
+
+/// 操作後目的地裡這次貼上的項目（完整路徑）
+fn pasted_in(dest: &str, before: Vec<(String, plan::Stamp)>, from: &mut [plan::PastedSource], sources: &[String], moving: bool) -> Vec<String> {
+    let before: HashMap<String, plan::Stamp> = before.into_iter().map(|(n, s)| (n.to_lowercase(), s)).collect();
+    if moving {
+        for (s, path) in from.iter_mut().zip(sources) {
+            s.gone = fs::attributes(path).is_none();
+        }
+    }
+    plan::pasted_names(&before, &stamps(dest), from, moving).into_iter().map(|n| paths::join(dest, &n)).collect()
 }
 
 fn shell_error(code: i32) -> String {
@@ -119,7 +171,7 @@ fn shell_operation(kind: OpKind, sources: &[&str], dest: Option<&str>, rename_on
 
 fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: HWND) -> OpReport {
     if sources.is_empty() {
-        return OpReport { kind, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: false };
+        return OpReport { kind, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: false, created: vec![] };
     }
     let protected = fs::protected_folders();
     let items = match plan::plan(kind, sources, destination, &protected) {
@@ -173,7 +225,7 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
                 kind.verb()
             ));
             let remaining = accepted.len() - completed;
-            return OpReport { kind, completed, skipped: skipped + remaining, errors, cancelled: true, undo: false };
+            return OpReport { kind, completed, skipped: skipped + remaining, errors, cancelled: true, undo: false, created: vec![] };
         }
         if rc != 0 {
             skipped += batch.len();
@@ -182,7 +234,7 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
             completed += batch.len();
         }
     }
-    OpReport { kind, completed, skipped, errors, cancelled: false, undo: false }
+    OpReport { kind, completed, skipped, errors, cancelled: false, undo: false, created: vec![] }
 }
 
 // ---------------------------------------------------------------- 復原
@@ -194,9 +246,9 @@ pub fn start_undo(action: Action, owner: HWND) {
             CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         }
         let report = match action {
-            Action::Move { items } => undo_moves(&items, owner),
+            Action::Move { items, .. } => undo_moves(&items, owner),
             Action::Recycle { items, since, until } => undo_recycle(&items, since, until),
-            Action::Rename { .. } | Action::Renames { .. } | Action::NewFolder { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true },
+            Action::Rename { .. } | Action::Renames { .. } | Action::NewFolder { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true, created: vec![] },
         };
         unsafe {
             CoUninitialize();
@@ -239,7 +291,7 @@ fn move_back(from: &str, to: &str, owner: HWND) -> Result<(), String> {
 }
 
 fn undo_moves(items: &[(String, String)], owner: HWND) -> OpReport {
-    let mut report = OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true };
+    let mut report = OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true, created: vec![] };
     for (original, moved) in items {
         let name = paths::file_name(original);
         let result = if !exists(moved) {
@@ -260,12 +312,18 @@ fn undo_moves(items: &[(String, String)], owner: HWND) -> OpReport {
     report
 }
 
-/// 一個磁碟的資源回收筒紀錄：（所在資料夾, $I 檔名, 內容）
-type BinRecords = Vec<(std::path::PathBuf, String, RecycleInfo)>;
+/// 一個磁碟的資源回收筒紀錄，依原本的路徑（不分大小寫）分組：（所在資料夾, $I 檔名, 內容）。
+/// 分組後一次復原上萬個項目也不必每個都翻遍全部紀錄
+type BinRecords = HashMap<String, Vec<(std::path::PathBuf, String, RecycleInfo)>>;
+
+/// [`BinRecords`] 的鍵
+fn bin_key(original: &str) -> String {
+    paths::fold_case(paths::trim_end_sep(original))
+}
 
 /// 讀出某個磁碟資源回收筒中的所有 `$I` 紀錄（只讀得到目前使用者自己的那一份）。
 fn scan_bin(root: &str) -> BinRecords {
-    let mut out = Vec::new();
+    let mut out = BinRecords::new();
     let bin = paths::join(root, "$Recycle.Bin");
     let Ok(users) = std::fs::read_dir(&bin) else { return out };
     for user in users.flatten() {
@@ -279,7 +337,7 @@ fn scan_bin(root: &str) -> BinRecords {
                 continue;
             }
             if let Some(info) = std::fs::read(f.path()).ok().and_then(|b| undo::parse_recycle_info(&b)) {
-                out.push((user.path(), name, info));
+                out.entry(bin_key(&info.original)).or_default().push((user.path(), name, info));
             }
         }
     }
@@ -287,7 +345,7 @@ fn scan_bin(root: &str) -> BinRecords {
 }
 
 fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
-    let mut report = OpReport { kind: OpKind::Delete, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true };
+    let mut report = OpReport { kind: OpKind::Delete, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true, created: vec![] };
     let mut bins: HashMap<String, BinRecords> = HashMap::new();
     let mut touched: Vec<String> = Vec::new();
     for original in items {
@@ -305,16 +363,15 @@ fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
                 return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.").into());
             }
             let records = bins.entry(root.to_lowercase()).or_insert_with(|| scan_bin(root));
-            let infos: Vec<RecycleInfo> = records.iter().map(|r| r.2.clone()).collect();
+            let same = records.entry(bin_key(original)).or_default();
+            let infos: Vec<RecycleInfo> = same.iter().map(|r| r.2.clone()).collect();
             let Some(i) = undo::pick_restore(&infos, original, since, until) else {
                 return Err(tr!("在資源回收筒找不到，可能已永久刪除或資源回收筒已清空。", "It's not in the Recycle Bin; it may have been permanently deleted or the Recycle Bin was emptied.").into());
             };
-            let (dir, info_name, _) = records.remove(i);
+            let (dir, info_name, _) = same.remove(i);
             let data_name = undo::data_name_for(&info_name).ok_or(tr!("資源回收筒的紀錄格式不符。", "The Recycle Bin record has an unexpected format."))?;
             let data = dir.join(&data_name).to_string_lossy().into_owned();
-            ensure_parent(original)?;
-            super::fileops::rename(&data, original)?;
-            let _ = std::fs::remove_file(dir.join(&info_name));
+            put_back(&data, &dir.join(&info_name).to_string_lossy(), original)?;
             touched.push(dir.to_string_lossy().into_owned());
             if let Some(p) = paths::parent(original) {
                 touched.push(p);
@@ -329,16 +386,135 @@ fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
             }
         }
     }
-    // 讓檔案總管與資源回收筒視窗知道內容變了
-    touched.sort();
-    touched.dedup();
-    for dir in touched {
+    notify_dirs(touched);
+    report
+}
+
+/// 把資源回收筒裡的一個項目放回原位置（不覆蓋同名項目），並刪掉它的紀錄
+fn put_back(data: &str, info: &str, original: &str) -> Result<(), String> {
+    if exists(original) {
+        return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.").into());
+    }
+    ensure_parent(original)?;
+    rename(data, original)?;
+    let _ = std::fs::remove_file(info);
+    Ok(())
+}
+
+/// 讓檔案總管與資源回收筒視窗知道內容變了
+fn notify_dirs(mut dirs: Vec<String>) {
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
         let w = wide(&dir);
         unsafe {
             SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, w.as_ptr() as *const std::ffi::c_void, std::ptr::null());
         }
     }
+}
+
+/// 資源回收筒畫面的「還原」：在背景搬回原位置，完成後送 WorkerMsg::Restored（`created` 是還原回去的項目）
+pub fn start_restore(items: Vec<BinItem>) {
+    std::thread::spawn(move || {
+        unsafe {
+            CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        }
+        let mut report = OpReport { kind: OpKind::Delete, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: false, created: vec![] };
+        let mut touched = Vec::new();
+        for item in &items {
+            match put_back(&item.data, &item.info, &item.original) {
+                Ok(()) => {
+                    report.completed += 1;
+                    touched.extend(paths::parent(&item.data));
+                    touched.extend(paths::parent(&item.original));
+                    report.created.push(item.original.clone());
+                }
+                Err(e) => {
+                    report.skipped += 1;
+                    report.errors.push(trf!("{}：{e}", "{}: {e}", paths::file_name(&item.original).to_string()));
+                }
+            }
+        }
+        notify_dirs(touched);
+        unsafe {
+            CoUninitialize();
+        }
+        app::post(WorkerMsg::Restored(report));
+    });
+}
+
+/// 資源回收筒畫面的「永久刪除」：在背景刪掉選取項目的資料（`$R`），刪掉的再刪紀錄（`$I`），完成後送
+/// WorkerMsg::Purged。確認由 Stillfeather 自己問過了；進度與取消由 Windows 處理。
+pub fn start_purge(items: Vec<BinItem>, owner: HWND) {
+    std::thread::spawn(move || {
+        unsafe {
+            CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        }
+        let report = purge(&items, owner);
+        unsafe {
+            CoUninitialize();
+        }
+        app::post(WorkerMsg::Purged(report));
+    });
+}
+
+fn purge(items: &[BinItem], owner: HWND) -> OpReport {
+    let mut report = OpReport { kind: OpKind::DeletePermanently, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: false, created: vec![] };
+    let name = |item: &BinItem| paths::file_name(&item.original).to_string();
+    let mut accepted = Vec::new();
+    for item in items {
+        // 只刪回收筒裡成對的紀錄與資料（見 BinItem::is_record）
+        if item.is_record() && std::fs::symlink_metadata(&item.data).is_ok() {
+            accepted.push(item);
+        } else {
+            report.skipped += 1;
+            report.errors.push(trf!("{}：{}", "{}: {}", name(item), tr!("資源回收筒裡找不到這個項目", "This item is no longer in the Recycle Bin")));
+        }
+    }
+    if accepted.is_empty() {
+        return report;
+    }
+    let datas: Vec<&str> = accepted.iter().map(|i| i.data.as_str()).collect();
+    let (aborted, rc) = shell_operation(OpKind::DeletePermanently, &datas, None, false, owner);
+    report.cancelled = aborted;
+    let mut touched = Vec::new();
+    for item in accepted {
+        // 確定資料不在了才刪紀錄：刪到一半取消或失敗的項目留在回收筒裡
+        if std::fs::symlink_metadata(&item.data).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            let _ = std::fs::remove_file(&item.info);
+            report.completed += 1;
+            touched.extend(paths::parent(&item.data));
+        } else {
+            report.skipped += 1;
+            if !aborted {
+                let why = if rc != 0 { shell_error(rc) } else { tr!("沒有刪除", "Not deleted").to_string() };
+                report.errors.push(trf!("{}：{}", "{}: {}", name(item), why));
+            }
+        }
+    }
+    notify_dirs(touched);
     report
+}
+
+/// 「清空資源回收筒」：和 Windows 的清空相同（所有磁碟、目前使用者），完成後送 WorkerMsg::Emptied。
+/// 確認由 Stillfeather 自己問過了，不播音效；項目多時 Windows 顯示進度，可以取消。
+pub fn start_empty(owner: HWND) {
+    #[cfg_attr(windows, link(name = "shell32", kind = "raw-dylib"))]
+    extern "system" {
+        fn SHEmptyRecycleBinW(owner: HWND, root: *const u16, flags: u32) -> i32;
+    }
+    const SHERB_NOCONFIRMATION: u32 = 0x1;
+    const SHERB_NOSOUND: u32 = 0x4;
+    std::thread::spawn(move || {
+        unsafe {
+            CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        }
+        let hr = unsafe { SHEmptyRecycleBinW(owner, std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOSOUND) };
+        unsafe {
+            CoUninitialize();
+        }
+        app::post(WorkerMsg::Emptied(hr));
+    });
 }
 
 /// 需要讀檔案系統的檢查（移植自 C#）。
@@ -429,11 +605,13 @@ pub fn rename_all(pairs: &[(String, String)]) -> Vec<Result<(), String>> {
         let dir = feather_core::paths::parent(&pairs[i].0).unwrap_or_default();
         feather_core::paths::join(&dir, &format!(".stillfeather-rename-{pid}-{i}"))
     };
+    // 暫時的名稱屬於哪一項：先做成對照表（一次改幾千個又要經過暫時名稱時，逐一比對會讓畫面停很久）
+    let temps: std::collections::HashMap<String, usize> = (0..pairs.len()).map(|i| (temp(i), i)).collect();
     let mut results: Vec<Result<(), String>> = vec![Err(String::new()); pairs.len()];
     // 改成暫時名稱失敗的，後面那一步就不做
     let mut failed = vec![false; pairs.len()];
     for (from, to, done) in feather_core::batchrename::steps(pairs, temp) {
-        let index = done.or_else(|| (0..pairs.len()).find(|i| temp(*i) == to));
+        let index = done.or_else(|| temps.get(&to).copied());
         if index.is_some_and(|i| failed[i]) {
             continue;
         }

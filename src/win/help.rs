@@ -510,11 +510,12 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     let preview_rows: Vec<(&str, &str)> = if !settings.preview {
         vec![menu_row]
     } else if settings.space_preview {
-        vec![(tr!("滑鼠停在項目上＋按住空白鍵", "Hover over an item + hold Space"), tr!("預覽滑鼠下的項目，放開就關閉", "Preview the item under the mouse; release to close")), menu_row]
+        vec![(tr!("滑鼠停在項目上＋按住空白鍵", "Hover over an item + hold Space"), tr!("預覽滑鼠下的項目，放開就關閉；輕點一下讓預覽留著", "Preview the item under the mouse; release to close, or tap to keep it open")), menu_row]
     } else {
         vec![
             (tr!("滑鼠停在項目上", "Hover over an item"), tr!("在旁邊預覽圖片、文字、程式碼、PDF 與影片，移開就關閉", "Preview images, text, code, PDFs and videos next to it; move away to close")),
             (tr!("按住空白鍵", "Hold Space"), tr!("放大預覽（懸停或選取的項目），放開就關閉；按住時方向鍵換下一個", "Enlarge the preview (the hovered or selected item); release to close. Arrow keys move to the next item while holding")),
+            (tr!("輕點空白鍵", "Tap Space"), tr!("放大預覽並留著，再按一次空白鍵或 Esc 關閉", "Enlarge the preview and keep it open; press Space again or Esc to close")),
             menu_row,
         ]
     };
@@ -522,6 +523,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     blocks.push(Block::Section(s(tr!("滑鼠", "Mouse"))));
     blocks.push(Block::Keys(rows(&[
         (tr!("滑鼠側鍵", "Mouse side buttons"), tr!("上一頁／下一頁", "Back/forward")),
+        (tr!("上一頁／下一頁按鈕按右鍵", "Right-click Back or Forward"), tr!("列出去過的資料夾，點了直接跳過去", "List the folders you've been to and jump straight to one")),
         (tr!("分頁上按中鍵", "Middle-click a tab"), tr!("關閉分頁", "Close the tab")),
         (tr!("資料夾上按中鍵", "Middle-click a folder"), tr!("在新分頁開啟，不切過去（按住 Shift 時切過去）；清單、側欄與路徑列都可以", "Open it in a new tab without switching to it (hold Shift to switch); works in the list, the sidebar and the path bar")),
         (tr!("拖曳側欄的標籤標題", "Drag a sidebar section heading"), tr!("調整「常用位置」「磁碟」與自訂標籤的順序", "Reorder Favorites, Drives and your own sections")),
@@ -537,8 +539,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         glyph: glyph::SEARCH,
         blocks: vec![
             Block::Text(s(tr!(
-                "按 Ctrl+F 或右上角的放大鏡，輸入檔名後按 Enter。搜尋框右邊的範圍按鈕（寫著目前的範圍，例如「含子資料夾 ▾」）決定搜尋哪裡：只搜這個資料夾、含子資料夾（預設），或整台電腦的本機與卸除式磁碟；已經有結果時換範圍會重新搜尋。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。看完結果要回到原本的資料夾：按搜尋框右邊的 ×、在搜尋框按 Esc，或清空搜尋框後按 Enter。搜尋結果多一欄「所在位置」，搜尋目前的資料夾時寫成從這個資料夾開始的相對位置，滑鼠停在格子上看完整路徑。",
-                "Press Ctrl+F or the magnifier at the top right, type a file name and press Enter. The scope button in the search box (it shows the current scope, such as “Subfolders ▾”) sets where to look: this folder only, including subfolders (the default), or every local and removable drive on the PC; changing it re-runs a search that's already showing. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel. To go back to the folder afterwards, click the × in the search box, press Esc in the search box, or clear the box and press Enter. Search results get a Location column; when searching the current folder it shows the path from that folder, and hovering shows the full path."
+                "按 Ctrl+F 或右上角的放大鏡輸入檔名：打字時清單馬上只留下名稱符合的項目，按 Enter 才搜尋。搜尋框右邊的範圍按鈕（寫著目前的範圍，例如「含子資料夾 ▾」）決定搜尋哪裡：只搜這個資料夾、含子資料夾（預設），或整台電腦的本機與卸除式磁碟；已經有結果時換範圍會重新搜尋。只比對檔名，不讀取檔案內容；結果邊找邊出現，按 Esc 取消。看完結果要回到原本的資料夾：按搜尋框右邊的 ×、在搜尋框按 Esc，或清空搜尋框後按 Enter。搜尋結果多一欄「所在位置」，搜尋目前的資料夾時寫成從這個資料夾開始的相對位置，滑鼠停在格子上看完整路徑。",
+                "Press Ctrl+F or the magnifier at the top right and type a file name: the list narrows to matching names as you type, and Enter starts a search. The scope button in the search box (it shows the current scope, such as “Subfolders ▾”) sets where to look: this folder only, including subfolders (the default), or every local and removable drive on the PC; changing it re-runs a search that's already showing. Only file names are matched, not contents. Results appear as they're found; press Esc to cancel. To go back to the folder afterwards, click the × in the search box, press Esc in the search box, or clear the box and press Enter. Search results get a Location column; when searching the current folder it shows the path from that folder, and hovering shows the full path."
             ))),
             Block::Section(s(tr!("最近搜尋", "Recent searches"))),
             Block::Text(s(tr!(
@@ -611,8 +613,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         blocks: vec![
             Block::Section(s(tr!("拖放", "Drag and drop"))),
             Block::Text(s(tr!(
-                "檔案與資料夾可以直接拖到資料夾、另一欄、側欄的資料夾或磁碟。規則和檔案總管一樣：同一個磁碟移動、不同磁碟複製；按住 Ctrl 複製、Shift 移動、Alt 建立捷徑，用右鍵拖曳會跳出選單。拖到分頁上停一下就切換到那個分頁。把資料夾拖到側欄的「常用位置」或自訂標籤的標題，就會釘選在那個標籤裡。",
-                "Drag files and folders onto a folder, the other pane, or a folder or drive in the sidebar. The rules match File Explorer: the same drive moves, another drive copies; hold Ctrl to copy, Shift to move or Alt to create a shortcut, or drag with the right button for a menu. Pause over a tab to switch to it. Drag a folder onto the sidebar's “Favorites” heading, or one of your own section headings, to pin it there."
+                "檔案與資料夾可以直接拖到資料夾、另一欄、側欄的資料夾或磁碟。規則和檔案總管一樣：同一個磁碟移動、不同磁碟複製；按住 Ctrl 複製、Shift 移動、Alt 建立捷徑，用右鍵拖曳，放開時出現選單：複製、移動、建立捷徑，以及 7-Zip、WinRAR 等壓縮程式的解壓縮選項（拖到原本資料夾的空白處也可以）。拖到分頁上停一下就切換到那個分頁。把資料夾拖到側欄的「常用位置」或自訂標籤的標題，就會釘選在那個標籤裡。",
+                "Drag files and folders onto a folder, the other pane, or a folder or drive in the sidebar. The rules match File Explorer: the same drive moves, another drive copies; hold Ctrl to copy, Shift to move or Alt to create a shortcut, or drag with the right button for a menu to copy, move or create shortcuts, plus the extract commands of 7-Zip, WinRAR and other archivers (it works in the same folder's empty space too). Pause over a tab to switch to it. Drag a folder onto the sidebar's “Favorites” heading, or one of your own section headings, to pin it there."
             ))),
             Block::Section(s(tr!("側欄的標籤", "Sidebar sections"))),
             Block::Bullets(vec![
@@ -628,6 +630,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ]),
             Block::Section(s(tr!("批次重新命名", "Renaming several items"))),
             Block::Bullets(vec![
+                s(tr!("一次改一個時，打好名稱按 Tab 直接改下一個（Shift+Tab 改上一個）。", "When renaming one by one, press Tab to go on to the next item (Shift+Tab for the previous one).")),
                 s(tr!("選多個項目按 F2（或右鍵「批次重新命名…」）：可以尋找取代（區分大小寫、連副檔名一起改），也可以在名稱前面或後面加上編號（起始數字、位數、分隔字）。", "Select several items and press F2 (or right-click › Rename all…): find and replace text (optionally matching case or including the extension), and add numbers before or after the name (start, digits, separator).")),
                 s(tr!("尋找留空、「取代為」有寫時，整個名稱（不含副檔名）換成那段文字，通常再加上編號，例如「旅行_01.jpg」「旅行_02.jpg」。", "Leave Find empty and fill in Replace with to replace the whole name (not the extension), usually with numbers added, such as Trip_01.jpg, Trip_02.jpg.")),
                 s(tr!("下面即時列出改名前後的對照；名稱無效、互相重複或和資料夾裡其他項目同名的以橘色標出，不會改名。編號照清單上的順序。", "The list below shows the names before and after as you type; names that are invalid, repeated or already used in the folder are shown in orange and won't be renamed. Numbers follow the order in the list.")),
@@ -637,6 +640,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Bullets(vec![
                 s(tr!("Delete 送到資源回收筒；要不要先確認照 Windows 資源回收筒「內容」裡的設定。", "Delete sends items to the Recycle Bin; whether it asks first follows the Recycle Bin's own setting in Windows.")),
                 s(tr!("Shift+Delete 永久刪除，一定先確認，無法復原。", "Shift+Delete deletes permanently; it always asks first and can't be undone.")),
+                s(tr!("側欄的「資源回收筒」列出刪除的項目：按右鍵（或在預覽視窗）按「還原」放回原處，原位置已經有同名項目時不覆蓋；右鍵也可以開啟原始位置。", "Recycle Bin in the sidebar lists deleted items: right-click (or use the preview) and choose Restore to put them back; an existing item of the same name is never overwritten. The menu can also open the original location.")),
+                s(tr!("回收筒裡按 Delete 永久刪除選取的項目；「清空回收筒」（或在側欄按右鍵）全部刪掉。兩個都一定先確認。", "In the Recycle Bin, Delete removes the selected items for good; Empty bin (or right-click it in the sidebar) removes everything. Both always ask first.")),
                 s(tr!("Ctrl+Z 復原最近 30 個重新命名、移動與刪除；原位置已經有同名檔案時不會覆蓋它。", "Ctrl+Z undoes your last 30 renames, moves and deletes; it never overwrites a file of the same name.")),
                 s(tr!("右鍵「移到新資料夾…」把選取的項目搬進一個新資料夾並直接改名；按一次 Ctrl+Z 全部搬回原處、刪掉那個資料夾。", "Right-click › Move to new folder… puts the selected items in a new folder and lets you name it; one Ctrl+Z moves them all back and removes the folder.")),
             ]),
@@ -654,6 +659,10 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Text(s(tr!(
                 "按路徑列的任何一層直接前往，按每一層右邊的箭頭列出那一層的子資料夾。Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（..、子資料夾名稱）或檔案路徑（開啟所在資料夾並選取它）。輸入 \\\\電腦名稱 列出那台電腦或 NAS 分享的資料夾，需要帳號密碼時會跳出 Windows 的登入視窗。",
                 "Click any part of the path bar to go there, or the arrow beside it to list its subfolders. Ctrl+E turns it into a text box for a full path, a relative path (.., a subfolder name) or a file path (opens its folder and selects it). Type \\\\computer-name to list what that PC or NAS shares; Windows asks for a user name and password when needed."
+            ))),
+            Block::Text(s(tr!(
+                "按 Ctrl+P 快速前往：打幾個字就列出最近去過或釘選的資料夾，↑↓ 選、Enter 前往（Ctrl+Enter 開在新分頁）。在路徑框打路徑時，下面列出符合的子資料夾，Tab 補上；~ 代表使用者資料夾。",
+                "Ctrl+P is Quick go: type a few letters to list recent and pinned folders, pick with ↑↓ and press Enter (Ctrl+Enter opens a new tab). While typing a path, matching subfolders are listed below and Tab completes; ~ means your user folder."
             ))),
             Block::Text(s(tr!(
                 "按 Shift+Enter 只開啟所在的資料夾並選取那個項目，不執行：貼上程式、捷徑的路徑只是想找到它時用。",
@@ -677,16 +686,16 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         glyph: glyph::VIEW_DETAILS,
         blocks: vec![
             Block::Text(s(tr!(
-                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。檢視模式記在各個資料夾，「檢視 › 套用到所有資料夾」可以統一。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。",
-                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers its view (“View › Apply to all folders” makes them all the same). Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
+                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。兩者都記在各個資料夾（「下載」預設最新的在最上面），「檢視 › 套用到所有資料夾」可以把檢視統一。詳細資料的名稱欄可以拉寬，「檢視 › 名稱欄回到自動寬度」改回來。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。",
+                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
             ))),
             Block::Text(s(tr!(
-                "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。",
-                "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%."
+                "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）的圖示另外在 設定 › 文字與語言 的「工具列圖示大小」放大到 175%；檔案、資料夾、分頁與側欄的右鍵選單在同一頁的「右鍵選單大小」放大到 150%。",
+                "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%. The row of buttons above the file list (New folder, Cut, Copy… Sort, View) has its own “Toolbar icon size” in Settings › Text & language, up to 175%, and right-click menus have “Right-click menu size” on the same page, up to 150%."
             ))),
             Block::Text(s(tr!(
-                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
-                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片、調整大小或稍微移動位置，只拿掉「Stillfeather」字樣，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
+                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, resizes or nudges it, hides just the “Stillfeather” name, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
             ))),
             Block::Section(s(tr!("拍攝日期、尺寸、長度", "Date taken, dimensions and length"))),
             Block::Text(s(tr!(
@@ -695,8 +704,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("分頁與雙欄", "Tabs and panes"))),
             Block::Text(s(tr!(
-                "左右兩欄各自有分頁和上一頁／下一頁紀錄，按上一頁回到剛才的資料夾時，原本選取的項目與捲動位置都還原；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
-                "Each pane has its own tabs and back/forward history, and going back to a folder restores the items you had selected and where you had scrolled; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
+                "視窗的大小、位置和最大化會記住；沒有要還原的分頁時（和按 Win+E 時）顯示的起始資料夾，可以在 設定 › 檔案瀏覽 自訂。左右兩欄各自有分頁和上一頁／下一頁紀錄，按上一頁回到剛才的資料夾時，原本選取的項目與捲動位置都還原；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
+                "The window's size, position and maximized state are remembered, and you can choose the start folder (shown when there are no tabs to restore, and on Win+E) in Settings › Browsing. Each pane has its own tabs and back/forward history, and going back to a folder restores the items you had selected and where you had scrolled; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
             ))),
         ],
     });

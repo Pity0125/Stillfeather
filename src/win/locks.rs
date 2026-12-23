@@ -5,7 +5,8 @@
 //!
 //! 先找出「真的被鎖住」的檔案：用刪除權限、允許別人讀寫刪除的方式開一次，失敗而且是共用違規
 //! （ERROR_SHARING_VIOLATION）才算。開著檔案、但允許刪除的程式（防毒、索引、很多文字編輯器）不擋操作，不列出來，
-//! 免得什麼都要問。資料夾要掃描裡面的檔案：最多 [`SCAN_LIMIT`] 個、[`SCAN_BUDGET_MS`] 毫秒（同 File Locksmith 設上限）。
+//! 免得什麼都要問。資料夾要掃描裡面的檔案：最多 [`SCAN_LIMIT`] 個、[`SCAN_BUDGET_MS`] 毫秒（同 File Locksmith 設上限；
+//! 選取很多項目時也以這個時間為限）。
 //! 只檢查本機磁碟上的項目（網路上的開檔可能要等很久，Restart Manager 也看不到別台電腦的程式）。
 
 use super::fs;
@@ -123,6 +124,10 @@ pub fn locked_files(items: &[String]) -> (Vec<String>, bool) {
     let mut checked = 0usize;
     let mut stack: Vec<String> = Vec::new();
     for item in items.iter().filter(|p| fs::on_local_drive(p)) {
+        // 選了上萬個項目時也不能讓視窗停太久（沒檢查到的照 Windows 自己的訊息）
+        if started.elapsed() > budget {
+            return (locked, true);
+        }
         if fs::is_dir(item) && !fs::is_link_path(item) {
             stack.push(item.clone());
         } else {

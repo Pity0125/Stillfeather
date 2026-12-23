@@ -46,6 +46,9 @@ pub fn url_base_name(url: &str) -> String {
     let name = sanitize(host);
     if name.is_empty() {
         "Link".to_string()
+    } else if crate::paths::is_reserved_device_name(&name) {
+        // 「con.example.com.url」在 Windows 會被當成主控台裝置，寫進去什麼檔案都不會出現
+        format!("_{name}")
     } else {
         name
     }
@@ -186,6 +189,8 @@ mod tests {
         assert_eq!(url_base_name("https://docs.rs#top"), "docs.rs");
         assert_eq!(url_base_name("https://[::1]:8080/"), "[__1]_8080");
         assert_eq!(url_base_name("https:///path"), "Link");
+        assert_eq!(url_base_name("https://con.example.com/"), "_con.example.com");
+        assert_eq!(url_base_name("https://console.example.com/"), "console.example.com");
         assert_eq!(url_file("https://a.com"), "[InternetShortcut]\r\nURL=https://a.com\r\n");
     }
 

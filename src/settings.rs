@@ -36,10 +36,13 @@ impl ThemeMode {
 /// 介面語言
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
-    /// 跟隨 Windows 的顯示語言：中文（繁體、簡體）用繁體中文，其他用英文
+    /// 跟隨 Windows 的顯示語言：简体中文的 Windows 用简体中文，其他中文用繁體中文，其他語言用英文
     #[default]
     System,
+    /// 繁體中文
     Chinese,
+    /// 简体中文（大陆用語，見 i18n::zhcn）
+    SimplifiedChinese,
     English,
 }
 
@@ -48,6 +51,7 @@ impl Language {
         match self {
             Language::System => "System",
             Language::Chinese => "zh-TW",
+            Language::SimplifiedChinese => "zh-CN",
             Language::English => "en",
         }
     }
@@ -55,18 +59,21 @@ impl Language {
     pub fn parse(s: &str) -> Option<Language> {
         match s {
             "System" => Some(Language::System),
-            "zh-TW" | "zh" => Some(Language::Chinese),
+            "zh-TW" | "zh" | "zh-Hant" => Some(Language::Chinese),
+            "zh-CN" | "zh-Hans" | "zh-SG" => Some(Language::SimplifiedChinese),
             "en" | "en-US" => Some(Language::English),
             _ => None,
         }
     }
 
-    /// 要不要用英文：`system_chinese` 是 Windows 的顯示語言是不是中文
-    pub fn english(self, system_chinese: bool) -> bool {
+    /// 實際用的介面語言：`system_langid` 是 Windows 的顯示語言（GetUserDefaultUILanguage）
+    pub fn resolve(self, system_langid: u16) -> crate::i18n::Lang {
+        use crate::i18n::Lang;
         match self {
-            Language::System => !system_chinese,
-            Language::Chinese => false,
-            Language::English => true,
+            Language::System => crate::i18n::lang_for_langid(system_langid),
+            Language::Chinese => Lang::Traditional,
+            Language::SimplifiedChinese => Lang::Simplified,
+            Language::English => Lang::English,
         }
     }
 }
@@ -80,6 +87,18 @@ pub const MAX_FAVORITES: usize = 100;
 pub const TEXT_SIZES: [u32; 4] = [100, 115, 130, 150];
 pub const TEXT_SIZE_MIN: u32 = 100;
 pub const TEXT_SIZE_MAX: u32 = 200;
+/// 工具列（檔案清單上方的動作列）按鈕與圖示的大小（百分比）：設定 › 文字與語言 的四個級距，和文字大小一樣選。
+/// 設定檔手改成其他值也接受（收進 [`ICON_SIZE_MIN`]～[`ICON_SIZE_MAX`]）
+pub const ICON_SIZES: [u32; 4] = [100, 125, 150, 175];
+pub const ICON_SIZE_MIN: u32 = 100;
+pub const ICON_SIZE_MAX: u32 = 200;
+/// 右鍵選單的大小（百分比）：設定 › 文字與語言 的四個級距。手改的其他值收進 [`MENU_SIZE_MIN`]～[`MENU_SIZE_MAX`]
+pub const MENU_SIZES: [u32; 4] = [100, 115, 130, 150];
+pub const MENU_SIZE_MIN: u32 = 80;
+pub const MENU_SIZE_MAX: u32 = 200;
+/// 名稱欄手動拉過的寬度的合理範圍（邏輯像素）
+pub const NAME_WIDTH_MIN: i32 = 80;
+pub const NAME_WIDTH_MAX: i32 = 4000;
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +142,8 @@ pub struct Settings {
     pub update_reminders: bool,
     /// 啟動時還原上次的分頁（Rust 版專用，見 session.rs）
     pub restore_tabs: bool,
+    /// 起始資料夾（開啟時、Win+E 的首頁；Rust 版專用）。None 是使用者資料夾
+    pub start_folder: Option<String>,
     /// 相片資料夾（圖片與影片佔一半以上）沒記住檢視時用大圖示顯示縮圖，和檔案總管相同（Rust 版專用）。
     /// 「套用到所有資料夾」時關掉：之後所有資料夾都用同一個檢視。
     pub media_folder_icons: bool,
@@ -132,10 +153,24 @@ pub struct Settings {
     pub folders_on_top: bool,
     /// 文字大小（百分比，Rust 版專用；見 [`TEXT_SIZES`]）
     pub text_size: u32,
+    /// 工具列按鈕與圖示的大小（百分比，Rust 版專用；見 [`ICON_SIZES`]）。只是外觀：看不懂就用預設值
+    pub icon_size: u32,
+    /// 右鍵選單的大小（百分比，Rust 版專用；見 [`MENU_SIZES`]）。只是外觀：看不懂就用預設值
+    pub menu_size: u32,
+    /// 名稱欄手動拉過的寬度（邏輯像素，以 100% 文字大小計；0 是自動），單欄與雙欄分開記（Rust 版專用）
+    pub name_width: i32,
+    pub name_width_dual: i32,
     /// 側欄左上角顯示圖示與程式名稱（Rust 版專用）；關掉時資料夾樹往上補滿，說明按鈕移到右上角
     pub show_brand: bool,
     /// 側欄的圖示換成自己的圖片（存在設定檔旁的 `brand::FILE_NAME`；Rust 版專用）
     pub custom_logo: bool,
+    /// 圖示旁邊顯示「Stillfeather」字樣（Rust 版專用）；關掉時只有圖示，自訂圖片可以用整個標頭的寬度
+    pub show_brand_name: bool,
+    /// 側欄圖示的大小（百分比）與位置的偏移（邏輯像素，往右、往下是正的；Rust 版專用，見 brand::header）。
+    /// 只是外觀：設定檔裡看不懂或超出範圍的值不會讓整個設定檔讀不進來，收進範圍內
+    pub logo_size: u32,
+    pub logo_offset_x: i32,
+    pub logo_offset_y: i32,
     /// 上次開啟的是哪一版（Rust 版專用）：更新後第一次開啟時提示新功能（見 whatsnew.rs）。舊的設定檔沒有
     pub last_version: Option<String>,
     /// 主視窗顯示「三個小技巧」卡片，按 × 關掉後不再顯示（Rust 版專用）。全新安裝是 true；
@@ -172,12 +207,21 @@ impl Default for Settings {
             view_mode: ViewMode::Details,
             update_reminders: true,
             restore_tabs: true,
+            start_folder: None,
             media_folder_icons: true,
             language: Language::System,
             folders_on_top: false,
             text_size: 100,
+            icon_size: 100,
+            menu_size: 100,
+            name_width: 0,
+            name_width_dual: 0,
             show_brand: true,
             custom_logo: false,
+            show_brand_name: true,
+            logo_size: crate::brand::SIZE_DEFAULT,
+            logo_offset_x: 0,
+            logo_offset_y: 0,
             last_version: None,
             welcome_tips: true,
             default_pins: false,
@@ -468,6 +512,38 @@ impl Settings {
         // 沒有這一項（舊的設定檔）：已經在用的人，不再顯示小技巧
         s.welcome_tips = matches!(root.get("WelcomeTips"), Some(Value::Bool(true)));
         s.default_pins = matches!(root.get("DefaultPins"), Some(Value::Bool(true)));
+        // 側欄圖示的名稱、大小與位置：只是外觀，看不懂就用預設值，超出範圍的收進範圍內
+        if let Some(Value::Bool(b)) = root.get("ShowBrandName") {
+            s.show_brand_name = *b;
+        }
+        let int = |key: &str| match root.get(key) {
+            Some(Value::Num(n)) if n.fract() == 0.0 && n.abs() < 1e9 => Some(*n as i64),
+            _ => None,
+        };
+        if let Some(n) = int("IconSize") {
+            s.icon_size = n.clamp(ICON_SIZE_MIN as i64, ICON_SIZE_MAX as i64) as u32;
+        }
+        if let Some(n) = int("MenuSize") {
+            s.menu_size = n.clamp(MENU_SIZE_MIN as i64, MENU_SIZE_MAX as i64) as u32;
+        }
+        let name_width = |key| int(key).map_or(0, |n| if n <= 0 { 0 } else { n.clamp(NAME_WIDTH_MIN as i64, NAME_WIDTH_MAX as i64) as i32 });
+        s.name_width = name_width("NameWidth");
+        s.name_width_dual = name_width("NameWidthDual");
+        if let Some(n) = int("LogoSize") {
+            s.logo_size = n.clamp(crate::brand::SIZE_MIN as i64, crate::brand::SIZE_MAX as i64) as u32;
+        }
+        if let Some(n) = int("LogoOffsetX") {
+            s.logo_offset_x = n.clamp(crate::brand::OFFSET_X_MIN as i64, crate::brand::OFFSET_X_MAX as i64) as i32;
+        }
+        if let Some(n) = int("LogoOffsetY") {
+            s.logo_offset_y = n.clamp(crate::brand::OFFSET_Y_MIN as i64, crate::brand::OFFSET_Y_MAX as i64) as i32;
+        }
+        // 起始資料夾：看不懂就當成沒有指定（使用者資料夾），不讓整個設定檔讀不進來
+        if let Some(Value::Str(v)) = root.get("StartFolder") {
+            if !v.trim().is_empty() {
+                s.start_folder = Some(v.clone());
+            }
+        }
         // 上次開啟的版本只用來提示新功能：看不懂就當成沒有
         if let Some(Value::Str(v)) = root.get("LastVersion") {
             if !v.trim().is_empty() {
@@ -490,7 +566,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"StartFolder\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -508,12 +584,21 @@ impl Settings {
             json::quote(self.view_mode.as_str()),
             self.update_reminders,
             self.restore_tabs,
+            opt(&self.start_folder),
             self.media_folder_icons,
             json::quote(self.language.as_str()),
             self.folders_on_top,
             self.text_size,
+            self.icon_size,
+            self.menu_size,
+            self.name_width,
+            self.name_width_dual,
             self.show_brand,
             self.custom_logo,
+            self.show_brand_name,
+            self.logo_size,
+            self.logo_offset_x,
+            self.logo_offset_y,
             opt(&self.last_version),
             self.welcome_tips,
             self.default_pins,
@@ -588,12 +673,21 @@ mod tests {
             view_mode: ViewMode::Tiles,
             update_reminders: false,
             restore_tabs: false,
+            start_folder: Some(r"D:\工作".into()),
             media_folder_icons: false,
             language: Language::English,
             folders_on_top: true,
             text_size: 130,
+            icon_size: 150,
+            menu_size: 130,
+            name_width: 640,
+            name_width_dual: 300,
             show_brand: false,
             custom_logo: true,
+            show_brand_name: false,
+            logo_size: 160,
+            logo_offset_x: -6,
+            logo_offset_y: 12,
             last_version: Some("0.1.9".into()),
             welcome_tips: false,
             default_pins: true,
@@ -601,6 +695,37 @@ mod tests {
         let text = s.to_json();
         assert!(text.contains("專案"));
         assert_eq!(Settings::from_json(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn logo_look_is_lenient() {
+        // 超出範圍：收進範圍內；看不懂的型別：用預設值，不讓整個設定檔讀不進來
+        let s = Settings::from_json("{\"LogoSize\": 5000, \"LogoOffsetX\": -900, \"LogoOffsetY\": 9999, \"ShowBrandName\": false}").unwrap();
+        assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (300, -16, 40, false));
+        let s = Settings::from_json("{\"LogoSize\": \"big\", \"LogoOffsetX\": 1.5, \"LogoOffsetY\": null, \"ShowBrandName\": \"no\"}").unwrap();
+        assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (100, 0, 0, true));
+    }
+
+    #[test]
+    fn icon_size_is_lenient() {
+        // 四個級距照存；手改的其他值收進 100～200%；看不懂就用標準大小，不讓整個設定檔讀不進來
+        for pct in ICON_SIZES {
+            assert_eq!(Settings::from_json(&format!("{{\"IconSize\": {pct}}}")).unwrap().icon_size, pct);
+        }
+        assert_eq!(Settings::from_json("{\"IconSize\": 140}").unwrap().icon_size, 140);
+        assert_eq!(Settings::from_json("{\"IconSize\": 10}").unwrap().icon_size, ICON_SIZE_MIN);
+        assert_eq!(Settings::from_json("{\"IconSize\": 900}").unwrap().icon_size, ICON_SIZE_MAX);
+        assert_eq!(Settings::from_json("{\"IconSize\": \"big\"}").unwrap().icon_size, 100);
+        assert_eq!(ICON_SIZES[0], Settings::default().icon_size);
+        // 右鍵選單大小也一樣
+        for pct in MENU_SIZES {
+            assert_eq!(Settings::from_json(&format!("{{\"MenuSize\": {pct}}}")).unwrap().menu_size, pct);
+        }
+        assert_eq!(Settings::from_json("{\"MenuSize\": 9999}").unwrap().menu_size, MENU_SIZE_MAX);
+        assert_eq!(Settings::from_json("{\"MenuSize\": true}").unwrap().menu_size, 100);
+        let s = Settings::from_json("{\"NameWidth\": 10, \"NameWidthDual\": -5}").unwrap();
+        assert_eq!((s.name_width, s.name_width_dual), (NAME_WIDTH_MIN, 0));
+        assert_eq!(Settings::from_json("{\"NameWidth\": 999999}").unwrap().name_width, NAME_WIDTH_MAX);
     }
 
     #[test]
@@ -614,10 +739,15 @@ mod tests {
         assert_eq!(s.language, Language::System);
         // 舊的設定檔沒有 FoldersOnTop：和檔案總管相同（遞減時資料夾在後面）
         assert!(!s.folders_on_top);
-        // 舊的設定檔沒有 TextSize：標準大小
+        // 舊的設定檔沒有 TextSize、IconSize：標準大小
         assert_eq!(s.text_size, 100);
+        assert_eq!(s.icon_size, 100);
+        assert_eq!(s.menu_size, 100);
         // 舊的設定檔沒有 ShowBrand、CustomLogo：顯示原本的圖示與名稱
         assert!(s.show_brand && !s.custom_logo);
+        // 舊的設定檔沒有圖示的名稱、大小與位置：顯示名稱、原本的大小與位置
+        assert!(s.show_brand_name);
+        assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y), (100, 0, 0));
         // 舊的設定檔沒有 LastVersion：不知道上次開的是哪一版
         assert!(s.last_version.is_none());
         // 舊的設定檔沒有 WelcomeTips：已經在用的人，不顯示小技巧；全新安裝才顯示
@@ -712,10 +842,19 @@ mod tests {
         // 不認得的語言：跟隨系統，設定檔其他部分照常讀
         assert_eq!(Settings::from_json("{\"Language\":\"fr\",\"CompactRows\":true}").unwrap().language, Language::System);
         assert!(Settings::from_json("{\"Language\":1}").is_err());
-        assert!(Language::System.english(false));
-        assert!(!Language::System.english(true));
-        assert!(!Language::Chinese.english(false));
-        assert!(Language::English.english(true));
+        assert_eq!(Settings::from_json("{\"Language\":\"zh-CN\"}").unwrap().language, Language::SimplifiedChinese);
+        assert_eq!(Settings::from_json("{\"Language\":\"zh-Hans\"}").unwrap().language, Language::SimplifiedChinese);
+        // 寫回去還是同一個
+        for l in [Language::System, Language::Chinese, Language::SimplifiedChinese, Language::English] {
+            assert_eq!(Language::parse(l.as_str()), Some(l));
+        }
+        use crate::i18n::Lang;
+        assert_eq!(Language::System.resolve(0x0409), Lang::English);
+        assert_eq!(Language::System.resolve(0x0404), Lang::Traditional);
+        assert_eq!(Language::System.resolve(0x0804), Lang::Simplified);
+        assert_eq!(Language::Chinese.resolve(0x0804), Lang::Traditional);
+        assert_eq!(Language::SimplifiedChinese.resolve(0x0409), Lang::Simplified);
+        assert_eq!(Language::English.resolve(0x0804), Lang::English);
     }
 
     #[test]

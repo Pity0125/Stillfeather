@@ -282,12 +282,13 @@ pub fn old_exe_name(stamp: u128) -> String {
 /// 是不是改名讓位的舊 exe（見 [`old_exe_name`]）
 pub fn is_old_exe_name(name: &str) -> bool {
     let prefix = format!("{EXE_NAME}.old-");
-    name.len() > prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(&prefix)
+    // 資料夾裡什麼檔名都有（例如「下載」）：用 get 取，中文字剛好跨在長度上時不能切開（會當掉）
+    name.len() > prefix.len() && name.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
 }
 
+/// 同 [`paths::same_path`]，但先去掉前後空白（登錄檔裡的值可能有）
 pub fn same_path(a: &str, b: &str) -> bool {
-    let n = |p: &str| paths::trim_end_sep(&paths::normalize_separators(p.trim())).to_lowercase();
-    n(a) == n(b)
+    paths::same_path(a.trim(), b.trim())
 }
 
 /// 這個命令是不是啟動 `exe`
@@ -503,6 +504,9 @@ mod tests {
         assert!(is_old_exe_name("STILLFEATHER.EXE.old-1"));
         assert!(!is_old_exe_name("Stillfeather.exe"));
         assert!(!is_old_exe_name("Stillfeather.exe.old-"));
+        // exe 放在「下載」之類的資料夾時，旁邊什麼檔名都有：不能因為中文字跨在比對長度上就當掉
+        assert!(!is_old_exe_name("2026報告_最終版本確認.docx"));
+        assert!(!is_old_exe_name("a中文檔案名稱很長的那一個.txt"));
         assert!(!is_old_exe_name("Stillfeather.exe.new"));
         assert!(!is_old_exe_name("Uninstall.exe.old-1"));
     }

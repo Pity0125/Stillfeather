@@ -26,6 +26,8 @@ use std::sync::atomic::AtomicBool;
 pub(super) const FAVORITES_KEY: &str = "::favorites";
 /// 側欄「最近使用的檔案」節點的 path（不是真的路徑）
 pub(super) const RECENT_KEY: &str = "::recent";
+/// 側欄「資源回收筒」節點的 path（不是真的路徑）
+pub(super) const RECYCLE_KEY: &str = "::recycle";
 const BOOKMARK_MOVE: u16 = 450;
 /// 樹狀圖偵測到用左鍵拖曳項目（TVN_FIRST - 56）
 const TVN_BEGINDRAGW: u32 = 0u32.wrapping_sub(456);
@@ -195,6 +197,15 @@ impl App {
         self.insert_node(TVI_ROOT, text, blank, true, true, Node { path: key, kind: NodeKind::Header, loaded: true, token: 0 })
     }
 
+    /// 釘選項目在側欄上的名稱：磁碟根目錄和磁碟清單一樣
+    pub(super) fn favorite_label(&self, path: &str) -> String {
+        if paths::is_drive_root(path) {
+            self.location_title(path)
+        } else {
+            pin_label(path)
+        }
+    }
+
     /// 重建整棵樹：照設定的順序放大標籤——常用位置（內建的資料夾與沒放進標籤的釘選）、自訂標籤、磁碟。
     pub(super) fn build_tree(&mut self) {
         send(self.tree, TVM_DELETEITEM, 0, TVI_ROOT);
@@ -216,8 +227,12 @@ impl App {
                     self.insert_node(fav, tr!("最近使用的檔案", "Recent files"), folder, false, false, Node { path: RECENT_KEY.into(), kind: NodeKind::Recent, loaded: true, token: 0 });
                     // 使用者、桌面、文件…也是一般的釘選（第一次開啟時加進設定檔，見 default_pin_paths），可以拖曳、取消釘選
                     for p in favorites.iter().filter(|p| in_group(p).is_none()) {
-                        let label = pin_label(p);
+                        let label = self.favorite_label(p);
                         self.insert_node(fav, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
+                    }
+                    // 資源回收筒放在常用位置的最後面（當作選取視窗時不給選裡面的東西）
+                    if !self.picker_mode() {
+                        self.insert_node(fav, tr!("資源回收筒", "Recycle Bin"), folder, false, false, Node { path: RECYCLE_KEY.into(), kind: NodeKind::Recycle, loaded: true, token: 0 });
                     }
                     fav
                 }
@@ -226,7 +241,7 @@ impl App {
                     let node = self.insert_header(name, format!("{GROUP_PREFIX}{i}"));
                     let mut any = false;
                     for p in favorites.iter().filter(|p| in_group(p) == Some(i)) {
-                        let label = pin_label(p);
+                        let label = self.favorite_label(p);
                         self.insert_node(node, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
                         any = true;
                     }
@@ -248,6 +263,57 @@ impl App {
         }
         // 磁碟的用量條（插拔隨身碟後側欄也會重建）
         self.refresh_drive_space(true);
+        self.resync_sidebar_selection();
+    }
+
+    /// 側欄反白跟著目前的資料夾：清單、路徑列、切換分頁或欄位換了位置，反白跟著換。只標看得到的項目
+    /// （不展開收起來的節點）；找不到就不反白。位置沒變時不動，側欄裡用方向鍵瀏覽不會被拉回來
+    pub(super) fn sync_sidebar_selection(&mut self) {
+        if self.tree == 0 {
+            return;
+        }
+        let id = self.active_tab_id();
+        let Some(tab) = self.tabs.get(&id) else { return };
+        let key = if tab.recent {
+            RECENT_KEY.to_string()
+        } else if tab.recycle.is_some() {
+            RECYCLE_KEY.to_string()
+        } else {
+            tab.path.clone()
+        };
+        if self.sidebar_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let current = send(self.tree, TVM_GETNEXTITEM, TVGN_CARET, 0) as HTREEITEM;
+        // 同一個資料夾在常用位置和磁碟底下都有時，留在原本點的那一個
+        if current == 0 || !self.shows_location(current, &key) {
+            let mut item = send(self.tree, TVM_GETNEXTITEM, TVGN_ROOT, 0) as HTREEITEM;
+            while item != 0 && !self.shows_location(item, &key) {
+                item = send(self.tree, TVM_GETNEXTITEM, TVGN_NEXTVISIBLE, item) as HTREEITEM;
+            }
+            send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
+            invalidate(self.tree);
+        }
+        self.sidebar_key = Some(key);
+    }
+
+    /// 側欄的內容換了（重建、展開讀到子資料夾）：重新對齊反白
+    fn resync_sidebar_selection(&mut self) {
+        if self.tree_keyboard && unsafe { GetFocus() } == self.tree {
+            return;
+        }
+        self.sidebar_key = None;
+        self.sync_sidebar_selection();
+    }
+
+    /// 這個節點代表的就是 `key` 這個位置
+    fn shows_location(&self, item: HTREEITEM, key: &str) -> bool {
+        self.nodes.get(&item).is_some_and(|n| match n.kind {
+            NodeKind::Header | NodeKind::Info => false,
+            NodeKind::Recent => key == RECENT_KEY,
+            NodeKind::Recycle => key == RECYCLE_KEY,
+            _ => !key.is_empty() && key != RECENT_KEY && key != RECYCLE_KEY && paths::same_path(&n.path, key),
+        })
     }
 
     /// 點大標籤的標題（或在標題上按 Enter）：收起或展開
@@ -324,7 +390,34 @@ impl App {
     fn fill_drives(&mut self, root: HTREEITEM) {
         for (drive, _kind) in fs::drives() {
             let image = self.icons.tree_blank;
-            self.insert_node(root, &drive, image, true, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
+            let name = self.location_title(&drive);
+            self.insert_node(root, &name, image, true, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
+        }
+    }
+
+    /// 讀到磁碟區名稱（或改了名稱）：側欄的磁碟和釘選的磁碟根目錄換上新名稱
+    pub(super) fn rename_drive_nodes(&mut self) {
+        let drives: Vec<(HTREEITEM, String)> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| matches!(n.kind, NodeKind::Drive | NodeKind::Favorite { .. }) && paths::is_drive_root(&n.path))
+            .map(|(h, n)| (*h, self.location_title(&n.path)))
+            .collect();
+        for (item, name) in drives {
+            let mut text = wide(&name);
+            let tv = TVITEMW {
+                mask: TVIF_TEXT | TVIF_HANDLE,
+                hItem: item,
+                state: 0,
+                stateMask: 0,
+                pszText: text.as_mut_ptr(),
+                cchTextMax: 0,
+                iImage: 0,
+                iSelectedImage: 0,
+                cChildren: 0,
+                lParam: 0,
+            };
+            send_ptr(self.tree, TVM_SETITEMW, 0, &tv);
         }
     }
 
@@ -344,6 +437,8 @@ impl App {
             send(self.tree, TVM_EXPAND, TVE_EXPAND, root);
         }
         self.refresh_drive_space(true);
+        self.resync_sidebar_selection();
+        self.bin_drives_changed();
         true
     }
 
@@ -389,10 +484,15 @@ impl App {
                     let item = send(self.tree, TVM_HITTEST, 0, &mut ht as *mut TVHITTESTINFO as LPARAM);
                     if item != 0 && ht.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMRIGHT) != 0 {
                         self.tree_navigate(item);
+                        // 點標題收起、展開後，反白回到目前的資料夾
+                        if self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::Header) {
+                            self.resync_sidebar_selection();
+                        }
                     }
                     0
                 }
                 TVN_KEYDOWN => {
+                    self.tree_keyboard = true;
                     let nm = &*(lparam as *const NMTVKEYDOWN);
                     if nm.wVKey as u32 == VK_RETURN {
                         self.tree_navigate_selected();
@@ -490,6 +590,7 @@ impl App {
             Err(FsError::Cancelled) => {}
             Err(FsError::Message(e)) => self.info_node(item, &trf!("無法讀取：{e}", "Couldn't read: {e}")),
         }
+        self.resync_sidebar_selection();
     }
 
     /// 清單重新讀取了某個資料夾（自動重新整理或 Stillfeather 自己的檔案作業之後）：
@@ -541,6 +642,7 @@ impl App {
             }
             self.set_has_children(item, !new.is_empty());
         }
+        self.resync_sidebar_selection();
     }
 
     /// 收合後釋放子節點，下次展開再重新讀取。
@@ -558,7 +660,7 @@ impl App {
     }
 
     fn node_path(&self, item: HTREEITEM) -> Option<String> {
-        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent)).map(|n| n.path.clone())
+        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Recycle)).map(|n| n.path.clone())
     }
 
     fn tree_navigate(&mut self, item: HTREEITEM) {
@@ -570,6 +672,11 @@ impl App {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
                 let id = self.active_tab_id();
                 self.show_recent(id);
+            }
+            Some(NodeKind::Recycle) => {
+                send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
+                let id = self.active_tab_id();
+                self.show_recycle(id);
             }
             Some(_) => {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
@@ -670,7 +777,7 @@ impl App {
         }
 
         if let Some(place) = self.nodes.get(&item).and_then(place_of) {
-            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent));
+            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent) | Some(NodeKind::Recycle));
             self.draw_place_icon(hdc, &icon, place, badge, fill);
         }
 
@@ -1008,8 +1115,10 @@ impl App {
                     out.push(PinTarget { group, slot: k, y: Some(r.top), header: h });
                 }
             }
-            // 最後面：最後一個釘選（或「最近使用的檔案」、空標籤的提示）下面
+            // 最後面：最後一個釘選（或「最近使用的檔案」、空標籤的提示）下面；「資源回收筒」在最後面時插在它上面
+            let bin_row = children.last().filter(|c| self.nodes.get(c).is_some_and(|n| n.kind == NodeKind::Recycle)).and_then(|c| self.tree_row_rect(*c));
             let after = match (pins.last(), children.last()) {
+                _ if bin_row.is_some() => bin_row.map(|r| r.top),
                 (Some(_), _) => end,
                 // 空的標籤：插在「把資料夾拖到這裡」那一列上
                 (None, Some(c)) if self.nodes.get(c).is_some_and(|n| n.kind == NodeKind::Info) => self.tree_row_rect(*c).map(|r| r.top),
@@ -1185,6 +1294,20 @@ impl App {
         self.section_slots().get(slot).map(|y| (*y).clamp(c.top + self.s(2), (c.bottom - self.s(2)).max(c.top + self.s(2))))
     }
 
+    /// 側欄「資源回收筒」的右鍵選單：開啟、清空（空的時候不能按）
+    fn recycle_node_menu(&mut self, item: HTREEITEM, pt: POINT) {
+        let empty = crate::win::recyclebin::count() == Some(0);
+        let items = vec![
+            Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
+            Cmd::new(id::EMPTY_BIN, tr!("清空資源回收筒", "Empty Recycle Bin"), glyph::DELETE).enabled(!empty),
+        ];
+        match shellmenu::popup(self.hwnd, &[Part::Ours(items)], None, true, &[], Some(id::OPEN), pt) {
+            Some(Pick::Ours(id::OPEN)) => self.tree_navigate(item),
+            Some(Pick::Ours(id::EMPTY_BIN)) => self.empty_recycle_bin(),
+            _ => {}
+        }
+    }
+
     pub(super) fn tree_context_menu(&mut self, pt: POINT, keyboard: bool) {
         self.hide_preview();
         let item = if keyboard {
@@ -1220,6 +1343,10 @@ impl App {
             }
             return;
         }
+        if node.kind == NodeKind::Recycle {
+            self.recycle_node_menu(item, pt);
+            return;
+        }
         let Some(path) = self.node_path(item) else { return };
         let kind = self.nodes.get(&item).map(|n| n.kind);
         // 內建的常用位置（桌面、文件、下載…）一直都在，不需要釘選
@@ -1250,8 +1377,7 @@ impl App {
         let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)];
         let shell = shellmenu::ShellMenu::for_items(self.hwnd, std::slice::from_ref(&path));
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
-        let look = self.menu_look();
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, TREE_HIDDEN_VERBS, Some(id::OPEN), pt, &look);
+        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, TREE_HIDDEN_VERBS, Some(id::OPEN), pt);
         let cmd = match picked {
             None => return,
             Some(Pick::Shell(cmd)) => {
@@ -1319,6 +1445,9 @@ unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => a.hide_preview(),
             _ => {}
         }
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            a.tree_keyboard = false;
+        }
         // 大標籤的標題：按住拖曳調整順序（點一下不收合）
         match msg {
             WM_LBUTTONDOWN if a.section_press(lparam) => return 0,
@@ -1368,6 +1497,7 @@ pub(super) enum Place {
     Cloud,
     Folder,
     Recent,
+    RecycleBin,
     SystemDrive,
     Drive,
     Removable,
@@ -1390,6 +1520,7 @@ impl Place {
             Place::Cloud => (glyph::CLOUD, rgb(56, 128, 220)),
             Place::Folder => (glyph::FOLDER_FILL, rgb(218, 160, 48)),
             Place::Recent => (glyph::HISTORY, rgb(46, 146, 190)),
+            Place::RecycleBin => (glyph::DELETE, rgb(112, 122, 140)),
             Place::SystemDrive => (glyph::HARD_DRIVE, accent),
             Place::Drive => (glyph::HARD_DRIVE, rgb(112, 122, 140)),
             Place::Removable => (glyph::USB, rgb(212, 136, 56)),
@@ -1447,6 +1578,7 @@ fn place_of(node: &Node) -> Option<Place> {
     match node.kind {
         NodeKind::Header | NodeKind::Info => None,
         NodeKind::Recent => Some(Place::Recent),
+        NodeKind::Recycle => Some(Place::RecycleBin),
         NodeKind::Drive => {
             let w = wide(&node.path);
             let kind = unsafe { GetDriveTypeW(w.as_ptr()) };

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// 上一頁、下一頁的右鍵清單最多列幾個
+const HISTORY_MENU_MAX: usize = 15;
+
 impl App {
     pub(in crate::win) fn navigate(&mut self, tab_id: TabId, input: &str, kind: NavKind, select: Vec<String>) {
         self.navigate_with(tab_id, input, kind, select, false);
@@ -14,7 +17,9 @@ impl App {
     /// 與網址交給 Windows 執行（同 Win+R，工作資料夾是目前的資料夾）；`shell:startup` 這類位置解析後開啟；
     /// 其他檔案開啟所在的資料夾並選取它。相對路徑（..、子資料夾名稱、\Windows）以目前的資料夾為準。
     pub(super) fn address_enter(&mut self, input: &str) {
-        let text = input.trim();
+        // `~` 是使用者資料夾
+        let expanded = feather_core::recentdirs::expand_home(input.trim(), &fs::profile_dir());
+        let text = expanded.as_str();
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
         let here_dir = (!here.is_empty() && paths::is_fully_qualified(&here) && paths::unc_server(&here).is_none()).then(|| here.clone());
@@ -60,7 +65,8 @@ impl App {
     /// 路徑列按 Shift+Enter：開啟所在的資料夾並選取這個項目，不執行（程式、捷徑、資料夾都一樣）。
     /// 指令列（程式＋參數）選取程式本身；磁碟根目錄直接開啟。
     pub(super) fn address_reveal(&mut self, input: &str) {
-        let text = input.trim();
+        let expanded = feather_core::recentdirs::expand_home(input.trim(), &fs::profile_dir());
+        let text = expanded.as_str();
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
         if runline::is_shell_location(text) {
@@ -157,6 +163,7 @@ impl App {
         };
         // 離開目前的資料夾：記下選取與捲動位置，之後按上一頁、下一頁回來時還原
         self.remember_history_view(tab_id, &path);
+        let remembered = self.sort_for(&path);
         let Some(tab) = self.tabs.get_mut(&tab_id) else { return };
         let (generation, cancel) = tab.begin_work();
         tab.pending_history = None;
@@ -165,11 +172,15 @@ impl App {
         tab.searching = false;
         tab.stale = false;
         tab.pending_select = select;
+        tab.nav_query = tab.query.clone();
         if tab.path.is_empty() {
             tab.requested = path.clone();
         }
         tab.status = tr!("正在讀取資料夾…", "Reading folder…").into();
-        let (sort_col, desc) = tab.folder_sort();
+        // 換到另一個資料夾：用那個資料夾記住的排序；重新讀取同一個資料夾時保持分頁目前的排序
+        let same = !tab.path.is_empty() && paths::same_path(&tab.path, &path);
+        let (sort_col, desc) = tab.preset_sort.take().unwrap_or_else(|| if same { tab.folder_sort() } else { remembered });
+        tab.pending_sort = Some((sort_col, desc));
         let folders_on_top = self.settings.folders_on_top;
         let p = path;
         let owner = self.hwnd;
@@ -256,18 +267,8 @@ impl App {
                             tab.forward.clear();
                         }
                     }
-                    NavKind::Back => {
-                        tab.back.pop();
-                        if !old.is_empty() {
-                            tab.forward.push(old);
-                        }
-                    }
-                    NavKind::Forward => {
-                        tab.forward.pop();
-                        if !old.is_empty() {
-                            tab.back.push(old);
-                        }
-                    }
+                    NavKind::Back(steps) => tab.step_history(true, steps as usize, old),
+                    NavKind::Forward(steps) => tab.step_history(false, steps as usize, old),
                     NavKind::NoHistory => {}
                 }
                 if folder_changed {
@@ -275,14 +276,36 @@ impl App {
                     tab.date = None;
                     tab.size = None;
                 }
+                // 換了資料夾（或離開搜尋結果）：搜尋框清掉，不帶著上一個資料夾的字
+                if (folder_changed || tab.search_mode) && tab.query == tab.nav_query {
+                    tab.query.clear();
+                    tab.live = None;
+                }
                 if tab.search_mode {
+                    // 離開資源回收筒：「這裡只能還原和預覽」之類的提示跟著收掉
+                    if tab.recycle.is_some() {
+                        self.footer_sticky = false;
+                    }
                     tab.leave_search();
+                }
+                if let Some((column, descending)) = tab.pending_sort.take() {
+                    tab.sort_col = column;
+                    tab.desc = descending;
                 }
                 tab.path = path.clone();
                 tab.requested = path;
                 tab.entries = listing.entries;
+                // 剛貼上的項目被邊打邊篩的字藏起來：清掉篩選，才看得到貼了什麼
+                if tab.live.is_some() && tab.pending_history.as_ref().is_some_and(|h| h.reveal) {
+                    let wanted: std::collections::HashSet<String> = tab.pending_select.iter().map(|p| p.to_lowercase()).collect();
+                    if tab.entries.iter().any(|e| wanted.contains(&e.full_path().to_lowercase()) && !tab.matches_live(e)) {
+                        tab.live = None;
+                        tab.query.clear();
+                    }
+                }
                 if folder_changed {
                     tab.media = feather_core::thumbs::media_folder(&tab.entries);
+                    suggest::record_visit(&tab.path);
                 }
                 tab.refilter();
                 tab.resummarize();
@@ -295,12 +318,14 @@ impl App {
                 }
             }
             Err(FsError::Cancelled) => {
+                tab.pending_sort = None;
                 tab.status = tr!("已取消讀取", "Cancelled reading").into();
                 tab.pending_select.clear();
                 tab.pending_history = None;
                 tab.pending_rename = false;
             }
             Err(FsError::Message(e)) => {
+                tab.pending_sort = None;
                 tab.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
                 tab.pending_select.clear();
                 tab.pending_history = None;
@@ -361,18 +386,64 @@ impl App {
     /// 上一頁：回到上一個資料夾，選取與捲動位置照離開時的樣子（同檔案總管）
     pub(in crate::win) fn go_back(&mut self) {
         let id = self.active_tab_id();
-        let target = self.tabs.get(&id).and_then(|t| if t.loading { None } else { t.back.last().cloned() });
-        if let Some(t) = target {
-            self.go_history(id, &t, NavKind::Back);
+        if self.active_in_recycle() {
+            self.exit_search(id);
+            return;
         }
+        self.jump_history(id, true, 1);
     }
 
     /// 下一頁：同上一頁，也還原選取與捲動位置
     pub(in crate::win) fn go_forward(&mut self) {
         let id = self.active_tab_id();
-        let target = self.tabs.get(&id).and_then(|t| if t.loading { None } else { t.forward.last().cloned() });
+        self.jump_history(id, false, 1);
+    }
+
+    /// 往上一頁（`back`）或下一頁走 `steps` 步
+    fn jump_history(&mut self, id: TabId, back: bool, steps: usize) {
+        let target = self.tabs.get(&id).filter(|t| !t.loading).and_then(|t| {
+            let list = if back { &t.back } else { &t.forward };
+            list.len().checked_sub(steps).and_then(|i| list.get(i)).cloned()
+        });
         if let Some(t) = target {
-            self.go_history(id, &t, NavKind::Forward);
+            let count = steps.min(u16::MAX as usize) as u16;
+            let kind = if back { NavKind::Back(count) } else { NavKind::Forward(count) };
+            self.go_history(id, &t, kind);
+        }
+    }
+
+    /// 在上一頁、下一頁按鈕上按右鍵：列出去過的資料夾（最近的在最上面），挑一個直接跳過去
+    pub(in crate::win) fn history_menu(&mut self, back: bool) {
+        let id = self.active_tab_id();
+        let button = if back { self.back_btn } else { self.forward_btn };
+        let Some(tab) = self.tabs.get(&id).filter(|t| !t.loading) else { return };
+        // 資源回收筒蓋在目前的資料夾上面：按一下上一頁是回到它，清單第一個也是它（0 步）
+        let under = (back && tab.recycle.is_some() && !tab.path.is_empty()).then(|| (tab.path.clone(), 0));
+        let list = if back { &tab.back } else { &tab.forward };
+        let entries: Vec<(String, usize)> = under.into_iter().chain(list.iter().rev().enumerate().map(|(i, p)| (p.clone(), i + 1))).take(HISTORY_MENU_MAX).collect();
+        if entries.is_empty() {
+            return;
+        }
+        let labels: Vec<String> = entries.iter().map(|(p, _)| self.favorite_label(p)).collect();
+        // 名稱相同、位置不同的資料夾在右邊加上所在的位置，才分得出來
+        let texts: Vec<String> = entries
+            .iter()
+            .zip(&labels)
+            .map(|((path, _), label)| {
+                let ambiguous = entries.iter().zip(&labels).any(|((other, _), l)| l == label && !paths::same_path(other, path));
+                match paths::parent(path).filter(|_| ambiguous) {
+                    Some(parent) => format!("{label}\t{parent}"),
+                    None => label.clone(),
+                }
+            })
+            .collect();
+        let items: Vec<menu::Item> = texts.iter().enumerate().map(|(i, text)| menu::Item::Command { id: i as u16 + 1, text, glyph: Some(glyph::FOLDER), mark: menu::Mark::None, on: false, enabled: true }).collect();
+        let Some(picked) = menu::drop_down(self.hwnd, button, &items) else { return };
+        let Some(&(_, steps)) = (picked as usize).checked_sub(1).and_then(|i| entries.get(i)) else { return };
+        if steps == 0 {
+            self.exit_search(id);
+        } else {
+            self.jump_history(id, back, steps);
         }
     }
 
@@ -388,6 +459,10 @@ impl App {
 
     pub(in crate::win) fn go_up(&mut self) {
         let id = self.active_tab_id();
+        if self.active_in_recycle() {
+            self.exit_search(id);
+            return;
+        }
         let Some(tab) = self.tabs.get(&id) else { return };
         if let Some(parent) = paths::up_target(&tab.path) {
             let select = vec![tab.path.clone()];
@@ -398,9 +473,13 @@ impl App {
     /// 重新整理：回到目前資料夾清單，保留選取。
     pub(in crate::win) fn refresh_tab(&mut self, id: TabId) {
         let Some(tab) = self.tabs.get(&id) else { return };
-        // 最近使用的檔案：重新讀一次 Windows 的最近清單
+        // 最近使用的檔案：重新讀一次 Windows 的最近清單；資源回收筒也一樣重讀
         if tab.recent {
             self.show_recent(id);
+            return;
+        }
+        if tab.recycle.is_some() {
+            self.show_recycle(id);
             return;
         }
         if tab.path.is_empty() {

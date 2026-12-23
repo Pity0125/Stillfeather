@@ -90,7 +90,7 @@ impl App {
     }
 
     pub(super) fn new_tab_active(&mut self) {
-        let path = self.active_tab().map(|t| t.display_path()).filter(|p| !p.is_empty()).unwrap_or_else(|| self.default_path.clone());
+        let path = self.active_tab().map(|t| t.display_path()).filter(|p| !p.is_empty()).unwrap_or_else(|| self.start_folder());
         self.new_tab(self.active_side(), &path);
     }
 
@@ -241,7 +241,7 @@ impl App {
                 if let Some(id) = new_right_tab {
                     self.tabs.insert(id, Tab::new());
                     let path = self.tabs.get(&self.ws.current(Side::Left).unwrap_or(0)).map(|t| t.display_path()).unwrap_or_default();
-                    let path = if path.is_empty() { self.default_path.clone() } else { path };
+                    let path = if path.is_empty() { self.start_folder() } else { path };
                     self.navigate(id, &path, NavKind::NoHistory, vec![]);
                 }
                 self.relayout();
@@ -273,7 +273,7 @@ impl App {
                     .and_then(|id| self.tabs.get(&id))
                     .map(|t| t.display_path())
                     .filter(|p| !p.is_empty())
-                    .unwrap_or_else(|| self.default_path.clone());
+                    .unwrap_or_else(|| self.start_folder());
                 self.new_tab(side, &path);
             }
             tabs::Action::Menu => {
@@ -367,7 +367,7 @@ impl App {
         let home = requested.iter().any(|p| p == feather_core::install::HOME_MARKER);
         let requested: Vec<String> = requested.into_iter().filter(|p| p != feather_core::install::HOME_MARKER).collect();
         if home && requested.is_empty() && (!startup || restored) {
-            let path = self.default_path.clone();
+            let path = self.start_folder();
             // 已經有分頁開著首頁：切過去就好，不再多開一個
             if let Some(id) = self.tab_with_folder(&path) {
                 self.show_tab(id);
@@ -382,7 +382,7 @@ impl App {
         if requested.is_empty() {
             if startup && !restored {
                 let id = self.active_tab_id();
-                let path = self.default_path.clone();
+                let path = self.start_folder();
                 self.navigate(id, &path, NavKind::NoHistory, vec![]);
             }
             return;
@@ -544,6 +544,30 @@ impl App {
             let _ = std::fs::remove_file(&path);
         } else if write_atomic(&path, &session.to_json()).is_err() {
             crate::win::crashlog::crumb("分頁記錄寫入失敗");
+        }
+    }
+
+    /// 記下視窗的大小、位置與是否最大化（下次開啟時沿用）。選擇器不記；多個視窗時最後關掉的算數。
+    pub(in crate::win) fn save_placement(&self) {
+        if self.picker_mode() {
+            return;
+        }
+        let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if unsafe { GetWindowPlacement(self.hwnd, &mut wp) } == 0 {
+            return;
+        }
+        let (dx, dy) = workspace_offset();
+        let r = wp.rcNormalPosition;
+        let saved = Placement {
+            x: r.left + dx,
+            y: r.top + dy,
+            width: r.width(),
+            height: r.height(),
+            maximized: wp.showCmd == SW_SHOWMAXIMIZED || (wp.showCmd == SW_SHOWMINIMIZED && wp.flags & WPF_RESTORETOMAXIMIZED != 0),
+        };
+        let Ok(path) = window_path() else { return };
+        if write_atomic(&path, &saved.to_json()).is_err() {
+            crate::win::crashlog::crumb("視窗位置寫入失敗");
         }
     }
 

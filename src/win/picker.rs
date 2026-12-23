@@ -129,18 +129,25 @@ pub fn run(request_path: &str) -> i32 {
 /// 等它關閉時讀回結果。等待期間 `owner` 停用，但照樣處理訊息（重畫、不會變成「沒有回應」）。
 /// `default_folder`：這個用途第一次選時從哪裡開始（之後從上次的資料夾開始）。取消時回傳 None。
 pub fn choose_file(owner: HWND, title: &str, ok: &str, types: Vec<picker::FileType>, default_folder: &str) -> Option<String> {
+    let req = Request { mode: picker::Mode::Files, default_folder: default_folder.to_string(), types, type_index: 1, ..Default::default() };
+    choose(owner, title, ok, req)
+}
+
+/// 同 [`choose_file`]，選一個資料夾（例如起始資料夾），從 `start` 開始
+pub fn choose_folder(owner: HWND, title: &str, ok: &str, start: &str) -> Option<String> {
+    let req = Request { mode: picker::Mode::Folders, folder: start.to_string(), ..Default::default() };
+    choose(owner, title, ok, req)
+}
+
+fn choose(owner: HWND, title: &str, ok: &str, req: Request) -> Option<String> {
     let pid = std::process::id();
     let tag = format!("Stillfeather-choose-{pid}-{}", unsafe { GetTickCount64() });
     let tmp = std::env::temp_dir().to_string_lossy().into_owned();
     let request_path = paths::join(&tmp, &format!("{tag}.txt"));
     let out_path = paths::join(&tmp, &format!("{tag}-out.txt"));
     let req = Request {
-        mode: picker::Mode::Files,
         title: title.to_string(),
         ok_label: ok.to_string(),
-        default_folder: default_folder.to_string(),
-        types,
-        type_index: 1,
         must_exist: true,
         owner,
         enable_owner: true,
@@ -148,7 +155,7 @@ pub fn choose_file(owner: HWND, title: &str, ok: &str, types: Vec<picker::FileTy
         host: "Stillfeather.exe".into(),
         out: out_path.clone(),
         no_system: true,
-        ..Default::default()
+        ..req
     };
     std::fs::write(&request_path, req.to_text()).ok()?;
     let exe = std::env::current_exe().ok()?;
@@ -259,7 +266,7 @@ impl App {
         let Some(p) = self.picker.as_ref() else { return };
         let recent = recent_path().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| picker::recent_folder(&t, &p.req.host));
         let candidates = [Some(p.req.folder.clone()), recent, Some(p.req.default_folder.clone())];
-        let folder = candidates.into_iter().flatten().find(|f| !f.trim().is_empty() && fs::is_dir(f)).unwrap_or_else(|| self.default_path.clone());
+        let folder = candidates.into_iter().flatten().find(|f| !f.trim().is_empty() && fs::is_dir(f)).unwrap_or_else(|| self.start_folder());
         let name = p.req.file_name.trim().to_string();
         // 另存新檔不選取同名的檔案（選取會把檔名欄換成那個名稱，蓋掉一開始選好的主檔名）
         let saving = p.saving();
@@ -403,8 +410,15 @@ impl App {
             return;
         }
         let entries = self.selected_entries(side);
-        let files: Vec<String> = entries.iter().filter(|e| !e.is_dir).map(|e| e.full_path()).collect();
-        let dirs: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
+        let mut files: Vec<String> = entries.iter().filter(|e| !e.is_dir).map(|e| e.full_path()).collect();
+        let mut dirs: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
+        // 只雙擊一個資料夾的捷徑：進去那個資料夾（和 Windows 的開啟視窗相同）
+        if entries.len() == 1 {
+            if let Some(folder) = files.first().and_then(|f| super::recent::folder_target(f)) {
+                files.clear();
+                dirs = vec![folder];
+            }
+        }
         if mode == Mode::Files && !files.is_empty() {
             self.picker_accept(files);
         } else if mode == Mode::Save && !files.is_empty() {

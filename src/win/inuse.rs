@@ -201,8 +201,9 @@ struct Found<'a> {
 fn buttons(items: &[msaa::Item]) -> Found<'_> {
     let button = |words: &[&str]| items.iter().find(|i| i.role == msaa::ROLE_PUSHBUTTON && i.usable() && named(i, words));
     Found {
-        retry: button(&["重試", "再試一次", "try again", "retry"]),
-        skip: button(&["略過", "skip"]),
+        // 繁體中文、简体中文與英文的 Windows
+        retry: button(&["重試", "再試一次", "重试", "再试一次", "try again", "retry"]),
+        skip: button(&["略過", "跳过", "skip"]),
         cancel: button(&["取消", "cancel"]),
         all: items.iter().find(|i| i.role == msaa::ROLE_CHECKBUTTON && i.usable()),
     }

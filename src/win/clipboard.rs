@@ -92,15 +92,24 @@ pub fn set_files(owner: HWND, paths: &[String], cut: bool) -> Result<(), String>
 /// 否則再按一次貼上會對已經搬走的來源再移動一次，每一項都失敗。
 pub fn clear_cut_files(owner: HWND, moved: &[String]) {
     let Ok(Some((files, true))) = get_files(owner) else { return };
-    let same = files.len() == moved.len()
-        && files.iter().all(|f| moved.iter().any(|m| feather_core::paths::same_path(f, m)));
-    if !same {
+    if !feather_core::paths::same_path_set(&files, moved) {
         return;
     }
     if let Ok(_cb) = Clipboard::open(owner) {
         unsafe {
             EmptyClipboard();
         }
+    }
+}
+
+/// 剪貼簿裡「剪下」的檔案（清單上淡一點）；複製的、沒有檔案的是空的
+pub fn cut_files(owner: HWND) -> Vec<String> {
+    if !has_files() || unsafe { IsClipboardFormatAvailable(drop_effect_format()) } == 0 {
+        return Vec::new();
+    }
+    match get_files(owner) {
+        Ok(Some((files, true))) => files,
+        _ => Vec::new(),
     }
 }
 

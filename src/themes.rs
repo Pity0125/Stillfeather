@@ -36,11 +36,7 @@ pub struct Preset {
 
 impl Preset {
     pub fn name(&self) -> &'static str {
-        if crate::i18n::english() {
-            self.name_en
-        } else {
-            self.name_zh
-        }
+        crate::tr!(self.name_zh, self.name_en)
     }
 
     pub fn colors(&self, dark: bool) -> &Colors {
@@ -193,6 +189,14 @@ mod tests {
                 let gap = contrast(c.surface, c.background);
                 assert!((1.02..1.4).contains(&gap), "{who}: surface/background {gap}");
             }
+        }
+    }
+
+    #[test]
+    fn theme_names_read_as_mainland_chinese() {
+        for p in PRESETS.iter() {
+            let bad = crate::i18n::zhcn::tests::taiwan_terms_in(&crate::i18n::zhcn::convert(p.name_zh));
+            assert!(bad.is_empty(), "{}：{bad:?}", p.name_zh);
         }
     }
 

@@ -209,13 +209,15 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// 要顯示的更新說明：依介面語言選，那個語言沒有寫就用另一個
-    pub fn notes_for(&self, english: bool) -> &str {
-        let (first, other) = if english { (&self.notes_en, &self.notes) } else { (&self.notes, &self.notes_en) };
-        if first.is_empty() {
-            other
+    /// 要顯示的更新說明：依介面語言選，那個語言沒有寫就用另一個。简体中文由繁體的說明轉換
+    pub fn notes_for(&self, lang: crate::i18n::Lang) -> String {
+        use crate::i18n::Lang;
+        let (first, other) = if lang == Lang::English { (&self.notes_en, &self.notes) } else { (&self.notes, &self.notes_en) };
+        let (text, chinese) = if first.is_empty() { (other, lang == Lang::English) } else { (first, lang != Lang::English) };
+        if lang == Lang::Simplified && chinese {
+            crate::i18n::zhcn::convert(text)
         } else {
-            first
+            text.clone()
         }
     }
 }
@@ -517,15 +519,19 @@ mod tests {
         assert_eq!(parse_manifest(&format!("\u{FEFF}{ok}")).unwrap(), m, "開頭的 BOM 沒關係");
         // 沒有英文說明：英文介面也顯示中文的
         assert_eq!(m.notes_en, "");
-        assert_eq!(m.notes_for(true), "新增 Office 預覽\n修正 Win+E");
+        use crate::i18n::Lang;
+        assert_eq!(m.notes_for(Lang::English), "新增 Office 預覽\n修正 Win+E");
+        // 简体中文：繁體的說明轉成简体
+        assert_eq!(m.notes_for(Lang::Simplified), "添加 Office 预览\n修正 Win+E");
         // 有英文說明：依介面語言選
         let both = manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes":"新增 Office 預覽","notes_en":"Office preview\r\nWin+E fix""#);
         let m = parse_manifest(&both).unwrap();
-        assert_eq!(m.notes_for(false), "新增 Office 預覽");
-        assert_eq!(m.notes_for(true), "Office preview\nWin+E fix");
+        assert_eq!(m.notes_for(Lang::Traditional), "新增 Office 預覽");
+        assert_eq!(m.notes_for(Lang::English), "Office preview\nWin+E fix");
         // 只有英文說明：中文介面也顯示英文的（總比沒有好）
         let en_only = parse_manifest(&manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes_en":"Office preview""#)).unwrap();
-        assert_eq!(en_only.notes_for(false), "Office preview");
+        assert_eq!(en_only.notes_for(Lang::Traditional), "Office preview");
+        assert_eq!(en_only.notes_for(Lang::Simplified), "Office preview");
         let bad = [
             manifest_json("x", "https://a/b", SHA, "1", ""),
             manifest_json("0.2.0", "http://github.com/a.exe", SHA, "1", ""),

@@ -15,10 +15,10 @@ pub const IN_USE_CHOICE_VALUE: &str = "ExplorerInUse";
 /// 背景程序看到檔案總管的「檔案使用中」對話方塊時，啟動 `Stillfeather.exe --in-use=<視窗代碼>` 在它上面補充說明
 pub const IN_USE_ARG: &str = "--in-use=";
 
-/// 檔案總管「檔案使用中」「資料夾使用中」對話方塊的標題（繁體中文與英文的 Windows）
+/// 檔案總管「檔案使用中」「資料夾使用中」對話方塊的標題（繁體中文、简体中文與英文的 Windows）
 pub fn is_in_use_title(title: &str) -> bool {
     let t = title.trim();
-    ["檔案使用中", "資料夾使用中", "File In Use", "Folder In Use"].iter().any(|x| t.eq_ignore_ascii_case(x))
+    ["檔案使用中", "資料夾使用中", "文件正在使用", "文件夹正在使用", "File In Use", "Folder In Use"].iter().any(|x| t.eq_ignore_ascii_case(x))
 }
 
 /// 登入時啟動：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 底下的值名稱
@@ -131,6 +131,9 @@ mod tests {
         assert!(is_in_use_title("檔案使用中"));
         assert!(is_in_use_title(" File in use "));
         assert!(is_in_use_title("資料夾使用中"));
+        // 简体中文的 Windows
+        assert!(is_in_use_title("文件正在使用"));
+        assert!(is_in_use_title("文件夹正在使用"));
         assert!(!is_in_use_title("取代或略過檔案"));
         assert!(!is_in_use_title("檔案使用中的說明"));
     }

@@ -18,6 +18,7 @@ use super::anim;
 use super::crashlog::{crumb, mark};
 use super::app::{self, WorkerMsg};
 use super::fs::{self, FsError};
+use super::popup::work_area;
 use super::sys::*;
 use super::theme::{self, Buffered};
 use super::util::*;
@@ -64,6 +65,8 @@ pub struct Target {
     pub is_dir: bool,
     /// 標題下方的說明：類型 · 大小 · 修改日期
     pub meta: String,
+    /// 資源回收筒裡的項目：右上角是「還原」不是「開啟」，Enter 不開啟
+    pub restore: bool,
 }
 
 /// 預覽的開法
@@ -322,18 +325,6 @@ fn set_click_through(hwnd: HWND, on: bool) {
     }
 }
 
-/// 游標所在螢幕的工作區（不含工作列）。
-fn work_area(pt: POINT) -> RECT {
-    unsafe {
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 };
-        if GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
-            mi.rcWork
-        } else {
-            RECT { left: pt.x - 800, top: pt.y - 600, right: pt.x + 800, bottom: pt.y + 600 }
-        }
-    }
-}
-
 /// 預覽開著時清單的選取改變：稍等一下再換（連續按方向鍵時只載入最後一個）。
 pub fn follow(state: &mut State, owner: HWND, target: Option<Target>) {
     // 懸停的預覽跟著滑鼠，不跟著選取
@@ -430,7 +421,11 @@ fn start(state: &mut State, target: Target) {
     mark("預覽：開始載入");
     std::thread::spawn(move || {
         mark("背景：載入開始");
-        let result = load(&target, edge, opts, &cancel);
+        let mut result = load(&target, edge, opts, &cancel);
+        // 資源回收筒裡沒有內容可看的檔案：說明裡不提示按 Enter 開啟
+        if target.restore && !target.is_dir && matches!(result, Ok(Loaded::Message(_))) {
+            result = Ok(Loaded::Message(tr!("這個檔案沒有內容預覽。還原後就能開啟。", "There's no content preview for this file. Restore it to open it.").to_string()));
+        }
         mark("背景：載入結束");
         if !cancel.load(Ordering::Relaxed) {
             app::post(WorkerMsg::Preview { generation, path: target.path, result });
@@ -748,7 +743,8 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     if buttons {
         let hot_fill = |on: bool| if on { p.hover } else { p.surface };
         theme::round_rect(dc, &open_r, open_r.height(), Some(hot_fill(state.hot == Hot::Open)), Some(p.line));
-        theme::draw_text(dc, tr!("開啟", "Open"), &open_r, f.ui, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        let open_label = if target.restore { tr!("還原", "Restore") } else { tr!("開啟", "Open") };
+        theme::draw_text(dc, open_label, &open_r, f.ui, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         theme::round_rect(dc, &close_r, close_r.height(), Some(hot_fill(state.hot == Hot::Close)), None);
         theme::draw_text(dc, &theme::glyph::CLOSE.to_string(), &close_r, f.icon_small, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -819,9 +815,11 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     };
     let hint = match (state.mode, scroll_hint) {
         (Mode::Hover, _) if state.opts.space => tr!("放開空白鍵關閉 · 按住時移到別的項目就換", "Release Space to close · move to another item while holding to switch").to_string(),
-        (Mode::Hover, _) => tr!("移開滑鼠就關閉 · 按住空白鍵放大", "Move the mouse away to close · hold Space to enlarge").to_string(),
+        (Mode::Hover, _) => tr!("移開滑鼠就關閉 · 按住空白鍵放大，輕點留著", "Move the mouse away to close · hold Space to enlarge, tap to keep open").to_string(),
         (Mode::Hold, Some(h)) => trf!("放開空白鍵關閉 · 按住時 ↑↓ 換項目 · {h}", "Release Space to close · ↑↓ to switch items while holding · {h}"),
         (Mode::Hold, None) => tr!("放開空白鍵關閉 · 按住時 ↑↓ 換項目", "Release Space to close · ↑↓ to switch items while holding").to_string(),
+        (Mode::Pinned, Some(h)) if target.restore => trf!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · {h}", "Space or Esc to close · ↑↓ to switch items · {h}"),
+        (Mode::Pinned, None) if target.restore => tr!("空白鍵或 Esc 關閉 · ↑↓ 換項目", "Space or Esc to close · ↑↓ to switch items").to_string(),
         (Mode::Pinned, Some(h)) => trf!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · {h} · Enter 開啟", "Space or Esc to close · ↑↓ to switch items · {h} · Enter to open"),
         (Mode::Pinned, None) => tr!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · Enter 開啟", "Space or Esc to close · ↑↓ to switch items · Enter to open").to_string(),
     };
@@ -957,7 +955,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 Hot::Open => {
                     if let Some(t) = a.preview.target.clone() {
                         a.hide_preview();
-                        a.open_path(&t.path, t.is_dir);
+                        if t.restore {
+                            a.restore_previewed(&t.path);
+                        } else {
+                            a.open_path(&t.path, t.is_dir);
+                        }
                     }
                 }
                 Hot::None => {}
@@ -1040,7 +1042,7 @@ struct DocFonts {
 }
 
 fn create_doc_font(tenths_pt: i32, weight: i32, dpi: u32) -> HFONT {
-    let face = wide("Microsoft JhengHei UI");
+    let face = wide(feather_core::i18n::ui_face());
     unsafe { CreateFontW(-MulDiv(tenths_pt, dpi as i32, 720), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr()) }
 }
 
@@ -1517,6 +1519,9 @@ fn load(target: &Target, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<L
     }
     if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
         let count = std::fs::read_dir(paths::to_long_path(path)).map(|d| d.take(100_000).count()).unwrap_or(0);
+        if target.restore && count > 0 {
+            return Ok(Loaded::Message(trn!(count; "這個資料夾有 {count} 個項目。還原後就能開啟。", "This folder has {count} item. Restore it to open it.", "This folder has {count} items. Restore it to open it.")));
+        }
         return Ok(Loaded::Message(if count == 0 { tr!("空的資料夾", "Empty folder").to_string() } else { trn!(count; "這個資料夾有 {count} 個項目。按 Enter 開啟。", "This folder has {count} item. Press Enter to open it.", "This folder has {count} items. Press Enter to open it.") }));
     }
     let key = CacheKey { path: path.to_string(), size, modified, edge, images: opts.images, pdf: opts.pdf };
@@ -1543,7 +1548,7 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
             c.clear();
         }
     }
-    let target = Target { path: path.to_string(), name: paths::file_name(path).to_string(), is_dir: false, meta: String::new() };
+    let target = Target { path: path.to_string(), name: paths::file_name(path).to_string(), is_dir: false, meta: String::new(), restore: false };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
     let result = load(&target, edge, Opts { images: true, pdf: true, space: false }, &cancel);

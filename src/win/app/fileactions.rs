@@ -19,7 +19,8 @@ pub(in crate::win) enum InUse {
 
 /// 「略過」之後還要處理的項目；沒有剩下的時候在狀態列說明，回傳 None
 fn without_skipped(app: &mut App, sources: Vec<String>, skipped: &[String]) -> Option<Vec<String>> {
-    let rest: Vec<String> = sources.into_iter().filter(|s| !skipped.iter().any(|k| paths::same_path(k, s))).collect();
+    let skipped: std::collections::HashSet<String> = skipped.iter().map(|p| paths::path_key(p)).collect();
+    let rest: Vec<String> = sources.into_iter().filter(|s| !skipped.contains(&paths::path_key(s))).collect();
     if rest.is_empty() {
         app.set_footer(tr!("全部的項目都被其他程式使用中，沒有處理", "Every item is in use by another program; nothing was done").into());
         return None;
@@ -58,11 +59,12 @@ impl App {
             self.record_renames(done.clone());
         }
         // 搜尋結果：直接改那幾列的名稱（不重新搜尋）
+        let new_names: HashMap<String, &str> = done.iter().map(|(from, to)| (paths::path_key(from), paths::file_name(to))).collect();
         for t in self.tabs.values_mut().filter(|t| t.search_mode) {
             let mut changed = false;
-            for (from, to) in &done {
-                if let Some(e) = t.entries.iter_mut().find(|e| paths::same_path(&e.full_path(), from)) {
-                    e.name = paths::file_name(to).to_string();
+            for e in &mut t.entries {
+                if let Some(name) = new_names.get(&paths::path_key(&e.full_path())) {
+                    e.name = name.to_string();
                     e.media = None;
                     changed = true;
                 }
@@ -99,8 +101,16 @@ impl App {
         }
     }
 
-    pub(super) fn new_folder(&mut self) {
+    /// 上一個檔案作業還沒完成時，貼上、刪除、新增資料夾等要說明原因（沒反應會讓人以為壞了）。回傳是否正在忙。
+    pub(super) fn refuse_while_busy(&mut self) -> bool {
         if self.op_busy {
+            self.set_footer_hot(tr!("上一個作業還在進行，完成後再試一次", "Another file operation is still running").into());
+        }
+        self.op_busy
+    }
+
+    pub(super) fn new_folder(&mut self) {
+        if self.refuse_in_recycle() || self.refuse_while_busy() {
             return;
         }
         let id = self.active_tab_id();
@@ -139,7 +149,7 @@ impl App {
     /// 直接改路徑，不經 Windows 的複製對話方塊），接著選取新資料夾並進入改名。記成一筆復原：按一次 Ctrl+Z
     /// 全部搬回來、刪掉資料夾（建好後馬上取的名字也算在同一筆，見 undo.rs）。
     pub(super) fn move_to_new_folder(&mut self) {
-        if self.op_busy {
+        if self.refuse_in_recycle() || self.refuse_while_busy() {
             return;
         }
         let side = self.active_side();
@@ -218,9 +228,15 @@ impl App {
             feather_core::sorting::sort_entries(&mut tab.entries, tab.sort_col, tab.desc, folders_on_top);
         }
         let entry = tab.entries.iter().find(|e| paths::same_path(&e.full_path(), path))?;
-        // 篩選「圖片」時新增資料夾：換回「全部」，否則看不到正在改名的資料夾
-        if !tab.filter.matches(entry) {
+        // 篩選「圖片」時新增資料夾：換回「全部」，否則看不到正在改名的資料夾；搜尋框邊打邊篩的字同樣清掉
+        let other_type = !tab.filter.matches(entry);
+        let other_name = !tab.matches_live(entry);
+        if other_type {
             tab.filter = Category::All;
+        }
+        if other_name {
+            tab.live = None;
+            tab.query.clear();
         }
         tab.refilter();
         tab.resummarize();
@@ -298,6 +314,9 @@ impl App {
     }
 
     pub(super) fn clipboard_files(&mut self, cut: bool) {
+        if self.refuse_in_recycle() {
+            return;
+        }
         let side = self.active_side();
         let files = self.selected_paths(side);
         self.clipboard_paths(files, cut);
@@ -318,7 +337,7 @@ impl App {
     }
 
     pub(super) fn paste(&mut self) {
-        if self.op_busy {
+        if self.refuse_in_recycle() || self.refuse_while_busy() {
             return;
         }
         let Some(dest) = self.active_tab().filter(|t| !t.working() && !t.path.is_empty()).map(|t| t.path.clone()) else { return };
@@ -431,7 +450,7 @@ impl App {
     }
 
     pub(super) fn copy_across(&mut self) {
-        if self.op_busy {
+        if self.refuse_in_recycle() || self.refuse_while_busy() {
             return;
         }
         let side = self.active_side();
@@ -450,13 +469,22 @@ impl App {
         if dest_tab.loading || dest_tab.path.is_empty() {
             return;
         }
+        if dest_tab.recycle.is_some() {
+            self.set_footer(tr!("另一欄是資源回收筒，不能複製到那裡", "The other pane shows the Recycle Bin, so nothing can be copied there").into());
+            return;
+        }
         let dest = dest_tab.path.clone();
         self.run_operation(OpKind::Copy, files, Some(dest));
     }
 
     /// 刪除選取的項目：移到資源回收筒，`permanent` 時永久刪除。
     pub(super) fn delete_selection(&mut self, permanent: bool) {
-        if self.op_busy {
+        // 資源回收筒裡 Delete 和 Shift+Delete 都是永久刪除（和檔案總管相同）
+        if self.active_in_recycle() {
+            self.purge_selected();
+            return;
+        }
+        if self.refuse_while_busy() {
             return;
         }
         let side = self.active_side();
@@ -477,7 +505,7 @@ impl App {
     ///   Windows 10／11 預設不確認）；完成後狀態列用重點色提示可以 Ctrl+Z 復原。
     /// - `permanent`（Shift+Delete、按住 Shift 點刪除）：一定確認，預設焦點在「取消」；不記錄復原。
     pub(in crate::win) fn delete_paths(&mut self, files: Vec<String>, permanent: bool) -> bool {
-        if self.op_busy || files.is_empty() {
+        if self.refuse_while_busy() || files.is_empty() {
             return false;
         }
         let names: Vec<String> = files.iter().take(5).map(|f| paths::file_name(f).to_string()).collect();
@@ -571,7 +599,7 @@ impl App {
     /// 開始背景檔案作業；回傳是否真的開始了。移動不再先確認（剪下貼上、拖放都是明確的動作，
     /// 完成後狀態列提示可以 Ctrl+Z 復原）；目的地已有同名項目時 Windows 仍會詢問。
     fn run_operation(&mut self, kind: OpKind, sources: Vec<String>, dest: Option<String>) -> bool {
-        if self.op_busy || sources.is_empty() {
+        if self.refuse_while_busy() || sources.is_empty() {
             return false;
         }
         if dest.as_deref().is_some_and(|d| self.refuse_share_list(d)) {
@@ -606,13 +634,33 @@ impl App {
             self.op_sources = sources.clone();
         }
         self.op_dest = if kind == OpKind::Move { dest.clone() } else { None };
+        self.paste_guard = dest.as_deref().map(|d| self.selections_showing(d)).unwrap_or_default();
         fileops::start(kind, sources, dest, self.hwnd);
         true
     }
 
+    /// 畫面上顯示著 `dir` 的分頁和它們目前選取的項目
+    fn selections_showing(&self, dir: &str) -> Vec<(TabId, Vec<String>)> {
+        self.ws
+            .visible_sides()
+            .iter()
+            .filter_map(|s| self.ws.current(*s))
+            .filter(|id| self.tabs.get(id).is_some_and(|t| !t.search_mode && paths::same_path(&t.path, dir)))
+            .map(|id| (id, self.bound_selection_paths(id)))
+            .collect()
+    }
+
+    /// 分頁清單最上面那一列的項目（重新讀取後捲回原位用）
+    pub(in crate::win) fn top_row_path(&self, id: TabId) -> Option<String> {
+        let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id))?;
+        let top = usize::try_from(send(self.lists[side.index()], LVM_GETTOPINDEX, 0, 0)).ok()?;
+        self.tabs.get(&id)?.row(top).map(|e| e.full_path())
+    }
+
     /// 搜尋結果中已被移走或刪除的項目：從結果拿掉（搜尋結果不會重新讀取資料夾）。
     fn drop_gone_search_results(&mut self, sources: &[String]) {
-        if sources.is_empty() {
+        // 沒有搜尋分頁時不必逐一檢查來源還在不在（一次可能有上萬個）
+        if sources.is_empty() || !self.tabs.values().any(|t| t.search_mode) {
             return;
         }
         let gone: std::collections::HashSet<String> =
@@ -653,6 +701,7 @@ impl App {
         let sources = std::mem::take(&mut self.op_sources);
         let dest = self.op_dest.take();
         let paste_cut = self.paste_cut.take();
+        let paste_guard = std::mem::take(&mut self.paste_guard);
         let after_delete = self.after_delete.take();
         if !report.undo {
             // 剪下貼上完成：清空剪貼簿，避免再貼一次
@@ -668,17 +717,31 @@ impl App {
                 self.nodes.remove(&item);
             }
         }
+        // 剛貼上的項目：等待期間使用者換了選取就不搶走（長時間複製時正在挑別的檔案）
+        let pasted = !report.created.is_empty()
+            && !paste_guard.is_empty()
+            && paste_guard.iter().all(|(id, was)| paths::same_path_set(&self.bound_selection_paths(*id), was));
+        // 這次記下幾個可以 Ctrl+Z 的（0 個時訊息不提 Ctrl+Z：例如合併資料夾、或衝突時兩個都保留）
+        let mut undoable = 0;
         let select = if report.undo {
             std::mem::take(&mut self.undo_select)
         } else {
-            self.finish_undo_record();
+            undoable = self.finish_undo_record();
             match after_delete {
                 // 只在刪除時所在的分頁還顯示著同一個資料夾時選取（refresh_after_undo 依資料夾比對）
                 Some((tab, path)) if report.kind.is_delete() && self.tabs.contains_key(&tab) => vec![path],
+                _ if pasted => report.created.clone(),
                 _ => Vec::new(),
             }
         };
+        // 貼上後：捲動位置照舊，貼上的項目不在畫面上才捲過去
+        let tops: Vec<(TabId, Option<String>)> = if pasted { paste_guard.iter().map(|(id, _)| (*id, self.top_row_path(*id))).collect() } else { Vec::new() };
         self.refresh_after_undo(&select);
+        for (id, top) in tops {
+            if let Some(t) = self.tabs.get_mut(&id).filter(|t| t.loading && !t.pending_select.is_empty()) {
+                t.pending_history = Some(HistoryView { selected: Vec::new(), focused: None, top, reveal: true });
+            }
+        }
         // 顯示的資料夾被刪掉或搬走的分頁（含隱藏的）：改顯示還在的位置。復原時不跳回原處。
         if !report.undo && report.completed > 0 {
             self.follow_moved_or_deleted(report.kind, &sources, dest.as_deref());
@@ -696,12 +759,13 @@ impl App {
             let n = report.completed;
             match report.kind {
                 OpKind::Delete => self.set_footer_hot(trn!(n; "已把 {} 個項目移到資源回收筒 · Ctrl+Z 可復原", "Moved {} item to the Recycle Bin · Ctrl+Z to undo", "Moved {} items to the Recycle Bin · Ctrl+Z to undo", n)),
-                OpKind::Move => self.set_footer_hot(trn!(n; "已移動 {} 個項目 · Ctrl+Z 可復原", "Moved {} item · Ctrl+Z to undo", "Moved {} items · Ctrl+Z to undo", n)),
+                OpKind::Move if undoable > 0 => self.set_footer_hot(trn!(n; "已移動 {} 個項目 · Ctrl+Z 可復原", "Moved {} item · Ctrl+Z to undo", "Moved {} items · Ctrl+Z to undo", n)),
+                OpKind::Move => self.set_footer(trn!(n; "已移動 {} 個項目", "Moved {} item", "Moved {} items", n)),
                 OpKind::DeletePermanently => self.set_footer(trn!(n; "已永久刪除 {} 個項目", "Permanently deleted {} item", "Permanently deleted {} items", n)),
                 OpKind::Copy => self.set_footer(trn!(n; "已複製 {} 個項目", "Copied {} item", "Copied {} items", n)),
             }
         } else {
-            let can_undo = report.completed > 0 && matches!(report.kind, OpKind::Delete | OpKind::Move);
+            let can_undo = undoable > 0 && report.completed > 0 && matches!(report.kind, OpKind::Delete | OpKind::Move);
             let text = trf!(
                 "{}{} · 完成 {} 項 · 略過 {} 項 · 錯誤 {} 項{}", "{1} {0} · {2} done · {3} skipped · {4} errors{5}",
                 report.kind.verb(),
@@ -775,6 +839,10 @@ impl App {
             let Some(id) = self.ws.current(side) else { continue };
             let Some(tab) = self.tabs.get(&id) else { continue };
             if tab.search_mode {
+                // 資源回收筒：刪除、復原、還原之後內容變了
+                if tab.recycle.is_some() {
+                    self.show_recycle(id);
+                }
                 continue;
             }
             let here: Vec<String> = select
@@ -802,6 +870,9 @@ impl App {
         let side = self.active_side();
         // 焦點在側欄（Alt+Enter）：顯示側欄選取的資料夾
         let tree = (unsafe { GetFocus() } == self.tree).then(|| self.tree_caret_path()).flatten();
+        if tree.is_none() && self.refuse_in_recycle() {
+            return;
+        }
         let target = tree
             .or_else(|| self.selected_paths(side).into_iter().next())
             .or_else(|| self.active_tab().map(|t| t.path.clone()).filter(|p| !p.is_empty()));
@@ -811,6 +882,9 @@ impl App {
     }
 
     pub(super) fn copy_path(&mut self) {
+        if self.refuse_in_recycle() {
+            return;
+        }
         let side = self.active_side();
         let mut files = self.selected_paths(side);
         if files.is_empty() {
@@ -831,6 +905,9 @@ impl App {
     }
 
     pub(super) fn open_in_new_tab(&mut self) {
+        if self.refuse_in_recycle() {
+            return;
+        }
         let side = self.active_side();
         let Some(entry) = self.selected_entries(side).into_iter().next() else { return };
         let path = if entry.is_dir { entry.full_path() } else { entry.dir.to_string() };
@@ -839,6 +916,9 @@ impl App {
 
     /// 清單右鍵選單的「在這裡開啟 PowerShell 視窗」：選了一個資料夾時開在它裡面，否則開在目前的資料夾
     pub(super) fn open_powershell_here(&mut self) {
+        if self.refuse_in_recycle() {
+            return;
+        }
         let side = self.active_side();
         let entries = self.selected_entries(side);
         let folder = match entries.as_slice() {
@@ -860,6 +940,12 @@ impl App {
         let side = self.active_side();
         let Some(entry) = self.selected_entries(side).into_iter().next() else { return };
         let id = self.active_tab_id();
+        // 資源回收筒：開原本的資料夾（項目還沒還原，那裡沒有可以選取的）
+        if self.active_in_recycle() {
+            let folder = feather_core::recyclebin::shown_dir(&entry.dir).to_string();
+            self.navigate(id, &folder, NavKind::Normal, vec![]);
+            return;
+        }
         self.navigate(id, &entry.dir, NavKind::Normal, vec![entry.full_path()]);
     }
 
@@ -873,15 +959,22 @@ impl App {
         if tab.loading {
             return;
         }
+        // 資源回收筒裡的項目不直接開啟，也不會一按就還原：打開預覽（裡面有「還原」按鈕）
+        if tab.recycle.is_some() {
+            self.open_quicklook(side, false);
+            return;
+        }
         let entries = self.selected_entries(side);
         let Some(entry) = entries.first().cloned() else { return };
         if entries.len() > 1 {
             self.open_many(side, entries);
             return;
         }
-        if entry.is_dir {
+        // 資料夾和資料夾的捷徑都在原分頁打開
+        let folder = if entry.is_dir { Some(entry.full_path()) } else { crate::win::recent::folder_target(&entry.full_path()) };
+        if let Some(folder) = folder {
             let id = self.ws.current(side).unwrap_or(0);
-            self.navigate(id, &entry.full_path(), NavKind::Normal, vec![]);
+            self.navigate(id, &folder, NavKind::Normal, vec![]);
         } else if let Err(e) = fileops::shell_open(self.hwnd, &entry.full_path()) {
             if let Some(t) = self.ws.current(side).and_then(|id| self.tabs.get_mut(&id)) {
                 t.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
@@ -902,13 +995,16 @@ impl App {
             }
         }
         let mut failed: Vec<String> = Vec::new();
+        let mut folders: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
         for e in entries.iter().filter(|e| !e.is_dir) {
-            if let Err(err) = fileops::shell_open(self.hwnd, &e.full_path()) {
+            if let Some(folder) = crate::win::recent::folder_target(&e.full_path()) {
+                folders.push(folder);
+            } else if let Err(err) = fileops::shell_open(self.hwnd, &e.full_path()) {
                 failed.push(trf!("{}：{err}", "{}: {err}", e.name));
             }
         }
-        for e in entries.iter().filter(|e| e.is_dir) {
-            self.open_tab(side, &e.full_path());
+        for folder in folders {
+            self.open_tab(side, &folder);
         }
         if !failed.is_empty() {
             let mut text: Vec<String> = failed.iter().take(8).cloned().collect();

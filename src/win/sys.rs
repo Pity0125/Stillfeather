@@ -158,25 +158,6 @@ pub struct DRAWITEMSTRUCT {
     pub itemData: usize,
 }
 
-/// 選單的背景等設定（SetMenuInfo）
-#[repr(C)]
-pub struct MENUINFO {
-    pub cbSize: u32,
-    pub fMask: u32,
-    pub dwStyle: u32,
-    pub cyMax: u32,
-    pub hbrBack: HBRUSH,
-    pub dwContextHelpID: u32,
-    pub dwMenuData: usize,
-}
-
-/// TrackPopupMenuEx 的參數：選單不要蓋住的範圍（例如按鈕本身）
-#[repr(C)]
-pub struct TPMPARAMS {
-    pub cbSize: u32,
-    pub rcExclude: RECT,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct RECT {
@@ -472,6 +453,14 @@ pub struct LVHITTESTINFO {
     pub iItem: i32,
     pub iSubItem: i32,
     pub iGroup: i32,
+}
+
+#[repr(C)]
+pub struct NMHEADERW {
+    pub hdr: NMHDR,
+    pub iItem: i32,
+    pub iButton: i32,
+    pub pitem: *const HDITEMW,
 }
 
 #[repr(C)]
@@ -861,6 +850,9 @@ pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SW_SHOW: i32 = 5;
 pub const SW_SHOWNA: i32 = 8;
 pub const SW_RESTORE: i32 = 9;
+pub const SW_SHOWMINIMIZED: u32 = 2;
+pub const SW_SHOWMAXIMIZED: u32 = 3;
+pub const WPF_RESTORETOMAXIMIZED: u32 = 0x2;
 
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
@@ -870,6 +862,7 @@ pub const SWP_FRAMECHANGED: u32 = 0x0020;
 pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_HIDEWINDOW: u32 = 0x0080;
 pub const SWP_NOOWNERZORDER: u32 = 0x0200;
+pub const SWP_NOCOPYBITS: u32 = 0x0100;
 
 pub const GWLP_USERDATA: i32 = -21;
 pub const GWL_STYLE: i32 = -16;
@@ -926,8 +919,6 @@ pub const VK_DOWN: u32 = 0x28;
 /// 鍵盤上的瀏覽器「上一頁」「下一頁」鍵
 pub const VK_BROWSER_BACK: u32 = 0xA6;
 
-pub const TPM_RIGHTBUTTON: u32 = 0x0002;
-pub const TPM_VERTICAL: u32 = 0x0040;
 pub const MIIM_STATE: u32 = 0x0001;
 pub const MIIM_ID: u32 = 0x0002;
 pub const MIIM_SUBMENU: u32 = 0x0004;
@@ -939,14 +930,14 @@ pub const MFT_RADIOCHECK: u32 = 0x0200;
 pub const MFT_SEPARATOR: u32 = 0x0800;
 pub const MFT_OWNERDRAW: u32 = 0x0100;
 pub const MIIM_DATA: u32 = 0x0020;
-pub const MIM_BACKGROUND: u32 = 0x0002;
+pub const MIIM_CHECKMARKS: u32 = 0x0008;
+pub const MFS_DEFAULT: u32 = 0x1000;
+/// 項目的圖示由程式自己畫（WM_MEASUREITEM、WM_DRAWITEM）
+pub const HBMMENU_CALLBACK: HBITMAP = -1;
 pub const ODT_MENU: u32 = 1;
 pub const ODS_SELECTED: u32 = 0x0001;
-pub const ODS_GRAYED: u32 = 0x0002;
-pub const ODS_DISABLED: u32 = 0x0004;
 pub const MFS_GRAYED: u32 = 0x0003;
 pub const MFS_CHECKED: u32 = 0x0008;
-pub const TPM_RETURNCMD: u32 = 0x0100;
 pub const MF_SEPARATOR: u32 = 0x0800;
 pub const MF_POPUP: u32 = 0x0010;
 pub const MF_BYPOSITION: u32 = 0x0400;
@@ -954,9 +945,6 @@ pub const WM_DRAWITEM: u32 = 0x002B;
 pub const WM_MEASUREITEM: u32 = 0x002C;
 pub const WM_INITMENUPOPUP: u32 = 0x0117;
 pub const WM_MENUCHAR: u32 = 0x0120;
-pub const MF_HILITE: u32 = 0x0080;
-/// WM_MENUCHAR 的回覆：選取（反白）第 N 個項目
-pub const MNC_SELECT: isize = 3;
 pub const CMF_NORMAL: u32 = 0x0;
 pub const CMF_ITEMMENU: u32 = 0x80;
 pub const CMF_EXTENDEDVERBS: u32 = 0x100;
@@ -986,7 +974,20 @@ pub const ICON_SMALL: usize = 0;
 pub const ICON_BIG: usize = 1;
 pub const SM_CXVSCROLL: i32 = 2;
 
+pub const MONITOR_DEFAULTTONULL: u32 = 0;
+pub const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
 pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct WINDOWPLACEMENT {
+    pub length: u32,
+    pub flags: u32,
+    pub showCmd: u32,
+    pub ptMinPosition: POINT,
+    pub ptMaxPosition: POINT,
+    pub rcNormalPosition: RECT,
+}
 pub const LWA_COLORKEY: u32 = 0x1;
 pub const LWA_ALPHA: u32 = 0x2;
 pub const SMTO_ABORTIFHUNG: u32 = 0x2;
@@ -1041,6 +1042,8 @@ pub const TYMED_HGLOBAL: u32 = 1;
 pub const CLSCTX_INPROC_SERVER: u32 = 1;
 pub const MK_SHIFT: u32 = 0x4;
 pub const MK_CONTROL: u32 = 0x8;
+/// 拖放時的 Alt（IDropTarget 的 grfKeyState）
+pub const MK_ALT: u32 = 0x20;
 pub const WM_HSCROLL: u32 = 0x0114;
 pub const WM_VSCROLL: u32 = 0x0115;
 pub const SB_LINEUP: usize = 0;
@@ -1144,8 +1147,11 @@ pub const SIIGBF_INCACHEONLY: u32 = 0x10;
 
 pub const HKEY_CLASSES_ROOT: HKEY = 0x8000_0000u32 as i32 as isize;
 pub const HKEY_CURRENT_USER: HKEY = 0x8000_0001u32 as i32 as isize;
+pub const HKEY_LOCAL_MACHINE: HKEY = 0x8000_0002u32 as i32 as isize;
 pub const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
 pub const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+/// 任何型別（只看值在不在時用）
+pub const RRF_RT_ANY: u32 = 0x0000_ffff;
 pub const REG_SZ: u32 = 1;
 pub const REG_DWORD: u32 = 4;
 pub const KEY_QUERY_VALUE: u32 = 0x0001;
@@ -1302,6 +1308,7 @@ pub const LVIR_ICON: i32 = 1;
 
 pub const HDM_GETITEMW: u32 = 0x120B;
 pub const HDM_SETITEMW: u32 = 0x120C;
+pub const HDI_WIDTH: u32 = 0x1;
 pub const HDI_FORMAT: u32 = 0x4;
 pub const HDF_SORTDOWN: i32 = 0x0200;
 pub const HDF_SORTUP: i32 = 0x0400;
@@ -1313,6 +1320,11 @@ const fn n(v: i32) -> u32 {
 pub const NM_CLICK: u32 = n(-2);
 pub const NM_SETFOCUS: u32 = n(-7);
 pub const NM_CUSTOMDRAW: u32 = n(-12);
+/// 欄位標題：拖完欄寬、雙擊分隔線（A、W 兩種都可能送來）
+pub const HDN_DIVIDERDBLCLICKA: u32 = n(-305);
+pub const HDN_ENDTRACKA: u32 = n(-307);
+pub const HDN_DIVIDERDBLCLICKW: u32 = n(-325);
+pub const HDN_ENDTRACKW: u32 = n(-327);
 pub const LVN_ITEMCHANGED: u32 = n(-101);
 /// 清單內建的框選開始了（LVN_FIRST - 56）
 pub const LVN_MARQUEEBEGIN: u32 = n(-156);
@@ -1471,6 +1483,7 @@ extern "system" {
     pub fn ExpandEnvironmentStringsW(src: *const u16, dst: *mut u16, size: u32) -> u32;
     pub fn GetLogicalDriveStringsW(len: u32, buf: *mut u16) -> u32;
     pub fn GetDriveTypeW(root: *const u16) -> u32;
+    pub fn GetVolumeInformationW(root: *const u16, name: *mut u16, name_len: u32, serial: *mut u32, component: *mut u32, flags: *mut u32, fs_name: *mut u16, fs_len: u32) -> BOOL;
     pub fn CreateDirectoryW(path: *const u16, attrs: *const c_void) -> BOOL;
     pub fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> BOOL;
     pub fn GlobalAlloc(flags: u32, bytes: usize) -> HGLOBAL;
@@ -1574,6 +1587,7 @@ extern "system" {
     pub fn IsWindow(hwnd: HWND) -> BOOL;
     pub fn IsChild(parent: HWND, hwnd: HWND) -> BOOL;
     pub fn IsZoomed(hwnd: HWND) -> BOOL;
+    pub fn GetWindowPlacement(hwnd: HWND, placement: *mut WINDOWPLACEMENT) -> BOOL;
     pub fn IsIconic(hwnd: HWND) -> BOOL;
     pub fn GetParent(hwnd: HWND) -> HWND;
     pub fn GetAncestor(hwnd: HWND, flags: u32) -> HWND;
@@ -1619,17 +1633,15 @@ extern "system" {
     pub fn ClientToScreen(hwnd: HWND, pt: *mut POINT) -> BOOL;
     pub fn CreatePopupMenu() -> HMENU;
     pub fn AppendMenuW(menu: HMENU, flags: u32, id: usize, text: *const u16) -> BOOL;
-    pub fn TrackPopupMenuEx(menu: HMENU, flags: u32, x: i32, y: i32, hwnd: HWND, params: *const c_void) -> BOOL;
     pub fn InsertMenuItemW(menu: HMENU, item: u32, by_position: BOOL, info: *const MENUITEMINFOW) -> BOOL;
     pub fn GetMenuItemCount(menu: HMENU) -> i32;
-    pub fn SetMenuInfo(menu: HMENU, info: *const MENUINFO) -> BOOL;
     pub fn SetScrollInfo(hwnd: HWND, bar: i32, info: *const SCROLLINFO, redraw: BOOL) -> i32;
     pub fn GetScrollInfo(hwnd: HWND, bar: i32, info: *mut SCROLLINFO) -> BOOL;
     pub fn GetMenuItemID(menu: HMENU, pos: i32) -> u32;
     pub fn GetMenuState(menu: HMENU, id: u32, flags: u32) -> u32;
     pub fn GetMenuItemInfoW(menu: HMENU, item: u32, by_position: BOOL, info: *mut MENUITEMINFOW) -> BOOL;
     pub fn DeleteMenu(menu: HMENU, position: u32, flags: u32) -> BOOL;
-    pub fn SetMenuDefaultItem(menu: HMENU, item: u32, by_position: u32) -> BOOL;
+    pub fn RemoveMenu(menu: HMENU, position: u32, flags: u32) -> BOOL;
     pub fn DestroyMenu(menu: HMENU) -> BOOL;
     pub fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, kind: u32) -> i32;
     pub fn OpenClipboard(hwnd: HWND) -> BOOL;
@@ -1644,6 +1656,7 @@ extern "system" {
     pub fn GetNextDlgTabItem(dlg: HWND, ctl: HWND, previous: BOOL) -> HWND;
     pub fn MonitorFromPoint(pt: POINT, flags: u32) -> HMONITOR;
     pub fn MonitorFromWindow(hwnd: HWND, flags: u32) -> HMONITOR;
+    pub fn MonitorFromRect(rect: *const RECT, flags: u32) -> HMONITOR;
     pub fn GetMonitorInfoW(monitor: HMONITOR, info: *mut MONITORINFO) -> BOOL;
     pub fn SetLayeredWindowAttributes(hwnd: HWND, key: COLORREF, alpha: u8, flags: u32) -> BOOL;
     pub fn SystemParametersInfoW(action: u32, param: u32, pv: *mut c_void, winini: u32) -> BOOL;
@@ -1703,7 +1716,6 @@ extern "system" {
     pub fn SaveDC(hdc: HDC) -> i32;
     pub fn RestoreDC(hdc: HDC, saved: i32) -> BOOL;
     pub fn IntersectClipRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
-    pub fn ExcludeClipRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     pub fn BeginPath(hdc: HDC) -> BOOL;
     pub fn EndPath(hdc: HDC) -> BOOL;
     pub fn CloseFigure(hdc: HDC) -> BOOL;
@@ -1819,6 +1831,7 @@ extern "system" {
     pub fn RegGetValueW(key: HKEY, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
     pub fn RegCreateKeyExW(key: HKEY, sub: *const u16, reserved: u32, class: *const u16, options: u32, sam: u32, security: *const c_void, result: *mut HKEY, disposition: *mut u32) -> i32;
     pub fn RegOpenKeyExW(key: HKEY, sub: *const u16, options: u32, sam: u32, result: *mut HKEY) -> i32;
+    pub fn RegEnumKeyExW(key: HKEY, index: u32, name: *mut u16, name_len: *mut u32, reserved: *const u32, class: *mut u16, class_len: *mut u32, last_write: *mut c_void) -> i32;
     pub fn RegSetValueExW(key: HKEY, name: *const u16, reserved: u32, kind: u32, data: *const u8, size: u32) -> i32;
     pub fn RegDeleteValueW(key: HKEY, name: *const u16) -> i32;
     pub fn RegDeleteTreeW(key: HKEY, sub: *const u16) -> i32;
@@ -1855,9 +1868,9 @@ pub struct ComCtl {
 
 static COMCTL: std::sync::OnceLock<ComCtl> = std::sync::OnceLock::new();
 
-/// Windows 的顯示語言是中文（繁體或簡體）嗎：語言設成「跟隨系統」時用中文介面
-pub fn system_ui_chinese() -> bool {
-    feather_core::i18n::is_chinese_langid(unsafe { GetUserDefaultUILanguage() })
+/// Windows 的顯示語言（語言設成「跟隨系統」時依它決定：简体、繁體中文或英文，見 i18n::lang_for_langid）
+pub fn system_ui_langid() -> u16 {
+    unsafe { GetUserDefaultUILanguage() }
 }
 
 pub fn comctl() -> &'static ComCtl {
@@ -1975,7 +1988,6 @@ mod layout_tests {
         assert_eq!(size_of::<MEASUREITEMSTRUCT>(), 32);
         assert_eq!(size_of::<DRAWITEMSTRUCT>(), 64);
         assert_eq!(std::mem::offset_of!(DRAWITEMSTRUCT, rcItem), 40);
-        assert_eq!(size_of::<MENUINFO>(), 40);
         assert_eq!(size_of::<SCROLLINFO>(), 28);
         assert_eq!(size_of::<MENUITEMINFOW>(), 80);
         assert_eq!(size_of::<SHFILEINFOW>(), 696);
@@ -2000,7 +2012,6 @@ mod layout_tests {
         assert_eq!(size_of::<DROPDESCRIPTION>(), 1044);
         assert_eq!(size_of::<LVTILEVIEWINFO>(), 40);
         assert_eq!(size_of::<MENUITEMINFOW>(), 80);
-        assert_eq!(size_of::<TPMPARAMS>(), 20);
         assert_eq!(size_of::<PROPERTYKEY>(), 20);
         assert_eq!(size_of::<PROPVARIANT>(), 24);
         assert_eq!(size_of::<EXCEPTION_RECORD>(), 152);

@@ -3,9 +3,9 @@
 //! 排序原本另有 A–Z／最新／大小 三個快速籤，和這個選單重複，已併進來：選修改日期、大小時從新的、大的開始。
 
 use super::anim;
-use super::app::{id, write_folder_views, write_settings, App};
+use super::app::{default_sort, id, write_folder_views, write_settings, App};
 use super::dialog::{self, Icon};
-use super::menu::{self, Item, Look, Mark};
+use super::menu::{self, Item, Mark};
 use super::theme::glyph;
 use feather_core::folderviews;
 use feather_core::settings::{Settings, TEXT_SIZES};
@@ -28,10 +28,6 @@ fn view_glyph(m: ViewMode) -> char {
 }
 
 impl App {
-    pub(super) fn menu_look(&self) -> Look {
-        Look { font: self.theme.fonts.icon_small, color: self.theme.pal.ink, size: self.s(16) }
-    }
-
     /// 目前分頁的排序欄位與方向
     fn current_sort(&self) -> (usize, bool) {
         self.active_tab().map(|t| (t.sort_col, t.desc)).unwrap_or((0, false))
@@ -45,7 +41,10 @@ impl App {
         // 相片資料夾：拍攝日期放在第一層（手機、相機匯入的相片，修改日期常常不準）
         let photos = self.active_tab().is_some_and(|t| t.media && !t.search_mode);
         let taken = Item::radio(id::SORT_TAKEN, tr!("拍攝日期（新的在前）", "Date taken (newest first)"), col == sorting::COL_TAKEN);
-        let mut more = vec![Item::radio(id::SORT_LOCATION, tr!("所在位置", "Location"), col == sorting::COL_LOCATION)];
+        // 資源回收筒：時間是刪除時間，位置是原本的資料夾
+        let recycle = self.active_in_recycle();
+        let location = if recycle { tr!("原始位置", "Original location") } else { tr!("所在位置", "Location") };
+        let mut more = vec![Item::radio(id::SORT_LOCATION, location, col == sorting::COL_LOCATION)];
         let mut taken = Some(taken);
         if !photos {
             more.extend(taken.take());
@@ -54,14 +53,15 @@ impl App {
         more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)"), col == sorting::COL_DURATION));
         let mut items = Vec::new();
         // 搜尋結果：相關性（檔名完全相同的在前，再來是開頭相同、在詞的開頭出現、中間有出現）
-        if searching {
+        if searching && !recycle {
             // 最近使用的檔案：分數是使用的先後
             let recent = self.active_tab().is_some_and(|t| t.recent);
             let label = if recent { tr!("使用時間（最近的在前）", "Last used (newest first)") } else { tr!("相關性", "Relevance") };
             items.push(Item::radio(id::SORT_RELEVANCE, label, relevance));
         }
         items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME));
-        items.push(Item::radio(id::SORT_DATE, tr!("修改日期（新的在前）", "Date modified (newest first)"), col == sorting::COL_MODIFIED));
+        let date = if recycle { tr!("刪除日期（新的在前）", "Date deleted (newest first)") } else { tr!("修改日期（新的在前）", "Date modified (newest first)") };
+        items.push(Item::radio(id::SORT_DATE, date, col == sorting::COL_MODIFIED));
         items.extend(taken);
         items.extend([
             Item::radio(id::SORT_SIZE, tr!("大小（大的在前）", "Size (largest first)"), col == sorting::COL_SIZE),
@@ -132,7 +132,29 @@ impl App {
             _ => return,
         };
         self.sort_to(side, col, desc);
+        self.remember_sort(side);
         self.update_chrome();
+    }
+
+    /// 資料夾記住的排序；沒有記錄時用這個資料夾的預設
+    pub(super) fn sort_for(&self, path: &str) -> (usize, bool) {
+        self.views.sort(path).unwrap_or_else(|| default_sort(path))
+    }
+
+    /// 使用者改了排序：記在目前的資料夾（搜尋結果不記）
+    pub(super) fn remember_sort(&mut self, side: Side) {
+        let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return };
+        if tab.search_mode || tab.loading || tab.path.is_empty() {
+            return;
+        }
+        let (path, sort) = (tab.path.clone(), (tab.sort_col, tab.desc));
+        if !self.views.set_sort(&path, sort, default_sort(&path)) {
+            return;
+        }
+        match write_folder_views(&self.views) {
+            Ok(()) => self.set_footer(tr!("已記住這個資料夾的排序", "Sort order remembered for this folder").into()),
+            Err(e) => self.set_footer(trf!("排序已切換，但無法儲存資料夾檢視記錄：{e}", "The sort order changed, but the folder view record couldn't be saved: {e}")),
+        }
     }
 
     pub(super) fn view_menu(&mut self) {
@@ -165,6 +187,9 @@ impl App {
             glyph: Some(glyph::FONT_SIZE),
             items: sizes.iter().enumerate().map(|(i, label)| Item::radio(id::TEXT_SIZE_FIRST + i as u16, label, self.settings.text_size == TEXT_SIZES[i])).collect(),
         });
+        if current == ViewMode::Details && self.user_name_width() > 0 {
+            items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text: tr!("名稱欄回到自動寬度", "Reset name column width"), glyph: None, mark: Mark::None, on: false, enabled: true });
+        }
         items.push(Item::Command { id: id::VIEW_APPLY_ALL, text: tr!("套用到所有資料夾", "Apply to all folders"), glyph: None, mark: Mark::None, on: false, enabled: true });
         let Some(cmd) = menu::drop_down(self.hwnd, self.view_btn, &items) else { return };
         match cmd {
@@ -174,6 +199,7 @@ impl App {
             id::SHOW_MEDIA_ICONS => self.toggle_media_icons(),
             c if (id::TEXT_SIZE_FIRST..id::TEXT_SIZE_FIRST + TEXT_SIZES.len() as u16).contains(&c) => self.set_text_size(TEXT_SIZES[(c - id::TEXT_SIZE_FIRST) as usize]),
             id::VIEW_APPLY_ALL => self.apply_view_to_all(),
+            id::NAME_WIDTH_AUTO => self.set_name_width(0),
             c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => {
                 if let Some(mode) = ViewMode::from_digit((c - id::VIEW_FIRST + 1) as u8) {
                     self.set_view_mode(mode);
@@ -227,13 +253,13 @@ impl App {
     /// 「套用到所有資料夾」：目前的檢視變成預設，清掉個別資料夾的記錄；相片資料夾也不再另外用大圖示。
     pub(super) fn apply_view_to_all(&mut self) {
         let mode = self.view[self.active_side().index()];
-        if !self.views.is_empty() {
-            let body = trf!("所有資料夾都會改用「{}」，各資料夾記住的 {} 個檢視會清除。", "Every folder will use “{}”, and the {} views remembered by individual folders will be cleared.", mode.label(), self.views.len());
+        if self.views.view_count() > 0 {
+            let body = trf!("所有資料夾都會改用「{}」，各資料夾記住的 {} 個檢視會清除。", "Every folder will use “{}”, and the {} views remembered by individual folders will be cleared.", mode.label(), self.views.view_count());
             if !dialog::confirm(self.hwnd, Icon::Info, tr!("套用到所有資料夾？", "Apply to all folders?"), &body, tr!("套用", "Apply")) {
                 return;
             }
         }
-        self.views.clear();
+        self.views.clear_views();
         let saved_views = write_folder_views(&self.views);
         let mut new = self.settings.clone();
         new.view_mode = mode;

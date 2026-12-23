@@ -8,12 +8,14 @@ use super::app::App;
 use super::fileops;
 use super::fs;
 use feather_core::paths;
+use feather_core::plan::Stamp;
 use feather_core::undo::{self, Action, FILETIME_SECOND};
+use std::collections::HashMap;
 
 /// 背景檔案操作開始時先記下的內容；完成後依實際結果寫入復原紀錄。
 pub(super) enum Pending {
-    /// （原本的位置, 移動後的位置）
-    Move(Vec<(String, String)>),
+    /// 移動前先看過目的地的結果
+    Move(undo::Moved),
     /// 要刪除的項目與開始時間
     Recycle { items: Vec<String>, since: u64 },
 }
@@ -22,36 +24,50 @@ fn exists(path: &str) -> bool {
     fs::attributes(path).is_some()
 }
 
+/// 移動前看一下目的地，決定哪些之後可以復原（拖放交給 Windows 時，要在放下之前呼叫）
+pub(super) fn before_move(sources: &[String], dest: &str) -> undo::Moved {
+    undo::before_move(sources, dest, fileops::stat)
+}
+
+/// `from` 是不是真的搬到 `to` 了（而且現在 `to` 底下的就是它）
+fn moved(from: &str, to: &str, expect: &HashMap<String, Stamp>) -> bool {
+    exists(to) && !exists(from) && undo::is_moved_item(from, to, expect.get(from), expect.get(from).and_then(|_| fileops::stat(to)))
+}
+
 impl App {
     /// 背景的移動或刪除即將開始：記下來源與目的地。
     pub(super) fn prepare_undo(&mut self, kind: feather_core::plan::OpKind, sources: &[String], dest: Option<&str>) {
         use feather_core::plan::OpKind;
         self.op_pending = match (kind, dest) {
-            (OpKind::Move, Some(d)) => Some(Pending::Move(undo::move_pairs(sources, d))),
+            (OpKind::Move, Some(d)) => Some(Pending::Move(before_move(sources, d))),
             (OpKind::Delete, _) => Some(Pending::Recycle { items: sources.to_vec(), since: undo::filetime_now().saturating_sub(2 * FILETIME_SECOND) }),
             // 永久刪除不記錄復原（不在資源回收筒裡，還原不了）
             _ => None,
         };
     }
 
-    /// 背景操作完成：只記下真的完成的項目（被略過、取消或失敗的不算）。
-    pub(super) fn finish_undo_record(&mut self) {
+    /// 背景操作完成：只記下真的完成的項目（被略過、取消或失敗的不算）。回傳記下幾個可以復原的。
+    pub(super) fn finish_undo_record(&mut self) -> usize {
         match self.op_pending.take() {
-            Some(Pending::Move(pairs)) => {
-                let items = pairs.into_iter().filter(|(from, to)| exists(to) && !exists(from)).collect();
-                self.history.push(Action::Move { items });
+            Some(Pending::Move(m)) => {
+                let items: Vec<(String, String)> = m.items.into_iter().filter(|(from, to)| moved(from, to, &m.expect)).collect();
+                let count = items.len();
+                self.history.push(Action::Move { items, expect: m.expect });
+                count
             }
             Some(Pending::Recycle { items, since }) => {
-                let items = items.into_iter().filter(|p| !exists(p)).collect();
+                let items: Vec<String> = items.into_iter().filter(|p| !exists(p)).collect();
+                let count = items.len();
                 self.history.push(Action::Recycle { items, since, until: undo::filetime_now() + 2 * FILETIME_SECOND });
+                count
             }
-            None => {}
+            None => 0,
         }
     }
 
     /// 由 Windows 完成的移動（拖放到資料夾）：可能還在背景進行，按 Ctrl+Z 時才依現況判斷。
-    pub(super) fn record_move(&mut self, sources: &[String], dest: &str) {
-        self.history.push(Action::Move { items: undo::move_pairs(sources, dest) });
+    pub(super) fn record_move(&mut self, m: undo::Moved) {
+        self.history.push(Action::Move { items: m.items, expect: m.expect });
     }
 
     pub(super) fn record_rename(&mut self, from: &str, to: &str) {
@@ -156,13 +172,13 @@ impl App {
                     }
                     return;
                 }
-                Action::Move { items } => {
-                    let items: Vec<(String, String)> = items.into_iter().filter(|(from, to)| exists(to) && !exists(from)).collect();
+                Action::Move { items, expect } => {
+                    let items: Vec<(String, String)> = items.into_iter().filter(|(from, to)| moved(from, to, &expect)).collect();
                     if items.is_empty() {
                         continue;
                     }
                     self.undo_select = items.iter().map(|(from, _)| from.clone()).collect();
-                    self.run_undo(Action::Move { items });
+                    self.run_undo(Action::Move { items, expect });
                     return;
                 }
                 Action::Recycle { items, since, until } => {

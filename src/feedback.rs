@@ -33,7 +33,8 @@ pub fn clean(text: &str) -> Option<String> {
 }
 
 /// 送出的 JSON：信的主旨、內容，以及版本、Windows 組建編號、介面語言
-pub fn payload(message: &str, version: &str, windows_build: u32, english: bool) -> String {
+pub fn payload(message: &str, version: &str, windows_build: u32, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
     let fields = [
         ("_subject", format!("Stillfeather 意見回報（{version}）")),
         ("_template", "table".to_string()),
@@ -41,7 +42,12 @@ pub fn payload(message: &str, version: &str, windows_build: u32, english: bool) 
         ("message", message.to_string()),
         ("version", version.to_string()),
         ("windows", format!("Windows build {windows_build}")),
-        ("language", if english { "English" } else { "中文" }.to_string()),
+        ("language", match lang {
+            Lang::Traditional => "繁體中文",
+            Lang::Simplified => "简体中文",
+            Lang::English => "English",
+        }
+        .to_string()),
     ];
     let body = fields.iter().map(|(k, v)| format!("{}:{}", json::quote(k), json::quote(v))).collect::<Vec<_>>().join(",");
     format!("{{{body}}}")
@@ -94,7 +100,8 @@ mod tests {
 
     #[test]
     fn payload_is_json_without_the_users_address() {
-        let p = payload("希望可以 \"批次\" 改名\n謝謝", "0.2.2", 26100, false);
+        use crate::i18n::Lang;
+        let p = payload("希望可以 \"批次\" 改名\n謝謝", "0.2.2", 26100, Lang::Traditional);
         let v = json::parse(&p).expect("要是合法的 JSON");
         let get = |k: &str| match v.get(k) {
             Some(json::Value::Str(s)) => s.clone(),
@@ -103,11 +110,14 @@ mod tests {
         assert_eq!(get("message"), "希望可以 \"批次\" 改名\n謝謝");
         assert_eq!(get("version"), "0.2.2");
         assert_eq!(get("windows"), "Windows build 26100");
-        assert_eq!(get("language"), "中文");
+        assert_eq!(get("language"), "繁體中文");
         assert!(get("_subject").contains("0.2.2"));
         // 不送使用者的 email：FormSubmit 會把 email／_replyto 當成回信地址
         assert!(v.get("email").is_none() && v.get("_replyto").is_none());
-        assert!(payload("x", "1.0.0", 1, true).contains("English"));
+        assert!(payload("x", "1.0.0", 1, Lang::English).contains("English"));
+        // 使用者寫的內容照原樣，不轉成简体
+        let p = payload("資料夾", "1.0.0", 1, Lang::Simplified);
+        assert!(p.contains("简体中文") && p.contains("資料夾"));
     }
 
     #[test]

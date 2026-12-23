@@ -51,6 +51,39 @@ unsafe fn vtbl<T>(obj: *mut c_void) -> &'static T {
     &**(obj as *mut *const T)
 }
 
+/// 捷徑（.lnk）指向資料夾時回傳那個資料夾：在原分頁打開它，不交給 Windows 另開視窗。
+/// 指向檔案、「本機」之類沒有路徑的位置、或指向的資料夾不在時回傳 None（照一般捷徑開啟）
+pub fn folder_target(lnk: &str) -> Option<String> {
+    if paths::extension_lower(paths::file_name(lnk)) != "lnk" {
+        return None;
+    }
+    unsafe {
+        let mut link: *mut c_void = std::ptr::null_mut();
+        if CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link) < 0 || link.is_null() {
+            return None;
+        }
+        let mut target = None;
+        let mut file: *mut c_void = std::ptr::null_mut();
+        if (vtbl::<ShellLinkVtbl>(link).query_interface)(link, &IID_IPERSIST_FILE, &mut file) >= 0 && !file.is_null() {
+            let w = wide(&paths::to_long_path(lnk));
+            let mut buf = vec![0u16; 1024];
+            // 捷徑裡記的目標屬性（不用碰目標本身）
+            let mut data: WIN32_FIND_DATAW = std::mem::zeroed();
+            if (vtbl::<PersistFileVtbl>(file).load)(file, w.as_ptr(), 0 /* STGM_READ */) >= 0
+                && (vtbl::<ShellLinkVtbl>(link).get_path)(link, buf.as_mut_ptr(), buf.len() as i32, &mut data as *mut WIN32_FIND_DATAW as *mut c_void, 0) == 0
+            {
+                target = Some((from_wide(&buf), data.dwFileAttributes));
+            }
+            (vtbl::<PersistFileVtbl>(file).release)(file);
+        }
+        (vtbl::<ShellLinkVtbl>(link).release)(link);
+        let (target, attributes) = target.filter(|(t, _)| paths::is_fully_qualified(t))?;
+        // 網路上的目標不在這裡檢查（離線時要等 SMB 逾時、視窗凍住）：照捷徑裡記的屬性，讀取交給背景
+        let folder = if fs::on_local_drive(&target) { fs::is_dir(&target) } else { attributes & FILE_ATTRIBUTE_DIRECTORY != 0 };
+        folder.then_some(target)
+    }
+}
+
 /// 讀最近使用的檔案，由新到舊。要在有初始化 COM 的執行緒上呼叫（見 `show_recent`）。
 pub fn recent_files(cancel: &AtomicBool) -> Vec<Entry> {
     let Some(dir) = fs::known_folder(&FOLDERID_RECENT) else { return Vec::new() };

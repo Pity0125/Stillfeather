@@ -14,12 +14,16 @@
 //! - 分頁 → 放進那個分頁目前的資料夾；停留一下會切換到那個分頁，再放進它的清單
 //!
 //! 實際的移動、複製與建立捷徑交給 Windows Shell 的拖放目標，規則與檔案總管相同：
-//! 同一個磁碟預設移動、不同磁碟預設複製；Ctrl 複製、Shift 移動、Alt 建立捷徑；右鍵拖曳會出現選單。
+//! 同一個磁碟預設移動、不同磁碟預設複製；Ctrl 複製、Shift 移動、Alt 建立捷徑。
+//! 右鍵拖曳放開後出現選單（複製、移動、建立捷徑，加上 7-Zip、WinRAR 等的解壓縮項目，見 dropmenu.rs）；
+//! 右鍵拖曳也可以放回原本的資料夾。
 
 use super::app::{self, id, App, NodeKind};
 use super::crumbs;
+use super::dropmenu::{self, Choice};
 use super::tabs;
 use super::tree::FAVORITES_KEY;
+use super::undo;
 use super::shellmenu::{self, Pidl, ShellFolderVtbl, IID_ISHELLFOLDER};
 use super::sys::*;
 use super::util::*;
@@ -254,6 +258,10 @@ impl App {
 
     /// 從清單開始拖曳選取的項目（左鍵或右鍵）。
     pub(super) fn begin_drag(&mut self, side: Side, right_button: bool) {
+        // 資源回收筒裡的項目不能拖出去（先還原）
+        if self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.recycle.is_some()) {
+            return;
+        }
         let items = self.selected_paths(side);
         if items.is_empty() {
             return;
@@ -297,6 +305,10 @@ impl App {
             let source = Box::into_raw(Box::new(DropSource { vtbl: &SOURCE_VTBL, refs: Cell::new(1), right: right_button, back_to, returned: Cell::new(false) }));
             let mut effect = DROPEFFECT_NONE;
             DoDragDrop(data, source as *mut c_void, ALL_EFFECTS, &mut effect);
+            // 右鍵拖曳按 Esc（或左鍵）取消：右鍵還沒放開，等一下放開不該跳出右鍵選單
+            if right_button && GetKeyState(VK_RBUTTON) < 0 {
+                self.swallow_context_menu = true;
+            }
             returned = (*source).returned.get();
             ds_release(source);
             shellmenu::release(helper);
@@ -438,6 +450,8 @@ struct DragState {
     data: *mut c_void,
     paths: Vec<String>,
     zone: Zone,
+    /// 用右鍵拖的。放開時的按鍵狀態裡已經沒有放掉的滑鼠鍵，所以要先記下
+    right: bool,
     /// 目前轉交的 Windows 資料夾拖放目標
     shell: *mut c_void,
     /// 停留中的側欄項目或分頁，與開始停留的時間（停久了就展開或切換）
@@ -546,8 +560,8 @@ unsafe fn folder_drop_target(owner: HWND, path: &str) -> *mut c_void {
 }
 
 impl App {
-    /// 滑鼠（螢幕座標）下的放置位置。
-    pub(super) fn drop_zone(&self, window: DropWindow, pt: POINT, sources: &[String]) -> Zone {
+    /// 滑鼠（螢幕座標）下的放置位置。`right`：右鍵拖曳（可以放回原本的資料夾，放開後有選單）。
+    pub(super) fn drop_zone(&self, window: DropWindow, pt: POINT, sources: &[String], right: bool) -> Zone {
         let zone = match window {
             DropWindow::List(side) => {
                 let list = self.lists[side.index()];
@@ -561,7 +575,7 @@ impl App {
                 let on_folder = (index >= 0 && ht.flags & LVHT_ONITEM != 0)
                     .then(|| tab.row(index as usize))
                     .flatten()
-                    .filter(|e| e.is_dir)
+                    .filter(|e| e.is_dir && tab.recycle.is_none())
                     .map(|e| e.full_path());
                 match on_folder {
                     Some(path) => Zone::Folder { path, mark: Mark::Row(side, index as usize) },
@@ -587,7 +601,7 @@ impl App {
                             None => Zone::None,
                         },
                         // 最近使用的檔案不是資料夾，不能放東西進去
-                        NodeKind::Recent => Zone::None,
+                        NodeKind::Recent | NodeKind::Recycle => Zone::None,
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }
@@ -608,8 +622,9 @@ impl App {
                 }
             }
         };
+        let folder_ok = if right { paths::right_drop_target_ok } else { paths::drop_target_ok };
         match zone {
-            Zone::Folder { ref path, .. } if !paths::drop_target_ok(path, sources) => Zone::None,
+            Zone::Folder { ref path, .. } if !folder_ok(path, sources) => Zone::None,
             Zone::Pin | Zone::BookmarkGroup { .. } if sources.is_empty() || !sources.iter().all(|s| std::path::Path::new(s).is_dir()) => Zone::None,
             z => z,
         }
@@ -636,7 +651,8 @@ impl App {
                 let mut r = RECT { left: LVIR_BOUNDS, ..Default::default() };
                 if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
                     unsafe {
-                        InvalidateRect(list, &r, 0);
+                        // 連背景一起清掉再畫，離開的資料夾列才不會留著外框
+                        InvalidateRect(list, &r, 1);
                     }
                 }
             }
@@ -743,7 +759,8 @@ impl App {
 unsafe fn update(window: DropWindow, keys: u32, pt: POINT, allowed: u32) -> u32 {
     let Some(a) = app::app_opt() else { return DROPEFFECT_NONE };
     let Some(mut st) = DRAG.with(|d| d.borrow_mut().take()) else { return DROPEFFECT_NONE };
-    let zone = a.drop_zone(window, pt, &st.paths);
+    st.right |= keys & MK_RBUTTON != 0;
+    let zone = a.drop_zone(window, pt, &st.paths, st.right);
     if zone != st.zone {
         // 換了位置：離開原本的 Windows 拖放目標，標示新位置
         if !st.shell.is_null() {
@@ -776,6 +793,10 @@ unsafe fn update(window: DropWindow, keys: u32, pt: POINT, allowed: u32) -> u32 
             let mut e = allowed;
             if (vt::<ShellDropVtbl>(st.shell).drag_over)(st.shell, keys, pt, &mut e) < 0 {
                 e = DROPEFFECT_NONE;
+            }
+            // 右鍵拖曳做什麼由選單決定：Windows 覺得沒事可做（例如原本的資料夾）也要收得到放開
+            if st.right && e == DROPEFFECT_NONE {
+                e = [DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE].into_iter().find(|x| allowed & x != 0).unwrap_or(DROPEFFECT_NONE);
             }
             e
         }
@@ -872,8 +893,9 @@ unsafe extern "system" fn dt_drag_enter(this: *mut DropTarget, data: *mut c_void
     }
     add_ref(data);
     let paths = hdrop_paths(data);
+    let right = keys & MK_RBUTTON != 0;
     DRAG.with(|d| {
-        *d.borrow_mut() = Some(DragState { data, paths, zone: Zone::None, shell: std::ptr::null_mut(), spring: None, spring_since: 0.0, last_scroll: 0.0 })
+        *d.borrow_mut() = Some(DragState { data, paths, zone: Zone::None, right, shell: std::ptr::null_mut(), spring: None, spring_since: 0.0, last_scroll: 0.0 })
     });
     let allowed = if effect.is_null() { ALL_EFFECTS } else { *effect };
     let e = update((*this).window, keys, pt, allowed);
@@ -917,16 +939,26 @@ unsafe extern "system" fn dt_drag_leave(_this: *mut DropTarget) -> HRESULT {
 
 unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT {
     let allowed = if effect.is_null() { ALL_EFFECTS } else { *effect };
-    let e = update((*this).window, keys, pt, allowed);
+    let right = DRAG.with(|d| d.borrow().as_ref().is_some_and(|s| s.right));
+    let e = update((*this).window, if right { keys | MK_RBUTTON } else { keys }, pt, allowed);
     let h = helper();
     if !h.is_null() {
         (vt::<HelperVtbl>(h).drop)(h, data, &pt, e);
     }
-    let Some(st) = finish() else { return 0 };
+    // 右鍵拖曳放在資料夾上：選單開著時保留放置位置的標示，選完才清掉
+    let menu = right
+        && e != DROPEFFECT_NONE
+        && DRAG.with(|d| d.borrow().as_ref().is_some_and(|s| matches!(s.zone, Zone::Folder { .. }) && !s.shell.is_null()));
+    let Some(st) = (if menu { DRAG.with(|d| d.borrow_mut().take()) } else { finish() }) else { return 0 };
     let mut result = DROPEFFECT_NONE;
     match &st.zone {
+        Zone::Folder { path, .. } if menu => {
+            result = right_drop(&st, path, keys, pt, allowed);
+        }
         Zone::Folder { path, .. } if !st.shell.is_null() && e != DROPEFFECT_NONE => {
             // 由 Windows 執行移動、複製或建立捷徑（可能顯示進度、衝突或右鍵選單）
+            // 可能是移動時，放下之前先看目的地原本有什麼（復原要用，見 undo::before_move）
+            let before = (e & DROPEFFECT_MOVE != 0 && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, path));
             let mut out = allowed;
             if (vt::<ShellDropVtbl>(st.shell).drop)(st.shell, data, keys, pt, &mut out) >= 0 {
                 result = out;
@@ -935,8 +967,8 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
                 // 可能是移動就記下來（Windows 可能還在背景搬，也可能其實是複製）：
                 // 按 Ctrl+Z 時才依檔案現況判斷，沒被移走的項目不會動
                 let moved = out & DROPEFFECT_MOVE != 0 || (out == DROPEFFECT_NONE && e & DROPEFFECT_MOVE != 0);
-                if moved && !st.paths.is_empty() {
-                    a.record_move(&st.paths, path);
+                if let Some(m) = before.filter(|_| moved) {
+                    a.record_move(m);
                 }
                 a.after_shell_command();
             }
@@ -962,6 +994,65 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
         *effect = result;
     }
     0
+}
+
+/// 右鍵拖曳放開在資料夾上：顯示選單（粗體是用左鍵拖放時會做的事），選「複製／移動／建立捷徑」
+/// 就改用左鍵加上對應的修飾鍵交給 Windows 的拖放目標。回傳給拖曳來源的效果。
+unsafe fn right_drop(st: &DragState, folder: &str, keys: u32, pt: POINT, allowed: u32) -> u32 {
+    let Some(owner) = app::app_opt().map(|a| a.hwnd) else { return DROPEFFECT_NONE };
+    let shell = vt::<ShellDropVtbl>(st.shell);
+    // 這個拖放目標是用右鍵進入的，離開它
+    (shell.drag_leave)(st.shell);
+    let same = paths::all_in_folder(folder, &st.paths);
+    let default = if same {
+        DROPEFFECT_COPY
+    } else {
+        let left = MK_LBUTTON | (keys & (MK_SHIFT | MK_CONTROL | MK_ALT));
+        let mut e = allowed;
+        if (shell.drag_enter)(st.shell, st.data, left, pt, &mut e) < 0 {
+            e = DROPEFFECT_NONE;
+        }
+        (shell.drag_leave)(st.shell);
+        e
+    };
+    // 從其他程式拖來時，前景視窗是那個程式；選單要在 Stillfeather 前景時顯示
+    SetForegroundWindow(owner);
+    let choice = dropmenu::choose(owner, folder, st.data, allowed, same, default, pt);
+    // 移動前先看目的地原本有什麼（復原要用）
+    let before = (matches!(choice, Choice::Move) && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, folder));
+    let done = match choice {
+        Choice::Copy => forward_drop(st, MK_CONTROL, DROPEFFECT_COPY, pt),
+        Choice::Move => forward_drop(st, MK_SHIFT, DROPEFFECT_MOVE, pt),
+        Choice::Link => forward_drop(st, MK_CONTROL | MK_SHIFT, DROPEFFECT_LINK, pt),
+        Choice::Ran(_) | Choice::Cancel => None,
+    };
+    let Some(a) = app::app_opt() else { return done.unwrap_or(DROPEFFECT_NONE) };
+    a.clear_drop_marks();
+    let cancelled = matches!(choice, Choice::Cancel);
+    if let Choice::Ran(Err(e)) = choice {
+        a.show_error(&e);
+    }
+    if let Some(m) = before.filter(|_| done.is_some()) {
+        a.record_move(m);
+    }
+    if !cancelled {
+        a.after_shell_command();
+    }
+    done.unwrap_or(DROPEFFECT_NONE)
+}
+
+/// 用左鍵加 `mods` 重新做一次拖放，讓 Windows 的資料夾拖放目標照平常的方式處理（進度、衝突對話方塊）。
+/// 成功時回傳它給的效果。
+unsafe fn forward_drop(st: &DragState, mods: u32, want: u32, pt: POINT) -> Option<u32> {
+    let shell = vt::<ShellDropVtbl>(st.shell);
+    let mut e = want;
+    if (shell.drag_enter)(st.shell, st.data, MK_LBUTTON | mods, pt, &mut e) < 0 {
+        return None;
+    }
+    let mut e = want;
+    (shell.drag_over)(st.shell, MK_LBUTTON | mods, pt, &mut e);
+    let mut out = want;
+    ((shell.drop)(st.shell, st.data, mods, pt, &mut out) >= 0).then_some(out)
 }
 
 /// 讓視窗成為拖放目標。

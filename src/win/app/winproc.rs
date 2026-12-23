@@ -7,10 +7,6 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
     if a.hwnd != hwnd {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
-    // 下拉選單（排序、檢視、日期、大小、分頁選單）的項目是自己畫的（字型跟著文字大小，見 menu.rs）
-    if let Some(r) = crate::win::menu::owner_draw(msg, wparam, lparam) {
-        return r;
-    }
     // 右鍵選單中 Windows 項目的子選單（新增 ▸、傳送到 ▸）與自繪圖示
     if let Some(r) = crate::win::shellmenu::handle_menu_msg(msg, wparam, lparam) {
         return r;
@@ -22,12 +18,14 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
     match msg {
         WM_SIZE => {
             a.close_crumb_menu();
+            a.close_suggestions();
             a.relayout();
             a.reposition_quicklook();
             return 0;
         }
         WM_MOVE => {
             a.close_crumb_menu();
+            a.close_suggestions();
             a.reposition_quicklook();
             return 0;
         }
@@ -118,6 +116,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             }
         }
         WM_CONTEXTMENU => {
+            // 取消右鍵拖曳後的那次放開（鍵盤叫出的選單 lparam 為 -1，照常顯示）
+            if lparam != -1 && std::mem::take(&mut a.swallow_context_menu) {
+                return 0;
+            }
             let src = wparam as HWND;
             let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
             if let Some(side) = a.side_of_list(src) {
@@ -126,6 +128,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             }
             if src == a.tree {
                 a.tree_context_menu(pt, lparam == -1);
+                return 0;
+            }
+            if src == a.back_btn || src == a.forward_btn {
+                a.history_menu(src == a.back_btn);
                 return 0;
             }
             // 側欄卡片上樹狀圖以外的空白處：新增標籤
@@ -151,6 +157,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 preview::on_timer(&mut a.preview, hwnd);
             } else if wparam == TIMER_DRIVES {
                 a.on_drive_timer();
+            } else if wparam == TIMER_SPACE {
+                a.on_space_timer();
             } else if wparam == TIMER_SELECTION {
                 a.on_selection_timer();
             } else if wparam == TIMER_WHATS_NEW {
@@ -233,8 +241,11 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::AutoDir { tab, generation, path, result, gone_to } => a.on_auto_dir(tab, generation, path, result, gone_to),
                 WorkerMsg::SearchBatch { tab, generation, entries, scanned, skipped } => a.on_search_batch(tab, generation, entries, scanned, skipped),
                 WorkerMsg::Recent { tab, generation, entries } => a.on_recent(tab, generation, entries),
+                WorkerMsg::Recycle { tab, generation, entries, items, truncated } => a.on_recycle(tab, generation, entries, items, truncated),
+                WorkerMsg::RecycleAuto { tab, generation, entries, items, truncated } => a.on_auto_bin(tab, generation, entries, items, truncated),
                 WorkerMsg::FolderSize { path, size } => a.on_folder_size(path, size),
-                WorkerMsg::DriveSpace { root, space, last } => a.on_drive_space(root, space, last),
+                WorkerMsg::DriveSpace { root, space, label } => a.on_drive_space(root, space, label),
+                WorkerMsg::DriveSpaceDone { remote } => a.on_drive_space_done(remote),
                 WorkerMsg::SearchDone { tab, generation, result } => a.on_search_done(tab, generation, result),
                 WorkerMsg::Tree { item, token, result } => a.on_tree_children(item, token, result),
                 WorkerMsg::CrumbMenu { token, result } => crumbmenu::on_loaded(&mut a.crumb_menu, token, result, &a.theme, a.icons.icon_px),
@@ -243,6 +254,9 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                     preview::on_result(&mut a.preview, generation, &path, result)
                 }
                 WorkerMsg::FileOp(report) => a.on_file_op(report),
+                WorkerMsg::Restored(report) => a.on_restored(report),
+                WorkerMsg::Purged(report) => a.on_purged(report),
+                WorkerMsg::Emptied(hr) => a.on_emptied(hr),
                 WorkerMsg::Detached(id, generation, result) => a.finish_detach(id, generation, result),
                 WorkerMsg::Update(event) => a.on_update_event(event),
             }
@@ -288,6 +302,17 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.finish_rename(data.0, &data.1, &data.2);
             return 0;
         }
+        WM_APP_SUGGEST => {
+            a.suggestion_clicked(wparam);
+            return 0;
+        }
+        WM_APP_RENAME_NEXT => {
+            // 沒有改名稱時清單不一定送完成通知：在這裡接著改下一個
+            if let Some(next) = a.rename_next.take() {
+                a.edit_row(wparam as TabId, &next, None);
+            }
+            return 0;
+        }
         WM_APP_BEGIN_RENAME => {
             let item = Box::from_raw(lparam as *mut NewItem);
             a.begin_rename_new(*item);
@@ -329,6 +354,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         }
         // 剪貼簿的內容換了（任何程式複製、剪下）：「貼上」跟著能不能按
         0x031D /* WM_CLIPBOARDUPDATE */ => {
+            a.read_cut_files();
             a.update_action_states();
             return 0;
         }
@@ -367,6 +393,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_ACTIVATE => {
             if loword(wparam) == 0 {
                 a.close_crumb_menu();
+                a.close_suggestions();
                 a.hide_preview();
                 let f = GetFocus();
                 if f != 0 && IsChild(hwnd, f) != 0 {
@@ -374,10 +401,11 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 }
             } else if hiword(wparam) == 0 {
                 a.reload_shared_preferences();
-                // 切回視窗：磁碟可能插拔過、空間可能被別的程式改了（剩餘空間最多每 30 秒讀一次）
+                // 切回視窗：磁碟可能插拔過、空間可能被別的程式改了（網路磁碟的剩餘空間最多每 30 秒讀一次）
                 if !a.refresh_drives() {
                     a.refresh_drive_space(false);
                 }
+                a.bins_catch_up();
                 a.restore_focus();
                 return 0;
             }
@@ -397,6 +425,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 return 0;
             }
             a.hide_preview();
+            a.save_placement();
             // 「還原上次的分頁」：記下現在的分頁。獨立視窗只有在它是最後一個 Stillfeather 視窗時才記
             // （還有別的視窗開著時關掉它，就是不要這些分頁了；登出、關機時另外在 WM_ENDSESSION 記）
             if a.detached && other_windows_open(hwnd) {
@@ -410,6 +439,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_ENDSESSION => {
             // Windows 登出、關機或重新啟動：不會收到 WM_CLOSE，在這裡記下分頁
             if wparam != 0 {
+                a.save_placement();
                 a.save_session();
             }
             return 0;

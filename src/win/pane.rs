@@ -17,6 +17,7 @@ use feather_core::folderviews;
 use feather_core::format::format_size;
 use feather_core::paths;
 use feather_core::sorting;
+use feather_core::recyclebin;
 use feather_core::typeahead;
 use feather_core::view::{self, ViewMode};
 use feather_core::workspace::{Side, TabId};
@@ -40,7 +41,7 @@ fn location_text(tab: &app::Tab, e: &Entry) -> String {
     if tab.search_mode && !tab.search_global && !tab.path.is_empty() {
         paths::relative_location(&tab.path, &e.dir)
     } else {
-        e.dir.to_string()
+        recyclebin::shown_dir(&e.dir).to_string()
     }
 }
 
@@ -54,7 +55,7 @@ fn empty_message(tab: &app::Tab) -> Option<(String, bool)> {
     if tab.status.starts_with(tr!("無法", "Couldn't")) || tab.status.starts_with(tr!("已取消", "Cancelled")) {
         return Some((tab.status.clone(), false));
     }
-    if tab.has_chip_conditions() && (tab.search_mode || !tab.entries.is_empty()) {
+    if (tab.has_chip_conditions() || tab.live.is_some()) && (tab.search_mode || !tab.entries.is_empty()) {
         return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", tab.condition_text()), true));
     }
     if tab.recent {
@@ -69,6 +70,16 @@ fn empty_message(tab: &app::Tab) -> Option<(String, bool)> {
     }
     // 選擇器的檔案類型藏起了全部的檔案
     Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type").to_string(), false))
+}
+
+/// 重新讀取前後認得同一列的鍵（小寫）：一般是完整路徑；資源回收筒的路徑帶著每次讀取都可能改變的編號，
+/// 用那個項目的紀錄檔
+fn row_key(tab: &app::Tab, e: &Entry) -> String {
+    let record = tab.recycle.as_ref().and_then(|items| feather_core::recyclebin::parse_dir(&e.dir).and_then(|(_, i)| items.get(i)));
+    match record {
+        Some(b) => b.info.to_lowercase(),
+        None => e.full_path().to_lowercase(),
+    }
 }
 
 const LVIR_LABEL: i32 = 2;
@@ -102,8 +113,10 @@ impl MediaCols {
     }
 }
 
-/// 名稱欄最寬多少（邏輯像素，含左邊的縮排）；再寬的空間留白
+/// 名稱欄自動寬度的上限（邏輯像素，含左邊的縮排）；再寬的空間留白。手動拉寬的照使用者的
 const NAME_MAX: i32 = 320;
+/// 手動拉的名稱欄最窄（邏輯像素）
+const NAME_WIDTH_MIN: i32 = 80;
 /// 最後一欄右邊至少留多少空白（邏輯像素）；平常留清單寬度的 1/6（見 [`column_widths`]）
 const RIGHT_BLANK: i32 = 32;
 /// 名稱欄至少要有多寬（邏輯像素，跟著文字大小放大）；不夠時其他欄讓位
@@ -166,6 +179,11 @@ fn column_widths(avail: i32, search: bool, media: MediaCols, s: impl Fn(i32) -> 
     let others = size + date + kind + location + used;
     let name = (avail - others - blank).max((avail - others - blank_min).min(st(NAME_MIN))).min(st(NAME_MAX)).max(s(80));
     [name, size, kind, date, media_w[0], media_w[1], media_w[2], location]
+}
+
+/// 使用者拉過名稱欄：用他的寬度，但不超過清單（`room`），分隔線一定抓得到、拉得回來
+fn name_width(user: i32, room: i32, min: i32) -> i32 {
+    user.min(room).max(min)
 }
 
 /// 欄位標題（依介面語言）
@@ -410,6 +428,7 @@ impl App {
         };
         let path_of = |i: isize| (i >= 0).then(|| tab.row(i as usize).map(|e| e.full_path())).flatten();
         let view = app::HistoryView {
+            reveal: false,
             selected: selected.into_iter().take(app::HISTORY_SELECT_MAX).filter_map(|i| path_of(i as isize)).collect(),
             focused: path_of(focused),
             top: if top > 0 { path_of(top) } else { None },
@@ -454,7 +473,7 @@ impl App {
             }
             // 還原的分頁：第一次顯示時才讀取
             self.load_restored(id);
-            if self.tabs.get(&id).is_some_and(|t| t.stale && !t.working() && !t.search_mode) {
+            if self.tabs.get(&id).is_some_and(|t| t.stale && !t.working() && (!t.search_mode || t.recycle.is_some())) {
                 self.refresh_tab(id);
             }
             // 隱藏期間沒有監看：補讀一次，有變才更新
@@ -502,13 +521,12 @@ impl App {
         let mut focus_index: Option<usize> = None;
         if let (Some(h), false) = (&history, tab.loading) {
             // 上一頁、下一頁回到這個資料夾：選取、焦點與最上面那一列照離開時的樣子
-            let key = |p: &str| paths::trim_end_sep(&paths::normalize_separators(p)).to_lowercase();
-            let wanted: std::collections::HashSet<String> = pending.iter().map(|p| key(p)).collect();
-            let focused = h.focused.as_deref().map(key);
-            let top = h.top.as_deref().map(key);
+            let wanted: std::collections::HashSet<String> = pending.iter().map(|p| paths::path_key(p)).collect();
+            let focused = h.focused.as_deref().map(paths::path_key);
+            let top = h.top.as_deref().map(paths::path_key);
             let (mut focus_row, mut top_row) = (None, None);
             for (i, e) in (0..n).filter_map(|i| tab.row(i).map(|e| (i, e))) {
-                let p = e.full_path().to_lowercase();
+                let p = paths::path_key(&e.full_path());
                 if wanted.contains(&p) {
                     set_item_state(list, i as isize, LVIS_SELECTED, LVIS_SELECTED);
                     focus_index.get_or_insert(i);
@@ -540,6 +558,11 @@ impl App {
                         }
                     }
                 }
+                if h.reveal {
+                    if let Some(f) = focus_index {
+                        send(list, LVM_ENSUREVISIBLE, f, 0);
+                    }
+                }
             }
         } else if tab.loading && history.is_some() {
             // 讀取尚未完成：保留到結果回來
@@ -547,11 +570,10 @@ impl App {
             tab.pending_history = history;
             tab.pending_rename = rename;
         } else if !pending.is_empty() && !tab.loading {
-            // 以小寫路徑集合比對，選取數量很多時也維持線性時間。
-            let wanted: std::collections::HashSet<String> =
-                pending.iter().map(|p| paths::trim_end_sep(&paths::normalize_separators(p)).to_lowercase()).collect();
+            // 用路徑鍵的集合比對，選取數量很多時也維持線性時間。
+            let wanted: std::collections::HashSet<String> = pending.iter().map(|p| paths::path_key(p)).collect();
             for (i, e) in (0..n).filter_map(|i| tab.row(i).map(|e| (i, e))) {
-                if wanted.contains(&e.full_path().to_lowercase()) {
+                if wanted.contains(&paths::path_key(&e.full_path())) {
                     set_item_state(list, i as isize, LVIS_SELECTED, LVIS_SELECTED);
                     focus_index.get_or_insert(i);
                 }
@@ -614,7 +636,7 @@ impl App {
     pub(super) fn keep_view(&self, side: Side) -> KeptView {
         let list = self.lists[side.index()];
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
-        let key = |i: usize| tab.and_then(|t| t.row(i)).map(|e| e.full_path().to_lowercase());
+        let key = |i: usize| tab.and_then(|t| t.row(i).map(|e| row_key(t, e)));
         let selected = self.list_selected_indices(list).into_iter().filter_map(&key).collect();
         let focused_index = next_item(list, -1, LVNI_FOCUSED);
         let focused = if focused_index >= 0 { key(focused_index as usize) } else { None };
@@ -646,7 +668,7 @@ impl App {
         if !kept.selected.is_empty() || kept.focused.is_some() {
             for i in 0..n {
                 let Some(e) = tab.row(i) else { continue };
-                let p = e.full_path().to_lowercase();
+                let p = row_key(tab, e);
                 if kept.selected.contains(&p) {
                     set_item_state(list, i as isize, LVIS_SELECTED, LVIS_SELECTED);
                 }
@@ -670,7 +692,7 @@ impl App {
         // 滑鼠下的列換成別的項目了：懸停預覽重新計時，不要繼續顯示原本那個
         let hover_moved = kept.hovered.is_some()
             && match self.hover.item {
-                Some((s, row)) if s == side && row >= 0 => tab.row(row as usize).map(|e| e.full_path().to_lowercase()) != kept.hovered,
+                Some((s, row)) if s == side && row >= 0 => tab.row(row as usize).map(|e| row_key(tab, e)) != kept.hovered,
                 _ => true,
             };
         let status = tab.status.clone();
@@ -696,7 +718,11 @@ impl App {
         let search = tab.is_some_and(|t| t.search_mode);
         let media = tab.map(|t| t.media_cols).unwrap_or_default();
         // 欄寬跟著文字大小放大（`st`），日期、類型等文字放大後才不會被切掉；判斷視窗寬窄也用同樣的比例
-        let widths = column_widths(avail, search, media, |v| self.s(v), |v| self.theme.st(v));
+        let mut widths = column_widths(avail, search, media, |v| self.s(v), |v| self.theme.st(v));
+        let user = self.user_name_width();
+        if user > 0 {
+            widths[0] = name_width(self.theme.st(user), avail - self.s(RIGHT_BLANK), self.s(NAME_WIDTH_MIN));
+        }
         for (i, w) in widths.iter().enumerate() {
             send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
         }
@@ -704,6 +730,45 @@ impl App {
         // 空著時中間的說明跟著清單大小置中：整個重畫，不留下舊位置的字
         if tab.is_some_and(|t| t.row_count() == 0) {
             invalidate(list);
+        }
+    }
+
+    /// 目前版面（單欄或雙欄）記住的名稱欄寬度（邏輯像素，0 是自動）
+    pub(super) fn user_name_width(&self) -> i32 {
+        if self.ws.dual {
+            self.settings.name_width_dual
+        } else {
+            self.settings.name_width
+        }
+    }
+
+    /// 拖完或雙擊了名稱欄的分隔線：記住這個寬度（實際像素 `width`），兩欄一起套用
+    fn remember_name_width(&mut self, width: i32) {
+        // 換回邏輯像素（100% 文字大小），換文字大小、搬到別的螢幕時照比例
+        let per_thousand = self.theme.st(1000).max(1);
+        let units = ((width as i64 * 1000 + per_thousand as i64 / 2) / per_thousand as i64) as i32;
+        self.set_name_width(units.clamp(feather_core::settings::NAME_WIDTH_MIN, feather_core::settings::NAME_WIDTH_MAX));
+    }
+
+    /// 改目前版面的名稱欄寬度（0 是回到自動）並存進設定
+    pub(super) fn set_name_width(&mut self, units: i32) {
+        if units == self.user_name_width() {
+            return;
+        }
+        let mut settings = self.settings.clone();
+        if self.ws.dual {
+            settings.name_width_dual = units;
+        } else {
+            settings.name_width = units;
+        }
+        // 存不進設定檔時這次執行照樣用
+        if let Err(e) = app::write_settings(&settings) {
+            self.set_footer(trf!("欄寬已調整，但無法存進設定：{e}", "The column width changed, but it couldn't be saved: {e}"));
+        }
+        self.settings = settings;
+        for side in [Side::Left, Side::Right] {
+            self.fit_columns(side);
+            invalidate(self.lists[side.index()]);
         }
     }
 
@@ -800,6 +865,9 @@ impl App {
     }
 
     pub(super) fn begin_rename(&mut self) {
+        if self.refuse_in_recycle() {
+            return;
+        }
         let side = self.active_side();
         if self.active_tab().is_none_or(|t| t.working()) {
             return;
@@ -830,27 +898,81 @@ impl App {
         send(list, LVM_EDITLABELW, sel[0], 0);
     }
 
+    /// 改名中按 Tab：記下下一個（Shift+Tab：上一個），把焦點移回清單讓目前的名稱存起來
+    pub(super) fn rename_step(&mut self, side: Side, back: bool) {
+        let Some((id, old)) = self.renaming.clone() else { return };
+        self.rename_next = self.tabs.get(&id).and_then(|t| {
+            let i = (0..t.row_count()).find(|&i| t.row(i).is_some_and(|e| paths::same_path(&e.full_path(), &old)))?;
+            let j = if back { i.checked_sub(1)? } else { i + 1 };
+            t.row(j).map(Entry::full_path)
+        });
+        self.focus_list(side);
+        unsafe {
+            PostMessageW(self.hwnd, app::WM_APP_RENAME_NEXT, id as WPARAM, 0);
+        }
+    }
+
+    /// 選取分頁清單上的 `path` 並進入改名；`text`：編輯框先放這段字（上次打的、不能用的名稱）。
+    /// 放了字就記下來：沒改就離開時直接放棄改名（見 `finish_rename`），不會一直跳錯誤
+    pub(super) fn edit_row(&mut self, tab: TabId, path: &str, text: Option<&str>) {
+        let Some(side) = self.ws.side_of(tab).filter(|s| self.bound[s.index()] == Some(tab)) else { return };
+        let Some(t) = self.tabs.get(&tab).filter(|t| !t.working()) else { return };
+        let Some((index, is_dir)) = (0..t.row_count()).find_map(|i| t.row(i).filter(|e| paths::same_path(&e.full_path(), path)).map(|e| (i, e.is_dir))) else { return };
+        if side != self.active_side() {
+            self.activate(side);
+        }
+        let list = self.lists[side.index()];
+        unsafe {
+            SetFocus(list);
+        }
+        select_only(list, index);
+        send(list, LVM_EDITLABELW, index, 0);
+        let Some(text) = text else { return };
+        let edit = send(list, LVM_GETEDITCONTROL, 0, 0);
+        if edit != 0 {
+            self.rename_rejected = Some((path.to_string(), text.to_string()));
+            set_window_text(edit, text);
+            let stem = match text.rfind('.') {
+                Some(i) if i > 0 && !is_dir && self.settings.show_extensions => &text[..i],
+                _ => text,
+            };
+            // 排在開始改名時「選取主檔名」的後面
+            unsafe {
+                PostMessageW(edit, EM_SETSEL, 0, stem.encode_utf16().count() as LPARAM);
+            }
+        }
+    }
+
     pub(super) fn show_footer(&mut self, text: &str) {
         self.set_footer(text.to_string());
     }
 
     pub(super) fn finish_rename(&mut self, tab: TabId, old: &str, typed: &str) {
-        let name = typed.trim().to_string();
-        let old_name = paths::file_name(old).to_string();
-        let is_file = super::fs::is_file(old);
-        let mut new_name = name;
-        if is_file && !self.settings.show_extensions {
-            if let Some(i) = old_name.rfind('.').filter(|i| *i > 0) {
-                new_name.push_str(&old_name[i..]);
+        // 按 Tab 改完接著改下一個
+        let next = self.rename_next.take();
+        let rejected = self.rename_rejected.take();
+        // 剛被拒絕的名稱沒有改、也沒按 Enter 就離開（點別的地方、按 Tab）：放棄改名，名稱照舊
+        if !std::mem::take(&mut self.rename_enter) && rejected.is_some_and(|(p, t)| t == typed && paths::same_path(&p, old)) {
+            if let Some(next) = next {
+                self.edit_row(tab, &next, None);
             }
-        }
-        if new_name == old_name {
             return;
         }
-        if !paths::valid_name(&new_name) || paths::is_reserved_device_name(&new_name) {
+        let old_name = paths::file_name(old).to_string();
+        let keep_ext = !self.settings.show_extensions && super::fs::is_file(old);
+        let new_name = paths::renamed(typed, &old_name, keep_ext);
+        if new_name.as_deref() == Some(old_name.as_str()) {
+            if let Some(next) = next {
+                self.edit_row(tab, &next, None);
+            }
+            return;
+        }
+        let Some(new_name) = new_name.filter(|n| paths::valid_name(n) && !paths::is_reserved_device_name(n)) else {
             self.show_error(tr!("請輸入有效名稱，且不要在結尾使用空白或句點，也不要使用 \\ / : * ? \" < > | 等字元或 CON、NUL 等保留名稱。", "Enter a valid name. Don't end it with a space or period, and don't use characters such as \\ / : * ? \" < > | or reserved names such as CON and NUL."));
+            // 打好的字留著，改一改就能用
+            self.edit_row(tab, old, Some(typed).filter(|t| !t.trim().is_empty()));
             return;
-        }
+        };
         let Some(dir) = paths::parent(old) else { return };
         let target = paths::join(&dir, &new_name);
         match super::fileops::rename(old, &target) {
@@ -871,6 +993,17 @@ impl App {
                             invalidate(self.lists[side.index()]);
                         }
                     }
+                    if let Some(next) = next {
+                        self.edit_row(tab, &next, None);
+                    }
+                } else if let Some(next) = next {
+                    // 重新讀取後選取下一個並改名；捲動位置照舊
+                    let top = self.top_row_path(tab);
+                    self.navigate(tab, &dir, NavKind::NoHistory, vec![next]);
+                    if let Some(t) = self.tabs.get_mut(&tab).filter(|t| t.loading) {
+                        t.pending_rename = true;
+                        t.pending_history = Some(app::HistoryView { selected: Vec::new(), focused: None, top, reveal: true });
+                    }
                 } else {
                     self.navigate(tab, &dir, NavKind::NoHistory, vec![target]);
                 }
@@ -878,9 +1011,15 @@ impl App {
             Err(e) => {
                 // 被其他程式開著：說出是哪個程式；關掉後按了重試就再改一次
                 match self.resolve_in_use(&[old.to_string()], false) {
-                    super::app::InUse::Released => self.finish_rename(tab, old, typed),
+                    super::app::InUse::Released => {
+                        self.rename_next = next;
+                        self.finish_rename(tab, old, typed)
+                    }
                     super::app::InUse::Cancelled | super::app::InUse::Skip(_) => {}
-                    super::app::InUse::NotLocked => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}")),
+                    super::app::InUse::NotLocked => {
+                        self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}"));
+                        self.edit_row(tab, old, Some(typed));
+                    }
                 }
             }
         }
@@ -891,6 +1030,7 @@ impl App {
         let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return };
         let desc = if tab.sort_col == col { !tab.desc } else { false };
         self.sort_to(side, col, desc);
+        self.remember_sort(side);
     }
 
     pub(super) fn sort_to(&mut self, side: Side, col: usize, desc: bool) {
@@ -1022,7 +1162,7 @@ impl App {
                 LVN_BEGINLABELEDITW => {
                     let info = &*(lparam as *const NMLVDISPINFOW);
                     let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return 1 };
-                    if tab.working() || info.item.iItem < 0 {
+                    if tab.working() || tab.recycle.is_some() || info.item.iItem < 0 {
                         return 1;
                     }
                     let Some(e) = tab.row(info.item.iItem as usize) else { return 1 };
@@ -1031,6 +1171,8 @@ impl App {
                     let is_dir = e.is_dir;
                     let Some(id) = self.bound[side.index()] else { return 1 };
                     self.renaming = Some((id, e.full_path()));
+                    self.rename_rejected = None;
+                    self.rename_enter = false;
                     self.hide_preview();
                     let end = if !is_dir && self.settings.show_extensions {
                         shown.rfind('.').filter(|i| *i > 0).map(|i| shown[..i].encode_utf16().count()).unwrap_or(shown.encode_utf16().count())
@@ -1113,10 +1255,24 @@ impl App {
                     }
                 }
                 cd.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_HOT | CDIS_FOCUS);
-                cd.clrText = p.ink;
+                let dim = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).is_some_and(|e| self.dimmed(e));
+                cd.clrText = if dim { theme::blend(p.ink, p.surface, 0.55) } else { p.ink };
                 cd.clrTextBk = CLR_NONE;
                 // 圖示類的檢視：有縮圖就在最後畫上去，還沒有就排進佇列
                 let mut result = CDRF_DODEFAULT;
+                if dim {
+                    // 圖示畫完後蓋一層半透明的底色；和圖示下面的底色相同，只有圖示變淡
+                    let under = if self.drop_row == Some((side, index)) {
+                        p.selected_tint
+                    } else if sv > 0.001 || hv > 0.001 {
+                        let sel_color = if GetFocus() == list { p.selected_tint } else { theme::blend(p.selected_tint, p.surface, 0.6) };
+                        anim::mix(anim::mix(p.surface, p.hover, hv), sel_color, sv)
+                    } else {
+                        p.surface
+                    };
+                    self.list_wash[si] = under;
+                    result = CDRF_NOTIFYPOSTPAINT;
+                }
                 if let Some(edge) = self.thumb_edge(side) {
                     let owner = self.hwnd;
                     let thumbs = &mut self.thumbs;
@@ -1140,6 +1296,15 @@ impl App {
                             let bottom = matches!(self.view[si], ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium);
                             super::thumbs::draw(cd.nmcd.hdc, &bmp, r, edge, bottom);
                         }
+                    }
+                }
+                if self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).is_some_and(|e| self.dimmed(e)) {
+                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
+                    if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
+                        let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
+                        let left = r.left + (r.width() - edge) / 2;
+                        let top = r.top + (r.height() - edge) / 2;
+                        theme::wash(cd.nmcd.hdc, &RECT { left, top, right: left + edge, bottom: top + edge }, self.list_wash[si], 140);
                     }
                 }
                 CDRF_DODEFAULT
@@ -1338,6 +1503,11 @@ impl App {
             }
             pt = p;
         }
+        // 資源回收筒：只有還原、預覽和開原始位置
+        if self.active_in_recycle() {
+            self.recycle_menu(side, pt);
+            return;
+        }
         let entries = self.selected_entries(side);
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
         let tab_search = tab.is_some_and(|t| t.search_mode);
@@ -1421,8 +1591,7 @@ impl App {
             ([Part::Ours(view), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)], shell, BACKGROUND_HIDDEN_VERBS)
         };
         let default = (!entries.is_empty()).then_some(id::OPEN);
-        let look = self.menu_look();
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), !entries.is_empty(), hide, default, pt, &look);
+        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), !entries.is_empty(), hide, default, pt);
         match picked {
             None => {}
             Some(Pick::Shell(cmd)) => {
@@ -1454,17 +1623,24 @@ impl App {
     fn target_at(&self, side: Side, index: i32) -> Option<preview::Target> {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
         let e = (index >= 0).then(|| tab.row(index as usize)).flatten()?;
+        // 資源回收筒：預覽實際的資料檔（$R…），按鈕是「還原」
+        let bin = match tab.recycle.as_ref() {
+            Some(items) => Some(recyclebin::parse_dir(&e.dir).and_then(|(_, i)| items.get(i))?),
+            None => None,
+        };
         let mut meta = vec![e.type_label()];
         if !e.is_dir {
             meta.push(format_size(e.size()));
         }
         if e.modified != 0 {
-            meta.push(trf!("修改於 {}", "Modified {}", format_filetime(e.modified)));
+            let date = format_filetime(e.modified);
+            meta.push(if bin.is_some() { trf!("刪除於 {}", "Deleted {}", date) } else { trf!("修改於 {}", "Modified {}", date) });
         }
         if tab.search_mode {
-            meta.push(e.dir.to_string());
+            meta.push(recyclebin::shown_dir(&e.dir).to_string());
         }
-        Some(preview::Target { path: e.full_path(), name: e.name.clone(), is_dir: e.is_dir, meta: meta.join(" · ") })
+        let path = bin.map_or_else(|| e.full_path(), |b| b.data.clone());
+        Some(preview::Target { path, name: e.name.clone(), is_dir: e.is_dir, meta: meta.join(" · "), restore: bin.is_some() })
     }
 
     fn quicklook_area(&self) -> RECT {
@@ -1508,6 +1684,27 @@ impl App {
         let area = self.quicklook_area();
         let owner = self.hwnd;
         preview::open(&mut self.preview, owner, target, area, POINT::default(), opts, preview::Mode::Hold);
+    }
+
+    /// 這次放開離按下不久（輕點），不是按住看一下
+    pub(super) fn space_tapped(&self, released_at: u32) -> bool {
+        released_at.wrapping_sub(self.space_down_at) < SPACE_TAP_MS
+    }
+
+    /// 目前的預覽改成置中、維持開著（同右鍵選單開的），直到按空白鍵、Esc 或 ×
+    pub(super) fn pin_preview(&mut self) {
+        let Some(target) = preview::target(&self.preview).cloned() else { return };
+        if self.hover.armed {
+            self.hover.armed = false;
+            unsafe {
+                KillTimer(self.hwnd, HOVER_TIMER);
+            }
+        }
+        self.hover.suppressed = true;
+        let opts = self.preview_opts();
+        let area = self.quicklook_area();
+        let owner = self.hwnd;
+        preview::open(&mut self.preview, owner, target, area, POINT::default(), opts, preview::Mode::Pinned);
     }
 
     // ------------------------------------------------------------ 懸停預覽
@@ -1591,7 +1788,7 @@ impl App {
         self.hover.item = None;
     }
 
-    /// 中鍵點資料夾：在新分頁開啟（見 `open_in_background_tab`）。點在檔案、空白處時不處理（回傳 false）。
+    /// 中鍵點資料夾（或資料夾的捷徑）：在新分頁開啟（見 `open_in_background_tab`）。點在檔案、空白處時不處理（回傳 false）。
     pub(super) fn list_middle_click(&mut self, side: Side, lparam: LPARAM) -> bool {
         let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
         if self.outside_items(side, pt) {
@@ -1603,7 +1800,10 @@ impl App {
             return false;
         }
         let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return false };
-        let Some(path) = tab.row(index as usize).filter(|e| e.is_dir).map(Entry::full_path) else { return false };
+        if tab.recycle.is_some() {
+            return false;
+        }
+        let Some(path) = tab.row(index as usize).and_then(|e| if e.is_dir { Some(e.full_path()) } else { super::recent::folder_target(&e.full_path()) }) else { return false };
         self.open_in_background_tab(side, &path);
         true
     }
@@ -1687,7 +1887,7 @@ impl App {
         if col != LOCATION_COL || send(list, LVM_GETCOLUMNWIDTH, col, 0) <= 0 {
             return None;
         }
-        let text = e.dir.to_string();
+        let text = recyclebin::shown_dir(&e.dir).to_string();
         let shown = location_text(tab, e);
         let mut cell = RECT { left: LVIR_BOUNDS, top: col as i32, right: 0, bottom: 0 };
         if send(list, LVM_GETSUBITEMRECT, index as usize, &mut cell as *mut RECT as LPARAM) == 0 {
@@ -2018,7 +2218,13 @@ impl App {
                         .and_then(|id| self.tabs.get(&id))
                         .map(|t| (LIST_SORT.get(col) == Some(&t.sort_col), t.desc))
                         .unwrap_or((false, false));
-                    let title = COLUMNS.get(col).map(column_title).unwrap_or("");
+                    // 資源回收筒：時間欄是刪除時間，位置欄是原本的資料夾
+                    let recycle = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.recycle.is_some());
+                    let title = match LIST_SORT.get(col) {
+                        Some(&sorting::COL_MODIFIED) if recycle => tr!("刪除日期", "Date deleted"),
+                        Some(&sorting::COL_LOCATION) if recycle => tr!("原始位置", "Original location"),
+                        _ => COLUMNS.get(col).map(column_title).unwrap_or(""),
+                    };
                     let right_align = COLUMNS.get(col).is_some_and(|c| c.3 == LVCFMT_RIGHT);
                     // 名稱欄的項目往右縮排了一個圖示寬（見 marquee.rs），標題跟著對齊
                     let indent = if col == 0 { self.icons.icon_px * super::marquee::INDENT } else { 0 };
@@ -2071,10 +2277,12 @@ const HOVER_SWITCH_MS: u32 = 150;
 /// 「按空白鍵預覽」按住期間，定期確認空白鍵還按著（放開的訊息被輸入法吃掉時也能關閉）
 pub const GATE_TIMER: usize = 9;
 const GATE_POLL_MS: u32 = 60;
+/// 空白鍵按下到放開不到這麼久算輕點：預覽留著
+const SPACE_TAP_MS: u32 = 300;
 
 /// 自動重新整理前的清單狀態（見 keep_view／restore_view）
 pub(super) struct KeptView {
-    /// 選取項目的完整路徑（小寫）
+    /// 選取項目的鍵（[`row_key`]：完整路徑小寫）
     selected: std::collections::HashSet<String>,
     /// 有焦點的項目（小寫路徑）與它原本的列號
     focused: Option<String>,
@@ -2183,6 +2391,19 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 let hdr = &*(lparam as *const NMHDR);
                 if hdr.code == NM_CUSTOMDRAW && hdr.hwndFrom == header_of(hwnd) {
                     return a.header_custom_draw(side, hdr.hwndFrom, &*(lparam as *const NMCUSTOMDRAW));
+                }
+                // 使用者拉了名稱欄的分隔線（或雙擊讓它貼齊內容）：清單先處理完，再記下寬度
+                if hdr.hwndFrom == header_of(hwnd) && matches!(hdr.code, HDN_ENDTRACKA | HDN_ENDTRACKW | HDN_DIVIDERDBLCLICKA | HDN_DIVIDERDBLCLICKW) {
+                    let nm = &*(lparam as *const NMHEADERW);
+                    if nm.iItem == 0 {
+                        let dragged = (matches!(hdr.code, HDN_ENDTRACKA | HDN_ENDTRACKW) && !nm.pitem.is_null() && (*nm.pitem).mask & HDI_WIDTH != 0).then(|| (*nm.pitem).cxy);
+                        let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+                        let width = dragged.unwrap_or_else(|| send(hwnd, LVM_GETCOLUMNWIDTH, 0, 0) as i32);
+                        if let Some(a) = app::app_opt() {
+                            a.remember_name_width(width);
+                        }
+                        return result;
+                    }
                 }
             }
             _ => {}

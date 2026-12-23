@@ -60,7 +60,7 @@ fn run() -> i32 {
         .and_then(|t| feather_core::settings::Settings::from_json(&t).ok())
         .map(|s| s.language)
         .unwrap_or_default();
-    feather_core::i18n::set_english(language.english(system_ui_chinese()));
+    feather_core::i18n::set_language(language.resolve(system_ui_langid()));
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut args = match install::parse_setup_args(&raw) {
         Ok(a) => a,

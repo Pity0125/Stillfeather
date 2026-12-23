@@ -146,6 +146,26 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
     }
 }
 
+/// 欄位在 `folder-views.json` 裡的名稱（相關性只用在搜尋結果，不記）
+const COLUMN_KEYS: [(usize, &str); 8] = [
+    (COL_NAME, "Name"),
+    (COL_SIZE, "Size"),
+    (COL_TYPE, "Type"),
+    (COL_MODIFIED, "Modified"),
+    (COL_LOCATION, "Location"),
+    (COL_TAKEN, "Taken"),
+    (COL_DIMENSIONS, "Dimensions"),
+    (COL_DURATION, "Duration"),
+];
+
+pub fn column_key(column: usize) -> Option<&'static str> {
+    COLUMN_KEYS.iter().find(|(c, _)| *c == column).map(|(_, k)| *k)
+}
+
+pub fn column_from_key(key: &str) -> Option<usize> {
+    COLUMN_KEYS.iter().find(|(_, k)| k.eq_ignore_ascii_case(key)).map(|(c, _)| *c)
+}
+
 /// 從選單選一個排序欄位時先用的方向：修改日期、大小從新的、大的開始（遞減），名稱、類型、所在位置遞增；
 /// 拍攝日期、尺寸、長度也從新的、大的、長的開始
 pub fn default_desc(column: usize) -> bool {

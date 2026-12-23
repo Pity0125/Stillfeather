@@ -15,6 +15,59 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.3",
+        items: &[
+            (
+                "介面多了简体中文（照大陆的用語），在 設定 › 文字與語言 選；简体中文的 Windows 預設就用它。",
+                "The interface now comes in Simplified Chinese (with mainland wording) too: pick it in Settings › Text & language. Simplified Chinese Windows uses it by default.",
+            ),
+            (
+                "設定 › 文字與語言 的「工具列圖示大小」：檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）可以和文字一樣選大小。",
+                "“Toolbar icon size” in Settings › Text & language: make the row of buttons above the file list (New folder, Cut, Copy… Sort, View) bigger, just like the text size.",
+            ),
+            (
+                "右鍵選單與所有下拉選單換成 Stillfeather 自己的樣子，跟著主題顏色，打開時有展開動畫；右鍵選單的大小在 設定 › 文字與語言 選。",
+                "Right-click menus and drop-down menus now match Stillfeather's look and your theme, and unfold as they open. Set the right-click menu size in Settings › Text & language.",
+            ),
+            (
+                "設定 › 側欄圖示：可以只拿掉「Stillfeather」字樣，左上角的圖示或換上的圖片也能放大縮小、稍微移動位置。",
+                "Settings › Sidebar logo: hide just the “Stillfeather” name, and make the logo or your picture bigger or smaller or nudge it into place.",
+            ),
+            (
+                "側欄多了「資源回收筒」：看得到原始位置與刪除時間，按「還原」放回原處。",
+                "Recycle Bin is now in the sidebar: see where items came from and when they were deleted, and Restore puts them back.",
+            ),
+            (
+                "按 Ctrl+P 打幾個字，跳到最近去過或釘選的資料夾；路徑框可以自動完成，~ 是使用者資料夾。",
+                "Press Ctrl+P and type a few letters to jump to a recent or pinned folder; the path bar now completes as you type, and ~ is your user folder.",
+            ),
+            (
+                "搜尋框邊打邊篩選目前的清單，按 Enter 才搜尋子資料夾。",
+                "The search box filters the current list as you type; press Enter to search subfolders.",
+            ),
+            (
+                "上一頁／下一頁按鈕按右鍵，列出去過的資料夾。",
+                "Right-click Back or Forward to see the folders you've been to.",
+            ),
+            (
+                "右鍵拖曳放開後有選單：複製、移動、建立捷徑，以及 7-Zip、WinRAR 等的解壓縮（拖到原本資料夾的空白處也可以）。",
+                "Right-drag and let go for a menu: copy, move, create shortcuts, and the extract commands of 7-Zip, WinRAR and others (even in the same folder's empty space).",
+            ),
+            (
+                "每個資料夾記住自己的排序（「下載」最新的在最上面）；視窗大小和位置也會記住。",
+                "Each folder remembers its sort order (Downloads newest first), and the window's size and position are remembered too.",
+            ),
+            (
+                "改名時按 Tab 直接改下一個；輕點空白鍵讓預覽留著。",
+                "Press Tab while renaming to go on to the next item; tap Space to keep the preview open.",
+            ),
+            (
+                "設定 › 檔案瀏覽 可以自訂起始資料夾。",
+                "Choose your own start folder in Settings › Browsing.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.2",
         items: &[
             ("更新後第一次開啟時跳出這個視窗，說明這次更新了什麼。", "The first time you open Stillfeather after an update, this window tells you what changed."),
@@ -74,8 +127,9 @@ pub fn since(last: Option<&str>, current: &str, max: usize) -> Vec<&'static Rele
 }
 
 /// 更新內容視窗的內文：只有一版時一項一行（「• 」開頭）；好幾版時每版先一行版本號、版與版之間空一行。
-/// 最多列 `max_items` 項，回傳內文與還有幾項沒列。
-pub fn popup_text(releases: &[&Release], english: bool, max_items: usize) -> (String, usize) {
+/// 依介面語言（简体中文由繁體轉換）。最多列 `max_items` 項，回傳內文與還有幾項沒列。
+pub fn popup_text(releases: &[&Release], lang: crate::i18n::Lang, max_items: usize) -> (String, usize) {
+    use crate::i18n::Lang;
     let mut out = String::new();
     let mut shown = 0;
     let mut hidden = 0;
@@ -93,7 +147,14 @@ pub fn popup_text(releases: &[&Release], english: bool, max_items: usize) -> (St
             out.push_str(r.version);
             out.push('\n');
         }
-        let lines: Vec<String> = r.items[..take].iter().map(|(zh, en)| format!("• {}", if english { en } else { zh })).collect();
+        let lines: Vec<String> = r.items[..take]
+            .iter()
+            .map(|(zh, en)| match lang {
+                Lang::English => format!("• {en}"),
+                Lang::Traditional => format!("• {zh}"),
+                Lang::Simplified => format!("• {}", crate::i18n::zhcn::convert(zh)),
+            })
+            .collect();
         out.push_str(&lines.join("\n"));
         shown += take;
     }
@@ -129,6 +190,17 @@ mod tests {
     }
 
     #[test]
+    fn release_notes_read_as_mainland_chinese() {
+        // 更新後的新功能不是 tr!，简体中文是整段轉的
+        for r in RELEASES {
+            for (zh, _) in r.items {
+                let bad = crate::i18n::zhcn::tests::taiwan_terms_in(&crate::i18n::zhcn::convert(zh));
+                assert!(bad.is_empty(), "{}：{zh:?}（{bad:?}，在 src/zhcn_terms.txt 加上大陆的說法）", r.version);
+            }
+        }
+    }
+
+    #[test]
     fn what_to_introduce_after_an_update() {
         let versions = |v: Vec<&Release>| v.iter().map(|r| r.version).collect::<Vec<_>>();
         // 一般更新：只介紹這一版
@@ -153,13 +225,16 @@ mod tests {
         let one = Release { version: "1.1.0", items: &[("甲", "Alpha"), ("乙", "Beta")] };
         let two = Release { version: "1.0.0", items: &[("丙", "Gamma"), ("丁", "Delta"), ("戊", "Epsilon")] };
         // 只有一版：不寫版本號（標題已經寫了）
-        assert_eq!(popup_text(&[&one], false, 10), ("• 甲\n• 乙".to_string(), 0));
-        assert_eq!(popup_text(&[&one], true, 10), ("• Alpha\n• Beta".to_string(), 0));
+        use crate::i18n::Lang;
+        assert_eq!(popup_text(&[&one], Lang::Traditional, 10), ("• 甲\n• 乙".to_string(), 0));
+        assert_eq!(popup_text(&[&one], Lang::English, 10), ("• Alpha\n• Beta".to_string(), 0));
+        let tw = Release { version: "1.2.0", items: &[("新增資料夾的快速鍵", "New folder shortcut")] };
+        assert_eq!(popup_text(&[&tw], Lang::Simplified, 10).0, "• 新建文件夹的快捷键");
         // 好幾版：每版一行版本號，版與版之間空一行
-        assert_eq!(popup_text(&[&one, &two], true, 10).0, "1.1.0\n• Alpha\n• Beta\n\n1.0.0\n• Gamma\n• Delta\n• Epsilon");
+        assert_eq!(popup_text(&[&one, &two], Lang::English, 10).0, "1.1.0\n• Alpha\n• Beta\n\n1.0.0\n• Gamma\n• Delta\n• Epsilon");
         // 超過上限：後面的不列，回報還有幾項
-        assert_eq!(popup_text(&[&one, &two], false, 3), ("1.1.0\n• 甲\n• 乙\n\n1.0.0\n• 丙".to_string(), 2));
-        assert_eq!(popup_text(&[&one, &two], false, 2), ("1.1.0\n• 甲\n• 乙".to_string(), 3));
+        assert_eq!(popup_text(&[&one, &two], Lang::Traditional, 3), ("1.1.0\n• 甲\n• 乙\n\n1.0.0\n• 丙".to_string(), 2));
+        assert_eq!(popup_text(&[&one, &two], Lang::Traditional, 2), ("1.1.0\n• 甲\n• 乙".to_string(), 3));
     }
 
     #[test]

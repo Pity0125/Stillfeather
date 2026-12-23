@@ -57,6 +57,10 @@ struct Data {
     primary: bool,
     /// 低調的圖示按鈕：平時用次要文字色，懸停才轉成主要文字色
     subtle: bool,
+    /// 工具列（動作列）的按鈕：圖示與圖示的位置跟著「工具列圖示大小」放大（見 [`set_toolbar`]）
+    toolbar: bool,
+    /// 設定裡的下拉選單：圖示與文字靠左、箭頭靠右（見 [`set_combo`]）
+    combo: bool,
     /// 文字用的字型（一般、粗體）；None 用介面字型（`Fonts::ui`）。設定視窗跟著文字大小放大時設定
     fonts: Option<(HFONT, HFONT)>,
     /// 主題選項的顏色：底色、側欄、卡片、重點色
@@ -83,6 +87,8 @@ pub fn create(parent: HWND, id: u16, kind: Kind, text: &str, surface: Surface, f
         focus_on_click,
         primary: false,
         subtle: false,
+        toolbar: false,
+        combo: false,
         fonts: None,
         swatch: [0; 4],
         hover_fx: Tween::new(0.0),
@@ -189,6 +195,27 @@ pub fn set_subtle(hwnd: HWND) {
     unsafe {
         if let Some(d) = data(hwnd) {
             d.subtle = true;
+            invalidate(hwnd);
+        }
+    }
+}
+
+/// 下拉選單按鈕畫成選擇框的樣子：圖示與目前的選項靠左、箭頭靠右（設定裡同一欄的選單才對得齊）
+pub fn set_combo(hwnd: HWND) {
+    unsafe {
+        if let Some(d) = data(hwnd) {
+            d.combo = true;
+            invalidate(hwnd);
+        }
+    }
+}
+
+/// 標成工具列的按鈕：圖示用 `Fonts::bar_icon`（跟著設定的「工具列圖示大小」），膠囊與下拉選單裡
+/// 圖示佔的寬度也一起放大。字型每次畫的時候才向主題拿，換大小時不必再設定一次
+pub fn set_toolbar(hwnd: HWND) {
+    unsafe {
+        if let Some(d) = data(hwnd) {
+            d.toolbar = true;
             invalidate(hwnd);
         }
     }
@@ -353,6 +380,9 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         // 懸停時在底色上疊一層淡淡的文字色，按下時再深一點
         let hover_on = |c: COLORREF| theme::blend(p.ink, c, (0.07 + 0.05 * pr) * h);
         let text = window_text(hwnd);
+        // 圖示的字型與佔的寬度：工具列的按鈕跟著「工具列圖示大小」，其他照原本的大小
+        let (icon_font, icon_small) = if d.toolbar { (t.fonts.bar_icon, t.fonts.bar_icon_small) } else { (t.fonts.icon, t.fonts.icon_small) };
+        let gs = |v: i32| if d.toolbar { t.si(v) } else { t.s(v) };
 
         match d.kind {
             Kind::Icon(g) => {
@@ -364,14 +394,14 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                 // 低調樣式：平時是次要文字色，懸停時淡入主要文字色
                 let resting = if d.subtle && enabled { anim::mix(theme::blend(normal_ink, base, 0.6), normal_ink, h) } else { normal_ink };
                 let ink = if enabled { anim::mix(resting, p.accent, ck) } else { normal_ink };
-                theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                theme::draw_text(dc, &g.to_string(), &rect, icon_font, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
             Kind::Round(g) => {
                 let fill = hover_on(anim::mix(p.surface, p.selected_tint, ck));
                 let border = anim::mix(p.line, p.accent, ck);
                 theme::circle(dc, &inner, Some(fill), Some(border));
                 let ink = if enabled { anim::mix(normal_ink, p.accent, ck) } else { normal_ink };
-                theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                theme::draw_text(dc, &g.to_string(), &rect, icon_font, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
             Kind::Text | Kind::Pill(_) | Kind::Menu(_) | Kind::Segment => {
                 let is_segment = matches!(d.kind, Kind::Segment);
@@ -386,35 +416,42 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                     (fill, Some(anim::mix(p.line, p.accent, sel)), normal_ink)
                 };
                 theme::round_rect(dc, &inner, pill, Some(fill), border);
-                if let Kind::Menu(g) = d.kind {
+                if let (Kind::Menu(g), true) = (d.kind, d.combo) {
+                    let r = RECT { left: rect.left + t.s(14), right: rect.right - t.s(12), ..rect };
+                    theme::draw_text(dc, &g.to_string(), &r, icon_small, anim::mix(ink, p.muted, 0.35), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    let cr = RECT { top: r.top + t.s(1), ..r };
+                    theme::draw_text(dc, &theme::glyph::CHEVRON_DOWN_SMALL.to_string(), &cr, icon_small, anim::mix(ink, p.muted, 0.35), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    let tr = RECT { left: r.left + t.s(22), right: r.right - t.s(18), ..r };
+                    theme::draw_text(dc, &text, &tr, font_ui, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                } else if let Kind::Menu(g) = d.kind {
                     // 圖示 + 文字 + 向下箭頭，整組置中
-                    let gw = t.s(22);
-                    let cw = t.s(18);
+                    let gw = gs(22);
+                    let cw = gs(18);
                     // 太窄時只畫圖示與箭頭（文字仍是提示與可及性名稱）
                     let full_tw = theme::text_width(dc, &text, font_ui);
                     let tw = if gw + full_tw + cw + t.s(20) <= rect.width() { full_tw } else { 0 };
                     let total = gw + tw + cw;
                     let x = rect.left + (rect.width() - total).max(0) / 2;
                     let gr = RECT { left: x, top: rect.top, right: x + gw, bottom: rect.bottom };
-                    theme::draw_text(dc, &g.to_string(), &gr, t.fonts.icon_small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    theme::draw_text(dc, &g.to_string(), &gr, icon_small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                     if tw > 0 {
                         let tr = RECT { left: x + gw, top: rect.top, right: x + gw + tw, bottom: rect.bottom };
                         theme::draw_text(dc, &text, &tr, font_ui, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                     }
                     let cr = RECT { left: x + gw + tw, top: rect.top + t.s(1), right: x + total, bottom: rect.bottom };
-                    theme::draw_text(dc, &theme::glyph::CHEVRON_DOWN_SMALL.to_string(), &cr, t.fonts.icon_small, anim::mix(ink, p.muted, 0.35), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    theme::draw_text(dc, &theme::glyph::CHEVRON_DOWN_SMALL.to_string(), &cr, icon_small, anim::mix(ink, p.muted, 0.35), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                 } else if let Kind::Pill(g) = d.kind {
                     // 圖示 + 文字，整組置中；太窄時只畫圖示（文字仍是提示與可及性名稱）
-                    let gw = t.s(22);
+                    let gw = gs(22);
                     let full_tw = theme::text_width(dc, &text, font_bold);
                     let tw = if gw + full_tw + t.s(20) <= rect.width() { full_tw } else { 0 };
                     let total = gw + tw;
                     let x = rect.left + (rect.width() - total).max(0) / 2;
                     if tw == 0 {
-                        theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon_small, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        theme::draw_text(dc, &g.to_string(), &rect, icon_small, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     } else {
                         let gr = RECT { left: x, top: rect.top, right: x + gw, bottom: rect.bottom };
-                        theme::draw_text(dc, &g.to_string(), &gr, t.fonts.icon_small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        theme::draw_text(dc, &g.to_string(), &gr, icon_small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let tr = RECT { left: x + gw, top: rect.top, right: rect.right, bottom: rect.bottom };
                         theme::draw_text(dc, &text, &tr, font_bold, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                     }

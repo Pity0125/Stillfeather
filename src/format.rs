@@ -38,6 +38,13 @@ pub fn low_space(free: u64, total: u64) -> bool {
     total > 0 && free.saturating_mul(10) < total
 }
 
+/// 兩次讀到的（剩餘, 總共）畫出來是不是一樣：文字、紅色，以及用量條（差不到千分之一看不出來）。
+/// 系統隨時都在寫一點東西，不必每次都重畫。
+pub fn same_space(a: (u64, u64), b: (u64, u64)) -> bool {
+    let bar = |(free, total): (u64, u64)| free as u128 * 1000 / (total as u128).max(1);
+    a.1 == b.1 && format_size(Some(a.0)) == format_size(Some(b.0)) && low_space(a.0, a.1) == low_space(b.0, b.1) && bar(a) == bar(b)
+}
+
 pub fn format_date(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> String {
     format!("{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}")
 }
@@ -79,5 +86,12 @@ mod tests {
         assert!(!low_space(10, 100));
         assert!(!low_space(0, 0));
         assert!(free_space(48_535_150_182).contains("45.2 GB"));
+        const GB: u64 = 1 << 30;
+        assert!(same_space((45 * GB, 500 * GB), (45 * GB, 500 * GB)));
+        assert!(same_space((45 * GB, 500 * GB), (45 * GB + 4096, 500 * GB)));
+        assert!(!same_space((45 * GB, 500 * GB), (44 * GB, 500 * GB)));
+        assert!(!same_space((45 * GB, 500 * GB), (45 * GB, 400 * GB)));
+        // 剛好跨過一成：要變紅色
+        assert!(!same_space((50 * GB, 500 * GB), (50 * GB - 4096, 500 * GB)));
     }
 }

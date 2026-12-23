@@ -242,7 +242,7 @@ struct WorkerChild {
 
 impl WorkerChild {
     fn start() -> std::io::Result<WorkerChild> {
-        let (process, stdin, stdout) = WorkerProcess::start(media::WORKER_ARG, "無法連接屬性工作程序")?;
+        let (process, stdin, stdout) = WorkerProcess::start(media::WORKER_ARG, tr!("無法連接屬性工作程序", "Can't connect to the properties worker"))?;
         let (tx, replies) = mpsc::channel();
         std::thread::spawn(move || {
             let out = std::io::BufReader::new(stdout);

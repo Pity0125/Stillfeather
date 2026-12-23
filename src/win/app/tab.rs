@@ -36,6 +36,8 @@ pub(in crate::win) struct HistoryView {
     pub focused: Option<String>,
     /// 最上面那一列的項目（捲動位置）
     pub top: Option<String>,
+    /// 捲回 `top` 之後，焦點那一列不在畫面上就再捲過去（貼上後選取新項目用）
+    pub reveal: bool,
 }
 
 /// 每個分頁記住幾個資料夾的選取與捲動位置
@@ -70,15 +72,26 @@ pub(in crate::win) struct Tab {
     pub truncated: bool,
     pub sort_col: usize,
     pub desc: bool,
+    /// 讀取中的資料夾要用的排序：讀好、換上清單時才套用（畫面上還是舊資料夾時欄位箭頭不會先跳）
+    pub pending_sort: Option<(usize, bool)>,
+    /// 下一次讀取指定用這個排序，不看資料夾記住的（從別的視窗移過來的分頁）
+    pub preset_sort: Option<(usize, bool)>,
     pub search_mode: bool,
     pub searching: bool,
     pub loading: bool,
     pub query: String,
+    /// 搜尋框邊打邊篩選目前清單的條件（按 Enter 才搜尋子資料夾，見 search.rs 的 `live_filter`）
+    pub live: Option<feather_core::searchquery::Filter>,
+    /// 開始換資料夾時搜尋框的字：讀好時字沒變就清掉（讀取中又打了字就留著，套用在新資料夾）
+    pub nav_query: String,
     pub recursive: bool,
     /// 這次搜尋是整台電腦（全域搜尋）
     pub search_global: bool,
     /// 顯示的是「最近使用的檔案」（`search_mode` 也是 true，用搜尋結果的清單顯示；見 search.rs 的 `show_recent`）
     pub recent: bool,
+    /// 顯示的是「資源回收筒」（同樣借用搜尋結果的清單，`search_mode` 也是 true；見 search.rs 的 `show_recycle`）。
+    /// 清單裡每一項的紀錄在這裡，用項目「資料夾」欄的記號對應（見 feather_core::recyclebin）
+    pub recycle: Option<std::sync::Arc<Vec<feather_core::recyclebin::BinItem>>>,
     pub status: String,
     pub generation: u64,
     pub cancel: Arc<AtomicBool>,
@@ -128,13 +141,18 @@ impl Tab {
             truncated: false,
             sort_col: 0,
             desc: false,
+            pending_sort: None,
+            preset_sort: None,
             search_mode: false,
             searching: false,
             loading: false,
             query: String::new(),
+            live: None,
+            nav_query: String::new(),
             recursive: true,
             search_global: false,
             recent: false,
+            recycle: None,
             status: tr!("選擇資料夾開始瀏覽", "Select a folder to start browsing").into(),
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -167,6 +185,21 @@ impl Tab {
     }
 
     /// 回到 `folder` 時要還原的選取與捲動位置
+    /// 上一頁（`back`）或下一頁一次走 `steps` 步，離開的資料夾是 `current`：和按 `steps` 次一樣，
+    /// 跳過的資料夾照順序放到另一邊，之後可以一步一步走回來
+    pub fn step_history(&mut self, back: bool, steps: usize, current: String) {
+        let (from, to) = if back { (&mut self.back, &mut self.forward) } else { (&mut self.forward, &mut self.back) };
+        if !current.is_empty() {
+            to.push(current);
+        }
+        for _ in 1..steps {
+            if let Some(skipped) = from.pop() {
+                to.push(skipped);
+            }
+        }
+        from.pop();
+    }
+
     pub fn recall_view(&self, folder: &str) -> Option<HistoryView> {
         let key = folder.to_lowercase();
         self.history_views.iter().rev().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
@@ -198,7 +231,7 @@ impl Tab {
     }
 
     pub fn refilter(&mut self) {
-        let plain = self.date.is_none() && self.size.is_none() && self.pick.as_ref().is_none_or(|p| p.is_all());
+        let plain = self.date.is_none() && self.size.is_none() && self.live.is_none() && self.pick.as_ref().is_none_or(|p| p.is_all());
         self.rows = if plain {
             filter_rows(&self.entries, self.filter)
         } else {
@@ -206,9 +239,14 @@ impl Tab {
         };
     }
 
-    /// 符合篩選籤的日期與大小條件（不看類型）
+    /// 符合篩選籤的日期與大小條件、搜尋框邊打邊篩的條件（不看類型）
     pub(super) fn passes_conditions(&self, e: &Entry) -> bool {
-        self.size.is_none_or(|r| !e.is_dir && r.contains(e.size)) && self.date.as_ref().is_none_or(|(_, t)| t.contains(e.modified))
+        self.size.is_none_or(|r| !e.is_dir && r.contains(e.size)) && self.date.as_ref().is_none_or(|(_, t)| t.contains(e.modified)) && self.matches_live(e)
+    }
+
+    /// 符合搜尋框邊打邊篩的條件（沒有在篩時一律符合）
+    pub fn matches_live(&self, e: &Entry) -> bool {
+        self.live.as_ref().is_none_or(|f| f.matches(&e.name.encode_utf16().collect::<Vec<u16>>(), e.is_dir, e.size, e.modified))
     }
 
     /// 這個項目在清單上顯示嗎（類型、日期、大小篩選籤，以及選擇器的檔案類型）
@@ -242,6 +280,9 @@ impl Tab {
     /// 狀態列上的篩選條件：「文件、本週、> 10 MB」
     pub fn condition_text(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
+        if self.live.is_some() {
+            parts.push(self.query.trim().to_string());
+        }
         if self.filter != Category::All {
             parts.push(self.filter.label().into());
         }
@@ -269,6 +310,15 @@ impl Tab {
 
     /// 依目前的排序重排（搜尋結果連同相關性分數）
     pub fn resort(&mut self, folders_on_top: bool) {
+        // 資源回收筒依刪除時間排序時不分資料夾、檔案：剛刪的一定在最前面
+        if self.recycle.is_some() && self.sort_col == sorting::COL_MODIFIED {
+            let desc = self.desc;
+            self.entries.sort_by(|a, b| {
+                let order = a.modified.cmp(&b.modified).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                if desc { order.reverse() } else { order }
+            });
+            return;
+        }
         if let Some(scorer) = self.scorer.as_ref().filter(|_| self.scores.len() != self.entries.len()) {
             self.scores = self.entries.iter().map(|e| scorer.score(&e.name, e.is_dir, &e.dir)).collect();
         }
@@ -278,6 +328,7 @@ impl Tab {
     /// 離開搜尋結果（改顯示資料夾）：相關性分數不再需要，排序換回搜尋前的
     pub(super) fn leave_search(&mut self) {
         self.recent = false;
+        self.recycle = None;
         self.scores = Vec::new();
         self.scorer = None;
         self.baked = Baked::default();
@@ -295,9 +346,9 @@ impl Tab {
     /// 讀資料夾時用的排序（搜尋結果的相關性不是資料夾的排序）
     pub(super) fn folder_sort(&self) -> (usize, bool) {
         match self.saved_sort {
-            Some(s) => s,
-            None if self.sort_col == sorting::COL_RELEVANCE => (sorting::COL_NAME, false),
-            None => (self.sort_col, self.desc),
+            Some(s) if s.0 != sorting::COL_RELEVANCE => s,
+            None if self.sort_col != sorting::COL_RELEVANCE => (self.sort_col, self.desc),
+            _ => (sorting::COL_NAME, false),
         }
     }
 
@@ -315,9 +366,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn jumping_several_steps_matches_pressing_back_one_by_one() {
+        let paths = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut t = Tab::new();
+        t.back = paths(&["A", "B", "C"]);
+        // 目前在 D，從清單挑 B（兩步）：之後下一頁依序是 C、D
+        t.step_history(true, 2, "D".into());
+        assert_eq!((t.back.clone(), t.forward.clone()), (paths(&["A"]), paths(&["D", "C"])));
+        // 在 B 按右鍵下一頁挑 D：回到原本的樣子
+        t.step_history(false, 2, "B".into());
+        assert_eq!((t.back.clone(), t.forward.clone()), (paths(&["A", "B", "C"]), Vec::new()));
+        // 一步：和按一下按鈕一樣
+        t.step_history(true, 1, "D".into());
+        assert_eq!((t.back.clone(), t.forward.clone()), (paths(&["A", "B"]), paths(&["D"])));
+    }
+
+    #[test]
     fn history_views_are_remembered_per_folder() {
         let mut t = Tab::new();
-        let v = |s: &str| HistoryView { selected: vec![s.to_string()], focused: Some(s.to_string()), top: None };
+        let v = |s: &str| HistoryView { selected: vec![s.to_string()], focused: Some(s.to_string()), top: None, reveal: false };
         t.remember_view(r"C:\Data", v(r"C:\Data\a"));
         t.remember_view(r"C:\Other", v(r"C:\Other\b"));
         // 不分大小寫；同一個資料夾只留最新的
