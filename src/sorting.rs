@@ -17,6 +17,8 @@ pub const COL_RELEVANCE: usize = 5;
 pub const COL_TAKEN: usize = 6;
 pub const COL_DIMENSIONS: usize = 7;
 pub const COL_DURATION: usize = 8;
+/// 使用者寫的備註（見 notes.rs）。沒有備註的項目不論方向都排在最後面
+pub const COL_NOTE: usize = 9;
 
 /// 這一欄是圖片、影片的屬性欄
 pub fn is_media_col(column: usize) -> bool {
@@ -120,6 +122,14 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
         let folders_first = if a.is_dir { Ordering::Less } else { Ordering::Greater };
         return if descending && !folders_on_top { folders_first.reverse() } else { folders_first };
     }
+    if column == COL_NOTE {
+        match (&a.note, &b.note) {
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            (None, None) => return natural_cmp(&a.name, &b.name),
+            _ => {}
+        }
+    }
     if is_media_col(column) {
         match (media_key(a, column), media_key(b, column)) {
             (Some(_), None) => return Ordering::Less,
@@ -136,6 +146,7 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
         COL_TYPE => cmp_ignore_case(raw_extension(a), raw_extension(b)),
         COL_MODIFIED => a.modified.cmp(&b.modified),
         COL_LOCATION => natural_cmp(&a.dir, &b.dir),
+        COL_NOTE => natural_cmp(a.note.as_deref().unwrap_or(""), b.note.as_deref().unwrap_or("")),
         _ => Ordering::Equal,
     };
     let ord = primary.then_with(|| natural_cmp(&a.name, &b.name));
@@ -147,7 +158,7 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
 }
 
 /// 欄位在 `folder-views.json` 裡的名稱（相關性只用在搜尋結果，不記）
-const COLUMN_KEYS: [(usize, &str); 8] = [
+const COLUMN_KEYS: [(usize, &str); 9] = [
     (COL_NAME, "Name"),
     (COL_SIZE, "Size"),
     (COL_TYPE, "Type"),
@@ -156,6 +167,7 @@ const COLUMN_KEYS: [(usize, &str); 8] = [
     (COL_TAKEN, "Taken"),
     (COL_DIMENSIONS, "Dimensions"),
     (COL_DURATION, "Duration"),
+    (COL_NOTE, "Note"),
 ];
 
 pub fn column_key(column: usize) -> Option<&'static str> {

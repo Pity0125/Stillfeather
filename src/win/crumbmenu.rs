@@ -63,6 +63,8 @@ struct Menu {
     pad: i32,
     typed: TypeAhead,
     shown: bool,
+    /// 細框要自己畫（Windows 10 的 DWM 不接受外框顏色）
+    framed: bool,
 }
 
 /// 背景讀取中的資料夾
@@ -157,6 +159,7 @@ pub fn open(state: &mut State, req: Request) {
         pad: 0,
         typed: TypeAhead::default(),
         shown: false,
+        framed: false,
     });
     start(state);
     unsafe {
@@ -287,7 +290,7 @@ fn reveal(state: &mut State, t: &Theme, icon_px: i32) {
     m.shown = true;
     unsafe {
         let border = theme::blend(t.pal.ink, t.pal.surface, 0.14);
-        DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border as *const COLORREF as *const std::ffi::c_void, 4);
+        m.framed = DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border as *const COLORREF as *const std::ffi::c_void, 4) < 0;
         // 放到最上層（選單屬於主視窗：一定在主視窗上面，切到別的程式時跟著被蓋住）
         SetWindowPos(popup, 0, x, top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
@@ -491,6 +494,9 @@ unsafe fn paint(state: &State, t: &Theme, icon: &FolderIcon, hdc: HDC, rect: REC
         let y = m.pad + t.s(4) + (track - thumb) * m.top as i32 / max_top.max(1);
         let bar = RECT { left: rect.right - t.s(5), top: y, right: rect.right - t.s(2), bottom: y + thumb };
         theme::round_rect(hdc, &bar, t.s(3), Some(theme::blend(p.muted, p.surface, 0.55)), None);
+    }
+    if m.framed {
+        theme::round_rect(hdc, &rect, 0, None, Some(theme::blend(p.ink, p.surface, 0.14)));
     }
 }
 

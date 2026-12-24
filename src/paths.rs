@@ -440,10 +440,32 @@ pub fn is_drive_root(path: &str) -> bool {
     drive_root(p).is_some() && p[2..].chars().all(is_sep)
 }
 
+/// 「本機」頁（列出所有磁碟和剩餘空間）：分頁、上一頁／下一頁紀錄、分頁記錄與起始資料夾設定裡用這個記號代替路徑
+pub const DRIVES_PAGE: &str = "::this-pc";
+
+/// 路徑列裡代表「本機」頁的寫法（不分大小寫，結尾的反斜線不算）
+pub fn is_drives_alias(text: &str) -> bool {
+    let t = text.trim().trim_end_matches('\\');
+    ["本機", "本机", "此電腦", "此电脑", "this pc", DRIVES_PAGE, "shell:mycomputerfolder", "::{20d04fe0-3aea-1069-a2d8-08002b30309d}"]
+        .iter()
+        .any(|a| t.eq_ignore_ascii_case(a))
+}
+
+/// 「本機」頁的名稱（简体中文版和檔案總管一樣叫「此电脑」）
+pub fn drives_page_title() -> &'static str {
+    match crate::i18n::lang() {
+        crate::i18n::Lang::Simplified => "此电脑",
+        _ => tr!("本機", "This PC"),
+    }
+}
+
 /// 分頁標題：資料夾名稱，根目錄則顯示整個根路徑。
 pub fn tab_title(path: &str) -> String {
     if path.is_empty() {
         return tr!("新分頁", "New tab").to_string();
+    }
+    if path == DRIVES_PAGE {
+        return drives_page_title().to_string();
     }
     let name = file_name(path);
     if name.is_empty() {
@@ -609,6 +631,11 @@ mod tests {
         assert_eq!(tab_title("D:"), "D:\\");
         assert_eq!(tab_title("C:\\Users\\pity0\\桌面"), "桌面");
         assert_eq!(tab_title(""), "新分頁");
+        assert_eq!(tab_title(DRIVES_PAGE), "本機");
+        assert!(["本機", " This PC ", "此电脑", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "shell:MyComputerFolder", DRIVES_PAGE].iter().all(|a| is_drives_alias(a)));
+        assert!(!is_drives_alias("C:\\本機") && !is_drives_alias("本機板") && !is_drives_alias(""));
+        assert_eq!(parent(DRIVES_PAGE), None);
+        assert!(!is_fully_qualified(DRIVES_PAGE) && !is_drive_root(DRIVES_PAGE));
         assert_eq!(join("C:\\", "a"), "C:\\a");
         assert_eq!(join("C:\\a", "b"), "C:\\a\\b");
         assert_eq!(trim_end_sep("C:\\a\\\\"), "C:\\a");

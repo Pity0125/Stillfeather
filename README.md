@@ -176,7 +176,7 @@ A fresh screenshot, a picture copied from a web page, a bit of text or a link: p
 
 ## 08　Small time-savers
 
-- **Folder sizes**: select a folder and the status bar shows its size and file count
+- **Folder sizes**: select a folder and the status bar shows its size and file count, or turn on View › Show › Folder sizes to list every folder's size in the Size column
 - **The full right-click menu**: 7-Zip, Git, Send to… are right there, without "Show more options"
 - **Move to new folder**: select some files, right-click, and they're moved into a new folder you name right away
 - **Filter chips**: show only folders, images, documents, media or archives in one click, with a count for each
@@ -203,7 +203,7 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 
 ### Eight themes, or your own colors
 
-An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows. Mix your own with **Custom colors**; a note tells you whether text stays readable.
+An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows. Mix your own with **Custom colors**; a note tells you whether text stays readable. Sidebar, tab and drive icons are drawn to match, or switch them to the Windows icons.
 
 ![The eight themes, each tile split into light on the left and dark on the right: Clay, Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite](docs/themes-en.png)
 

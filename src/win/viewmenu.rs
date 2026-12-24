@@ -4,8 +4,10 @@
 
 use super::anim;
 use super::app::{default_sort, id, write_folder_views, write_settings, App};
+use super::controls::{self, Kind, Surface};
 use super::dialog::{self, Icon};
 use super::menu::{self, Item, Mark};
+use super::sys::*;
 use super::theme::glyph;
 use feather_core::folderviews;
 use feather_core::settings::{Settings, TEXT_SIZES};
@@ -14,7 +16,7 @@ use feather_core::view::{self, ViewMode};
 use feather_core::workspace::Side;
 
 /// 檢視選單各項目前面的圖示
-fn view_glyph(m: ViewMode) -> char {
+pub(super) fn view_glyph(m: ViewMode) -> char {
     match m {
         ViewMode::ExtraLarge => glyph::PHOTO,
         ViewMode::Large => glyph::VIEW_LARGE,
@@ -28,6 +30,58 @@ fn view_glyph(m: ViewMode) -> char {
 }
 
 impl App {
+    /// 狀態列右邊的檢視按鈕：八種各一個，只顯示設定裡選的
+    pub(super) fn create_status_views(&self) -> [HWND; 8] {
+        std::array::from_fn(|i| {
+            let mode = view::ALL[i];
+            let btn = controls::create(self.hwnd, id::VIEW_FIRST + i as u16, Kind::Icon(view_glyph(mode)), mode.label(), Surface::Page, false);
+            controls::set_subtle(btn);
+            btn
+        })
+    }
+
+    /// 檢視按鈕排在狀態列最右邊（順序照設定），回傳整排的範圍（沒有按鈕時是空的）
+    pub(super) fn layout_status_views(&self, footer: RECT, height: i32, pos: &mut Vec<(HWND, RECT, bool)>) -> RECT {
+        let shown: Vec<usize> = if self.picker_mode() {
+            vec![]
+        } else {
+            self.settings.status_views.iter().filter_map(|m| view::ALL.iter().position(|a| a == m)).collect()
+        };
+        let side = height.min(self.theme.s(28));
+        let gap = self.theme.s(2);
+        let width = shown.len() as i32 * (side + gap) - if shown.is_empty() { 0 } else { gap };
+        let area = RECT::new(footer.right - width - self.theme.s(2), (footer.top + footer.bottom - side) / 2, width, side);
+        let visible = !self.shows_drives(self.active_side());
+        for (i, btn) in self.status_view_btns.iter().enumerate() {
+            match shown.iter().position(|&v| v == i) {
+                Some(k) => pos.push((*btn, RECT::new(area.left + k as i32 * (side + gap), area.top, side, side), visible)),
+                None => pos.push((*btn, RECT::default(), false)),
+            }
+        }
+        if shown.is_empty() {
+            RECT::default()
+        } else {
+            area
+        }
+    }
+
+    /// 檢視按鈕：目前的檢視亮起來；「本機」頁沒有清單可以換，整排收起來
+    pub(super) fn sync_status_views(&self) {
+        let side = self.active_side();
+        let visible = !self.picker_mode() && !self.shows_drives(side);
+        for (i, &btn) in self.status_view_btns.iter().enumerate() {
+            if btn == 0 {
+                continue;
+            }
+            let mode = view::ALL[i];
+            controls::set_checked(btn, self.view[side.index()] == mode);
+            let show = visible && self.settings.status_views.contains(&mode);
+            unsafe {
+                ShowWindow(btn, if show { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
+    }
+
     /// 目前分頁的排序欄位與方向
     fn current_sort(&self) -> (usize, bool) {
         self.active_tab().map(|t| (t.sort_col, t.desc)).unwrap_or((0, false))
@@ -51,6 +105,9 @@ impl App {
         }
         more.push(Item::radio(id::SORT_DIMENSIONS, tr!("尺寸（大的在前）", "Dimensions (largest first)"), col == sorting::COL_DIMENSIONS));
         more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)"), col == sorting::COL_DURATION));
+        if !recycle {
+            more.push(Item::radio(id::SORT_NOTE, tr!("備註", "Notes"), col == sorting::COL_NOTE));
+        }
         let mut items = Vec::new();
         // 搜尋結果：相關性（檔名完全相同的在前，再來是開頭相同、在詞的開頭出現、中間有出現）
         if searching && !recycle {
@@ -126,6 +183,7 @@ impl App {
             id::SORT_TAKEN => pick(sorting::COL_TAKEN),
             id::SORT_DIMENSIONS => pick(sorting::COL_DIMENSIONS),
             id::SORT_DURATION => pick(sorting::COL_DURATION),
+            id::SORT_NOTE => pick(sorting::COL_NOTE),
             id::SORT_RELEVANCE => (sorting::COL_RELEVANCE, false),
             id::SORT_ASC => (col, false),
             id::SORT_DESC => (col, true),
@@ -168,17 +226,18 @@ impl App {
             .map(|(i, (m, label))| Item::radio(id::VIEW_FIRST + i as u16, label, *m == current).with_glyph(view_glyph(*m)))
             .collect();
         items.push(Item::Separator);
-        items.push(Item::Submenu {
-            text: tr!("顯示", "Show"),
-            glyph: Some(glyph::HIDDEN),
-            items: vec![
-                Item::check(id::SHOW_COMPACT, tr!("精簡檢視", "Compact view"), self.settings.compact_rows),
-                Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions"), self.settings.show_extensions),
-                Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), self.show_hidden),
-                Item::Separator,
-                Item::check(id::SHOW_MEDIA_ICONS, tr!("相片資料夾用大圖示", "Large icons for photo folders"), self.settings.media_folder_icons),
-            ],
-        });
+        let mut show = vec![
+            Item::check(id::SHOW_COMPACT, tr!("精簡檢視", "Compact view"), self.settings.compact_rows),
+            Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions"), self.settings.show_extensions),
+            Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), self.show_hidden),
+        ];
+        // 選擇器視窗的大小欄不寫資料夾大小
+        if !self.picker_mode() {
+            show.push(Item::check(id::SHOW_FOLDER_SIZES, tr!("資料夾大小", "Folder sizes"), self.settings.show_folder_sizes));
+        }
+        show.push(Item::Separator);
+        show.push(Item::check(id::SHOW_MEDIA_ICONS, tr!("相片資料夾用大圖示", "Large icons for photo folders"), self.settings.media_folder_icons));
+        items.push(Item::Submenu { text: tr!("顯示", "Show"), glyph: Some(glyph::HIDDEN), items: show });
         // 文字大小：檔名、欄位、側欄與狀態列的字（存在設定裡，重開後仍有效）
         let size_labels = [tr!("標準", "Standard"), tr!("大", "Large"), tr!("更大", "Larger"), tr!("最大", "Largest")];
         let sizes: Vec<String> = TEXT_SIZES.iter().zip(size_labels).map(|(pct, label)| format!("{label}\t{pct}%")).collect();
@@ -187,8 +246,9 @@ impl App {
             glyph: Some(glyph::FONT_SIZE),
             items: sizes.iter().enumerate().map(|(i, label)| Item::radio(id::TEXT_SIZE_FIRST + i as u16, label, self.settings.text_size == TEXT_SIZES[i])).collect(),
         });
-        if current == ViewMode::Details && self.user_name_width() > 0 {
-            items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text: tr!("名稱欄回到自動寬度", "Reset name column width"), glyph: None, mark: Mark::None, on: false, enabled: true });
+        if current == ViewMode::Details && (self.user_name_width() > 0 || self.user_note_width() > 0) {
+            let text = if self.user_note_width() > 0 { tr!("欄寬回到自動", "Reset column widths") } else { tr!("名稱欄回到自動寬度", "Reset name column width") };
+            items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text, glyph: None, mark: Mark::None, on: false, enabled: true });
         }
         items.push(Item::Command { id: id::VIEW_APPLY_ALL, text: tr!("套用到所有資料夾", "Apply to all folders"), glyph: None, mark: Mark::None, on: false, enabled: true });
         let Some(cmd) = menu::drop_down(self.hwnd, self.view_btn, &items) else { return };
@@ -196,10 +256,14 @@ impl App {
             id::SHOW_COMPACT => self.toggle_compact(),
             id::SHOW_EXTENSIONS => self.toggle_extensions(),
             id::HIDDEN => self.toggle_hidden(),
+            id::SHOW_FOLDER_SIZES => self.change_setting(|s| s.show_folder_sizes = !s.show_folder_sizes),
             id::SHOW_MEDIA_ICONS => self.toggle_media_icons(),
             c if (id::TEXT_SIZE_FIRST..id::TEXT_SIZE_FIRST + TEXT_SIZES.len() as u16).contains(&c) => self.set_text_size(TEXT_SIZES[(c - id::TEXT_SIZE_FIRST) as usize]),
             id::VIEW_APPLY_ALL => self.apply_view_to_all(),
-            id::NAME_WIDTH_AUTO => self.set_name_width(0),
+            id::NAME_WIDTH_AUTO => {
+                self.set_name_width(0);
+                self.set_note_width(0);
+            }
             c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => {
                 if let Some(mode) = ViewMode::from_digit((c - id::VIEW_FIRST + 1) as u8) {
                     self.set_view_mode(mode);
@@ -213,7 +277,8 @@ impl App {
     /// 另一欄顯示同一個資料夾時一起換。
     pub(super) fn set_view_mode(&mut self, mode: ViewMode) {
         let side = self.active_side();
-        if self.view[side.index()] == mode {
+        // 「本機」頁沒有清單可以換檢視
+        if self.shows_drives(side) || self.view[side.index()] == mode {
             return;
         }
         let key = self.active_tab().map(|t| if t.search_mode { folderviews::SEARCH_KEY.to_string() } else { t.path.clone() }).unwrap_or_default();
@@ -232,6 +297,7 @@ impl App {
         let folder_default = self.active_tab().map(|t| self.folder_default_view(t)).unwrap_or(self.settings.view_mode);
         let changed = self.views.set(&key, mode, folder_default);
         self.view[side.index()] = mode;
+        self.sync_status_views();
         self.apply_view_side(side);
         if other_same {
             self.sync_view(other);

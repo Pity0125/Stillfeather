@@ -22,6 +22,7 @@ use super::app;
 use super::sys::*;
 use super::theme::{self, glyph, Buffered};
 use super::util::*;
+use feather_core::scrollbar::{self, Range};
 use std::cell::Cell;
 
 const CLASS: &str = "FeatherFiles.PopupMenu";
@@ -597,13 +598,16 @@ impl Level {
                 theme::fill(hdc, &r, c);
             }
         }
-        // 捲動位置：右邊一條細線
+        // 捲動位置：右邊一條細線（尺寸和清單的細線捲軸同一組，見 scrollbar.rs）
         let view = self.rect.height();
         if self.content > view {
-            let track = view - s.m(12);
-            let thumb = (track * view / self.content).max(s.m(18)).min(track);
-            let y = s.m(6) + (track - thumb) * self.scroll.get() / (self.content - view).max(1);
-            theme::round_rect(hdc, &RECT { left: size.right - s.m(4), right: size.right - s.m(1), top: y, bottom: y + thumb }, s.m(3), Some(theme::blend(p.muted, p.surface, 0.55)), None);
+            let range = Range { min: 0, max: self.content - 1, page: view, pos: self.scroll.get() };
+            let inset = s.m(6);
+            if let Some((y, len)) = scrollbar::thumb(range, view - 2 * inset, t.s(scrollbar::MIN_LENGTH)) {
+                let (right, width) = (size.right - t.s(1), t.s(scrollbar::WIDTH));
+                let bar = RECT { left: right - width, right, top: inset + y, bottom: inset + y + len };
+                theme::round_rect(hdc, &bar, width, Some(theme::blend(p.muted, p.surface, scrollbar::MIX)), None);
+            }
         }
     }
 }

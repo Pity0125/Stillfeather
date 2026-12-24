@@ -33,6 +33,8 @@ pub enum Kind {
     /// 主題選項：上面是那個主題的小視窗預覽（側欄、底色、卡片、重點色，以 [`set_swatch`] 設定），
     /// 下面是名稱；選取時以重點色外框顯示。
     Swatch,
+    /// 側欄邊緣收合、展開的小箭頭：平時只有箭頭，懸停時出現窄膠囊底（視窗是直的細長形，比較好點）。
+    Edge(char),
 }
 
 /// 按鈕所在區域的底色。
@@ -130,6 +132,16 @@ pub fn set_menu_glyph(hwnd: HWND, glyph: char) {
     if let Some(d) = unsafe { data(hwnd) } {
         if matches!(d.kind, Kind::Menu(g) if g != glyph) {
             d.kind = Kind::Menu(glyph);
+            invalidate(hwnd);
+        }
+    }
+}
+
+/// 換掉邊緣小箭頭的方向（側欄收合、展開）
+pub fn set_edge_glyph(hwnd: HWND, glyph: char) {
+    if let Some(d) = unsafe { data(hwnd) } {
+        if matches!(d.kind, Kind::Edge(g) if g != glyph) {
+            d.kind = Kind::Edge(glyph);
             invalidate(hwnd);
         }
     }
@@ -396,6 +408,14 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                 let ink = if enabled { anim::mix(resting, p.accent, ck) } else { normal_ink };
                 theme::draw_text(dc, &g.to_string(), &rect, icon_font, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
+            Kind::Edge(g) => {
+                let fill = hover_on(base);
+                if fill != base {
+                    theme::round_rect(dc, &inner, inner.width(), Some(fill), None);
+                }
+                let ink = anim::mix(theme::blend(normal_ink, base, 0.55), normal_ink, h);
+                theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon_small, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
             Kind::Round(g) => {
                 let fill = hover_on(anim::mix(p.surface, p.selected_tint, ck));
                 let border = anim::mix(p.line, p.accent, ck);
@@ -535,6 +555,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         if focused {
             match d.kind {
                 Kind::Icon(_) | Kind::Round(_) => theme::circle(dc, &inner, None, Some(p.accent)),
+                Kind::Edge(_) => theme::round_rect(dc, &inner, inner.width(), None, Some(p.accent)),
                 Kind::Nav(_) => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
                 Kind::Swatch => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
                 _ => theme::round_rect(dc, &inner, pill, None, Some(p.accent)),

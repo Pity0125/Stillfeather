@@ -87,6 +87,10 @@ impl App {
                 self.rename_enter = true; // Enter 本身照舊交給編輯框
             }
         }
+        // 剛新增、名稱還沒改的項目按 Ctrl+Z：關掉改名框並刪掉它（打了字的照舊是復原打字）
+        if vk == u32::from(b'Z') && ctrl && !shift && !alt && focus != 0 && self.undo_new_while_naming(focus) {
+            return true;
+        }
         if !in_edit && focus != 0 && class_name(focus).eq_ignore_ascii_case("Edit") {
             return false; // 清單的就地重新命名
         }
@@ -232,9 +236,10 @@ impl App {
     fn run_key_command(&mut self, cmd: keymap::Cmd, focus: HWND) {
         use keymap::Cmd;
         let side = self.side_of_list(focus).unwrap_or(self.active_side());
-        // 焦點在側欄：複製、剪下、複製路徑針對側欄選取的資料夾（與右鍵選單相同），而不是清單裡剛好選著的項目
-        if focus == self.tree && matches!(cmd, Cmd::Copy | Cmd::Cut | Cmd::CopyPath) {
-            if let Some(path) = self.tree_caret_path() {
+        // 焦點在側欄、磁碟卡片：複製、剪下、複製路徑針對那個資料夾或磁碟（與右鍵選單相同），而不是清單裡剛好選著的項目
+        let pointed = if focus == self.tree { self.tree_caret_path() } else { self.focused_drive(focus) };
+        if (focus == self.tree || pointed.is_some()) && matches!(cmd, Cmd::Copy | Cmd::Cut | Cmd::CopyPath) {
+            if let Some(path) = pointed {
                 match cmd {
                     Cmd::CopyPath => match crate::win::clipboard::set_text(self.hwnd, &path) {
                         Err(e) => self.show_error(&e),
@@ -276,6 +281,7 @@ impl App {
             Cmd::Search => self.open_search(),
             Cmd::Refresh => {
                 let id = self.active_tab_id();
+                self.sizes_recompute();
                 self.refresh_tab(id);
                 self.refresh_drive_space(true);
             }
@@ -298,6 +304,7 @@ impl App {
             // Shift+Delete：永久刪除（不經過資源回收筒）
             Cmd::Delete => self.delete_selection(false),
             Cmd::DeletePermanently => self.delete_selection(true),
+            Cmd::ToggleSidebar => self.toggle_sidebar(),
             Cmd::Help => self.show_help(),
         }
     }

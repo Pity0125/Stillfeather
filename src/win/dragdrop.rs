@@ -7,6 +7,7 @@
 //!
 //! 拖入：清單與側欄都是拖放目標。Stillfeather 決定「放在哪裡」——
 //! - 清單中的資料夾列 → 放進那個資料夾
+//! - 清單中指向資料夾的捷徑 → 放進它指向的資料夾（網路目標在背景確認連得到才行）
 //! - 清單的其他地方 → 放進這一欄目前的資料夾
 //! - 側欄的資料夾、常用位置或磁碟 → 放進那裡（停留一下會自動展開）
 //! - 側欄的「常用位置」標題或空白處 → 釘選成常用位置（只限資料夾）
@@ -27,10 +28,13 @@ use super::undo;
 use super::shellmenu::{self, Pidl, ShellFolderVtbl, IID_ISHELLFOLDER};
 use super::sys::*;
 use super::util::*;
+use feather_core::droplink::{self, Link, RowDrop};
 use feather_core::paths;
 use feather_core::workspace::Side;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 const IID_IDROPTARGET: GUID = GUID::from_u128(0x00000122_0000_0000_C000_000000000046);
 const IID_IDATAOBJECT: GUID = GUID::from_u128(0x0000010E_0000_0000_C000_000000000046);
@@ -275,6 +279,8 @@ impl App {
     /// （側欄的資料夾拖出去又拖回側欄：繼續調整釘選）。
     pub(super) fn drag_out(&mut self, window: HWND, items: &[String], label: Option<&str>, right_button: bool, back_to: Option<RECT>) -> bool {
         let Some(data) = data_object(self.hwnd, items) else { return false };
+        // 拖放期間不開始新的資料夾大小計算；拖出去的先停下來（搬移時裡面不能開著）
+        self.sizes_hold(items);
         let returned;
         unsafe {
             // 拖曳圖示：允許拖放目標顯示說明文字（例如「移動到 下載」），再放上自己畫的圖
@@ -315,6 +321,7 @@ impl App {
             shellmenu::release(data);
         }
         // 項目可能被移走、或在別處多了副本
+        self.sizes_release(&app::transfer_changes(if returned { &[] } else { items }, None));
         if !returned {
             self.after_shell_command();
         }
@@ -458,6 +465,49 @@ struct DragState {
     spring: Option<Mark>,
     spring_since: f64,
     last_scroll: f64,
+    /// 指到過的捷徑指向哪裡
+    links: LinkCache,
+}
+
+/// 一次拖曳裡指到過的捷徑（`drop_zone` 每次滑鼠移動都會呼叫，同一個捷徑只解析一次）
+#[derive(Default)]
+pub(super) struct LinkCache(Vec<(String, Resolved)>);
+
+enum Resolved {
+    Known(Link),
+    /// 網路上的目標：背景確認連不連得到（0：還沒好，1：可以，2：連不到）。離線時要等 SMB 逾時，
+    /// 不能在介面執行緒上查
+    Network(String, Arc<AtomicU8>),
+}
+
+impl LinkCache {
+    fn link(&mut self, lnk: &str) -> Link {
+        let i = match self.0.iter().position(|(p, _)| p == lnk) {
+            Some(i) => i,
+            None => {
+                let resolved = match super::recent::folder_target(lnk) {
+                    None => Resolved::Known(Link::Other),
+                    Some(target) if super::fs::on_local_drive(&target) => Resolved::Known(Link::Folder(target)),
+                    Some(target) => {
+                        let found = Arc::new(AtomicU8::new(0));
+                        let (flag, path) = (found.clone(), target.clone());
+                        std::thread::spawn(move || flag.store(if super::fs::is_dir(&path) { 1 } else { 2 }, Ordering::Release));
+                        Resolved::Network(target, found)
+                    }
+                };
+                self.0.push((lnk.to_string(), resolved));
+                self.0.len() - 1
+            }
+        };
+        match &self.0[i].1 {
+            Resolved::Known(link) => link.clone(),
+            Resolved::Network(target, found) => match found.load(Ordering::Acquire) {
+                0 => Link::Checking,
+                1 => Link::Folder(target.clone()),
+                _ => Link::Offline,
+            },
+        }
+    }
 }
 
 thread_local! {
@@ -561,7 +611,7 @@ unsafe fn folder_drop_target(owner: HWND, path: &str) -> *mut c_void {
 
 impl App {
     /// 滑鼠（螢幕座標）下的放置位置。`right`：右鍵拖曳（可以放回原本的資料夾，放開後有選單）。
-    pub(super) fn drop_zone(&self, window: DropWindow, pt: POINT, sources: &[String], right: bool) -> Zone {
+    pub(super) fn drop_zone(&self, window: DropWindow, pt: POINT, sources: &[String], right: bool, links: &mut LinkCache) -> Zone {
         let zone = match window {
             DropWindow::List(side) => {
                 let list = self.lists[side.index()];
@@ -572,15 +622,17 @@ impl App {
                 }
                 let mut ht = LVHITTESTINFO { pt: p, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
                 let index = send(list, LVM_HITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM);
-                let on_folder = (index >= 0 && ht.flags & LVHT_ONITEM != 0)
-                    .then(|| tab.row(index as usize))
-                    .flatten()
-                    .filter(|e| e.is_dir && tab.recycle.is_none())
-                    .map(|e| e.full_path());
-                match on_folder {
-                    Some(path) => Zone::Folder { path, mark: Mark::Row(side, index as usize) },
-                    None if !tab.search_mode && !tab.path.is_empty() => Zone::Folder { path: tab.path.clone(), mark: Mark::Pane(side) },
-                    None => Zone::None,
+                let row = (index >= 0 && ht.flags & LVHT_ONITEM != 0).then(|| tab.row(index as usize)).flatten().filter(|_| tab.recycle.is_none());
+                // 滑鼠下的那一列：資料夾、指向資料夾的捷徑放進去，其他和空白處一樣
+                let on_row = row.map_or(RowDrop::Pane, |e| {
+                    let path = e.full_path();
+                    let link = if e.is_dir { Link::Other } else { links.link(&path) };
+                    droplink::row_drop(&path, e.is_dir, &link, sources)
+                });
+                match on_row {
+                    RowDrop::Into(path) => Zone::Folder { path, mark: Mark::Row(side, index as usize) },
+                    RowDrop::Pane if !tab.search_mode && !tab.path.is_empty() => Zone::Folder { path: tab.path.clone(), mark: Mark::Pane(side) },
+                    RowDrop::Pane | RowDrop::Nowhere => Zone::None,
                 }
             }
             DropWindow::Tree => {
@@ -601,7 +653,7 @@ impl App {
                             None => Zone::None,
                         },
                         // 最近使用的檔案不是資料夾，不能放東西進去
-                        NodeKind::Recent | NodeKind::Recycle => Zone::None,
+                        NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc => Zone::None,
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }
@@ -760,7 +812,7 @@ unsafe fn update(window: DropWindow, keys: u32, pt: POINT, allowed: u32) -> u32 
     let Some(a) = app::app_opt() else { return DROPEFFECT_NONE };
     let Some(mut st) = DRAG.with(|d| d.borrow_mut().take()) else { return DROPEFFECT_NONE };
     st.right |= keys & MK_RBUTTON != 0;
-    let zone = a.drop_zone(window, pt, &st.paths, st.right);
+    let zone = a.drop_zone(window, pt, &st.paths, st.right, &mut st.links);
     if zone != st.zone {
         // 換了位置：離開原本的 Windows 拖放目標，標示新位置
         if !st.shell.is_null() {
@@ -895,7 +947,7 @@ unsafe extern "system" fn dt_drag_enter(this: *mut DropTarget, data: *mut c_void
     let paths = hdrop_paths(data);
     let right = keys & MK_RBUTTON != 0;
     DRAG.with(|d| {
-        *d.borrow_mut() = Some(DragState { data, paths, zone: Zone::None, right, shell: std::ptr::null_mut(), spring: None, spring_since: 0.0, last_scroll: 0.0 })
+        *d.borrow_mut() = Some(DragState { data, paths, zone: Zone::None, right, shell: std::ptr::null_mut(), spring: None, spring_since: 0.0, last_scroll: 0.0, links: LinkCache::default() })
     });
     let allowed = if effect.is_null() { ALL_EFFECTS } else { *effect };
     let e = update((*this).window, keys, pt, allowed);
@@ -953,13 +1005,24 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
     let mut result = DROPEFFECT_NONE;
     match &st.zone {
         Zone::Folder { path, .. } if menu => {
+            if let Some(a) = app::app_opt() {
+                a.sizes_hold(&st.paths);
+            }
             result = right_drop(&st, path, keys, pt, allowed);
+            if let Some(a) = app::app_opt() {
+                a.sizes_release(&app::transfer_changes(&st.paths, Some(path)));
+            }
         }
         Zone::Folder { path, .. } if !st.shell.is_null() && e != DROPEFFECT_NONE => {
             // 由 Windows 執行移動、複製或建立捷徑（可能顯示進度、衝突或右鍵選單）
             // 可能是移動時，放下之前先看目的地原本有什麼（復原要用，見 undo::before_move）
             let before = (e & DROPEFFECT_MOVE != 0 && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, path));
             let mut out = allowed;
+            if let Some(a) = app::app_opt() {
+                a.sizes_hold(&st.paths);
+            }
+            // 有備註的來源：放下之後讓備註跟著走
+            let notes = app::app_opt().and_then(|a| a.notes_before_drop(&st.paths, path));
             if (vt::<ShellDropVtbl>(st.shell).drop)(st.shell, data, keys, pt, &mut out) >= 0 {
                 result = out;
             }
@@ -970,6 +1033,10 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
                 if let Some(m) = before.filter(|_| moved) {
                     a.record_move(m);
                 }
+                if moved || out & DROPEFFECT_COPY != 0 || (out == DROPEFFECT_NONE && e == DROPEFFECT_COPY) {
+                    a.notes_after_drop(notes, moved);
+                }
+                a.sizes_release(&app::transfer_changes(&st.paths, Some(path)));
                 a.after_shell_command();
             }
         }
@@ -1020,6 +1087,8 @@ unsafe fn right_drop(st: &DragState, folder: &str, keys: u32, pt: POINT, allowed
     let choice = dropmenu::choose(owner, folder, st.data, allowed, same, default, pt);
     // 移動前先看目的地原本有什麼（復原要用）
     let before = (matches!(choice, Choice::Move) && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, folder));
+    let moving = matches!(choice, Choice::Move);
+    let notes = if moving || matches!(choice, Choice::Copy) { app::app_opt().and_then(|a| a.notes_before_drop(&st.paths, folder)) } else { None };
     let done = match choice {
         Choice::Copy => forward_drop(st, MK_CONTROL, DROPEFFECT_COPY, pt),
         Choice::Move => forward_drop(st, MK_SHIFT, DROPEFFECT_MOVE, pt),
@@ -1034,6 +1103,9 @@ unsafe fn right_drop(st: &DragState, folder: &str, keys: u32, pt: POINT, allowed
     }
     if let Some(m) = before.filter(|_| done.is_some()) {
         a.record_move(m);
+    }
+    if done.is_some() {
+        a.notes_after_drop(notes, moving);
     }
     if !cancelled {
         a.after_shell_command();

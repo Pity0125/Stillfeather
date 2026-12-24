@@ -15,6 +15,36 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.4",
+        items: &[
+            (
+                "側欄「磁碟」多了「本機」：一頁列出所有磁碟和剩餘空間，也可以在 設定 › 檔案瀏覽 當作起始位置。",
+                "New “This PC” under Drives in the sidebar: all your drives and their free space on one page. It can be your start folder (Settings › Browsing).",
+            ),
+            (
+                "側欄可以收合成只剩圖示：按側欄右緣的小箭頭或 Ctrl+B；圖示大小在 設定 › 文字與語言 調整。",
+                "Collapse the sidebar to icons with the small arrow on its right edge or Ctrl+B; set the icon size in Settings › Text & language.",
+            ),
+            (
+                "視窗右下角可以直接切換大圖示、清單、詳細資料；要放哪幾個在 設定 › 檔案瀏覽 選。",
+                "Switch between Large icons, List and Details from the bottom right corner; choose which buttons appear in Settings › Browsing.",
+            ),
+            (
+                "詳細資料檢視的「大小」欄可以連資料夾的大小一起寫：打開「檢視 › 顯示 › 資料夾大小」。",
+                "The Size column in Details view can show folder sizes too: turn on View › Show › Folder sizes.",
+            ),
+            (
+                "清單多了「備註」欄：按右鍵「新增備註…」寫自己看的說明（不改檔名和內容）；要顯示哪些欄在 設定 › 清單欄位 選。",
+                "A new Notes column: right-click › Add note… to describe files without renaming them. Choose which columns show in Settings › List columns.",
+            ),
+            (
+                "右鍵「新增」的檔案直接改名；剛新增的按 Ctrl+Z 就刪掉；可以拖到資料夾捷徑上，放進它指向的資料夾。",
+                "Items made with right-click › New can be named right away, Ctrl+Z removes a just-created item, and you can drop files onto a folder shortcut.",
+            ),
+            ("拖曳側欄寬度時不再出現殘影。", "No more smeared leftovers while dragging the sidebar wider or narrower."),
+        ],
+    },
+    Release {
         version: "0.2.3",
         items: &[
             (

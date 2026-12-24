@@ -23,6 +23,10 @@ impl App {
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
         let here_dir = (!here.is_empty() && paths::is_fully_qualified(&here) && paths::unc_server(&here).is_none()).then(|| here.clone());
+        if self.wants_drives_page(text, &here) {
+            self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, vec![]);
+            return;
+        }
         if runline::is_shell_location(text) {
             self.open_shell_location(text);
             return;
@@ -69,6 +73,10 @@ impl App {
         let text = expanded.as_str();
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
+        if self.wants_drives_page(text, &here) {
+            self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, vec![]);
+            return;
+        }
         if runline::is_shell_location(text) {
             // shell:startup 這類位置只是開啟資料夾
             self.open_shell_location(text);
@@ -148,6 +156,10 @@ impl App {
     }
 
     pub(super) fn navigate_with(&mut self, tab_id: TabId, input: &str, kind: NavKind, select: Vec<String>, reveal: bool) {
+        if input == paths::DRIVES_PAGE {
+            self.show_drives(tab_id, kind, select);
+            return;
+        }
         let show_hidden = self.show_hidden;
         let path = match full_path(input) {
             // 只有電腦名稱（`\\nas`、`//nas\`）：統一寫成 `\\nas`，麵包屑、上一頁才對得上
@@ -220,8 +232,12 @@ impl App {
             };
             post(WorkerMsg::Dir { tab: tab_id, generation, path: p, kind, result, gone_to });
         });
-        if self.ws.side_of(tab_id).is_some_and(|s| self.bound[s.index()] == Some(tab_id)) {
+        if let Some(s) = self.ws.side_of(tab_id).filter(|s| self.bound[s.index()] == Some(tab_id)) {
             self.hide_preview();
+            // 換到別的資料夾：原本在算的大小馬上取消
+            if !same {
+                self.sizes_drop(s);
+            }
         }
         self.update_chrome();
         invalidate(self.strips[0]);
@@ -257,7 +273,7 @@ impl App {
         let mut gone: Option<(String, String)> = None;
         match result {
             Ok(listing) => {
-                let old = std::mem::take(&mut tab.path);
+                let old = if std::mem::take(&mut tab.drives) { paths::DRIVES_PAGE.to_string() } else { std::mem::take(&mut tab.path) };
                 // 只是重新整理同一個資料夾時保留類型篩選；換資料夾時回到「全部」。
                 let folder_changed = !paths::same_path(&old, &path);
                 match kind {
@@ -295,12 +311,29 @@ impl App {
                 tab.path = path.clone();
                 tab.requested = path;
                 tab.entries = listing.entries;
+                self.note_store.notes.attach(&mut tab.entries);
+                if tab.sort_col == feather_core::sorting::COL_NOTE {
+                    tab.resort(self.settings.folders_on_top);
+                }
                 // 剛貼上的項目被邊打邊篩的字藏起來：清掉篩選，才看得到貼了什麼
                 if tab.live.is_some() && tab.pending_history.as_ref().is_some_and(|h| h.reveal) {
                     let wanted: std::collections::HashSet<String> = tab.pending_select.iter().map(|p| p.to_lowercase()).collect();
                     if tab.entries.iter().any(|e| wanted.contains(&e.full_path().to_lowercase()) && !tab.matches_live(e)) {
                         tab.live = None;
                         tab.query.clear();
+                    }
+                }
+                // 剛建立、等著改名的項目被類型篩選或搜尋框藏起來：和「新增資料夾」一樣換回「全部」
+                if tab.pending_rename {
+                    let new = tab.pending_select.first().and_then(|p| tab.entries.iter().find(|e| paths::same_path(&e.full_path(), p)));
+                    if let Some((other_type, other_name)) = new.map(|e| (!tab.filter.matches(e), !tab.matches_live(e))) {
+                        if other_type {
+                            tab.filter = Category::All;
+                        }
+                        if other_name {
+                            tab.live = None;
+                            tab.query.clear();
+                        }
                     }
                 }
                 if folder_changed {
@@ -467,7 +500,16 @@ impl App {
         if let Some(parent) = paths::up_target(&tab.path) {
             let select = vec![tab.path.clone()];
             self.navigate(id, &parent, NavKind::Normal, select);
+        } else if self.up_to_drives(&tab.path) {
+            // 磁碟的根目錄再往上是「本機」頁，選取原本那個磁碟
+            let select = vec![tab.path.clone()];
+            self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, select);
         }
+    }
+
+    /// `path` 是磁碟根目錄時，「上一層」到「本機」頁（選擇器沒有這一頁）
+    pub(super) fn up_to_drives(&self, path: &str) -> bool {
+        paths::is_drive_root(path) && !self.picker_mode()
     }
 
     /// 重新整理：回到目前資料夾清單，保留選取。
@@ -480,6 +522,12 @@ impl App {
         }
         if tab.recycle.is_some() {
             self.show_recycle(id);
+            return;
+        }
+        if tab.drives {
+            self.refresh_drives();
+            self.refresh_drive_space(true);
+            self.drives_changed();
             return;
         }
         if tab.path.is_empty() {

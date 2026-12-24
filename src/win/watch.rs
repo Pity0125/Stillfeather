@@ -295,7 +295,8 @@ impl App {
                 wanted.push((p, false));
             }
         }
-        if self.shown_bin_tabs().is_empty() {
+        // Windows 圖示樣式時側欄的回收筒圖示要跟著空或滿，沒開著回收筒也監看
+        if self.shown_bin_tabs().is_empty() && !self.theme.windows_icons {
             self.watch.bin_roots = None;
         } else {
             let roots = self.watch.bin_roots.get_or_insert_with(super::recyclebin::roots);
@@ -327,13 +328,24 @@ impl App {
 
     /// 切回視窗：通知可能漏掉了，畫面上的回收筒再讀一次（沒有變化就不動畫面）
     pub(super) fn bins_catch_up(&mut self) {
+        self.refresh_bin_icon();
         for (_, id) in self.shown_bin_tabs() {
             self.watch_catch_up(id);
         }
     }
 
+    /// Windows 圖示樣式：回收筒空的和有東西的圖示不同，重畫側欄與分頁
+    fn refresh_bin_icon(&self) {
+        if self.theme.windows_icons {
+            crate::win::placeicons::bin_changed();
+            invalidate(self.tree);
+            self.strips.iter().for_each(|&s| invalidate(s));
+        }
+    }
+
     /// 資源回收筒裡有變化：畫面上的回收筒分頁排定重新讀取
     fn bins_changed(&mut self) {
+        self.refresh_bin_icon();
         let now = self.watch.now();
         for (_, id) in self.shown_bin_tabs() {
             self.watch.auto(id).sched.changed(now);
@@ -557,6 +569,7 @@ impl App {
                 return;
             }
         };
+        self.note_store.notes.attach(&mut listing.entries);
         // 讀取期間換了排序方式：依目前的排序排好再比較
         sorting::sort_entries(&mut listing.entries, sort_col, desc, self.settings.folders_on_top);
         let Some(tab) = self.tabs.get(&id) else { return };

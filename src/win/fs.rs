@@ -5,6 +5,8 @@ use super::sys::*;
 use super::util::*;
 use feather_core::entry::Entry;
 use feather_core::category::Category;
+use feather_core::foldersize::{Item, Lister, Step, Walk};
+pub use feather_core::foldersize::FolderSize;
 use feather_core::searchquery::Filter;
 use feather_core::{paths, sorting};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -205,7 +207,7 @@ impl Finder {
 
     fn entry(&self, dir: &Arc<str>) -> Entry {
         let a = self.attrs();
-        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None }
+        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None, note: None }
     }
 }
 
@@ -278,7 +280,7 @@ pub fn list_shares(server: &str, show_hidden: bool, sort_col: usize, desc: bool,
                 }
                 let name = unsafe { from_wide_ptr(it.shi1_netname) };
                 if !name.is_empty() {
-                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None });
+                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None });
                 }
             }
             unsafe {
@@ -904,58 +906,73 @@ pub fn disk_space(root: &str) -> Option<(u64, u64)> {
     (ok && total > 0).then_some((available, total))
 }
 
-/// 資料夾的總大小（選取一個資料夾時在狀態列顯示，見 App::folder_size_text）
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FolderSize {
-    pub bytes: u64,
-    pub files: u64,
-    pub folders: u64,
-    /// 項目太多或花太久，只算了一部分（實際的大小比 bytes 大）
-    pub partial: bool,
-}
+/// 雲端尚未同步下來的資料夾：列舉它們可能會連上雲端抓資料，不進去
+const CLOUD_FOLDER_ATTRS: u32 = FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
-/// 最多看幾個項目、花多少時間（在背景算，但很大的資料夾，例如整個磁碟，算不完也沒關係）
-pub const FOLDER_SIZE_LIMIT: u64 = 400_000;
-pub const FOLDER_SIZE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+/// 資料夾大小的走訪（見 feather_core::foldersize）用的列舉。雲端檔案用它記錄的大小，不會下載。
+pub struct DirLister;
 
-/// 算資料夾裡所有檔案的大小（含子資料夾、隱藏檔）。不跟著連結（junction、符號連結）走，避免重複計算或繞圈；
-/// 雲端檔案用它記錄的大小，不會下載。讀不到的子資料夾（沒有權限）略過。取消時回傳 None。
-pub fn folder_size(root: &str, cancel: &AtomicBool) -> Option<FolderSize> {
-    let started = std::time::Instant::now();
-    let mut total = FolderSize::default();
-    let mut seen = 0u64;
-    let mut pending = vec![root.to_string()];
-    while let Some(dir) = pending.pop() {
-        let Ok(Some(mut f)) = Finder::open(&dir) else { continue };
-        while let Next::Item = f.next() {
+impl Lister for DirLister {
+    fn list(&mut self, dir: &str, each: &mut dyn FnMut(Item) -> bool) -> bool {
+        let mut f = match Finder::open(dir) {
+            Ok(Some(f)) => f,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        loop {
+            match f.next() {
+                Next::End => return true,
+                Next::Error(_) => return false,
+                Next::Item => {}
+            }
             if f.is_dots() {
                 continue;
             }
-            seen += 1;
-            if seen.is_multiple_of(512) {
-                if cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
-                if seen >= FOLDER_SIZE_LIMIT || started.elapsed() > FOLDER_SIZE_BUDGET {
-                    total.partial = true;
-                    return Some(total);
-                }
-            }
-            if f.attrs() & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                total.folders += 1;
-                if !f.is_link() {
-                    pending.push(paths::join(&dir, &f.name()));
-                }
+            let item = if f.attrs() & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                Item::File { size: f.size() }
+            } else if f.attrs() & CLOUD_FOLDER_ATTRS != 0 {
+                Item::CloudDir
             } else {
-                total.files += 1;
-                total.bytes += f.size();
+                Item::Dir { path: (!f.is_link()).then(|| paths::join(dir, &f.name())) }
+            };
+            if !each(item) {
+                return true;
             }
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+}
+
+/// 列舉上一層時看到的屬性（有些雲端屬性只在列舉時出現）
+fn listed_attributes(path: &str) -> Option<u32> {
+    let w = wide(&paths::to_long_path(paths::trim_end_sep(path)));
+    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe { FindFirstFileExW(w.as_ptr(), FIND_EX_INFO_BASIC, &mut data, FIND_EX_SEARCH_NAME_MATCH, std::ptr::null(), 0) };
+    if handle == INVALID_HANDLE_VALUE {
         return None;
     }
-    Some(total)
+    unsafe {
+        FindClose(handle);
+    }
+    Some(data.dwFileAttributes)
+}
+
+/// 開始算一個資料夾的大小：雲端尚未同步的資料夾本身不進去
+pub fn folder_walk(root: &str) -> Walk {
+    if listed_attributes(root).is_some_and(|a| a & CLOUD_FOLDER_ATTRS != 0) {
+        Walk::unreadable()
+    } else {
+        Walk::new(root)
+    }
+}
+
+/// 一口氣算完資料夾裡所有檔案的大小（含子資料夾、隱藏檔）。不跟著連結（junction、符號連結）走，避免重複計算
+/// 或繞圈。取消時回傳 None。
+pub fn folder_size(root: &str, cancel: &AtomicBool) -> Option<FolderSize> {
+    let started = std::time::Instant::now();
+    match folder_walk(root).run(&mut DirLister, cancel, None, &mut || started.elapsed()) {
+        Step::Done(size) => Some(size),
+        Step::Yield | Step::Cancelled => None,
+    }
 }
 
 /// 資料夾樹內是否含重新解析點；找到第一個就停止。

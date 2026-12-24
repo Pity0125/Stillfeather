@@ -182,6 +182,9 @@ impl App {
         }
         self.op_busy = true;
         self.set_footer(trn!(items.len(); "正在還原 {} 個項目…", "Restoring {} item…", "Restoring {} items…", items.len()));
+        let data: Vec<String> = items.iter().map(|b| b.data.clone()).collect();
+        let changed = feather_core::foldersize::Affected::new(items.iter().flat_map(|b| [b.data.as_str(), b.original.as_str()]));
+        self.sizes_op_started(&data, changed);
         fileops::start_restore(items);
     }
 
@@ -209,6 +212,8 @@ impl App {
         self.hide_preview();
         self.op_busy = true;
         self.set_footer(trn!(items.len(); "正在永久刪除 {} 個項目…", "Deleting {} item…", "Deleting {} items…", items.len()));
+        let data: Vec<String> = items.iter().map(|b| b.data.clone()).collect();
+        self.sizes_op_started(&data, feather_core::foldersize::Affected::new(&data));
         fileops::start_purge(items, self.hwnd);
     }
 
@@ -236,6 +241,8 @@ impl App {
         self.hide_preview();
         self.op_busy = true;
         self.set_footer(tr!("正在清空資源回收筒…", "Emptying the Recycle Bin…").into());
+        let bins: Vec<String> = crate::win::fs::drives().into_iter().map(|(root, _)| paths::join(&root, "$Recycle.Bin")).collect();
+        self.sizes_op_started(&bins, feather_core::foldersize::Affected::new(&bins));
         fileops::start_empty(self.hwnd);
     }
 
@@ -277,7 +284,7 @@ impl App {
     /// 永久刪除、清空之後：磁碟空間、資料夾大小可能變了，開著資源回收筒的分頁重新讀
     fn after_bin_delete(&mut self) {
         self.op_busy = false;
-        self.folder_sizes_clear();
+        self.sizes_op_finished();
         self.refresh_drive_space(true);
         self.refresh_after_undo(&[]);
         self.update_chrome();
@@ -285,8 +292,9 @@ impl App {
 
     pub(super) fn on_restored(&mut self, report: OpReport) {
         self.op_busy = false;
-        self.folder_sizes_clear();
+        self.sizes_op_finished();
         self.refresh_drive_space(true);
+        self.notes_restored(&report.created);
         // 重新讀資源回收筒；另一欄顯示著原位置時選取還原回去的項目
         self.refresh_after_undo(&report.created);
         self.update_chrome();

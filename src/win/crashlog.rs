@@ -56,6 +56,26 @@ pub fn crumb_value(step: &'static str, value: u64) {
     trace_write(&b);
 }
 
+/// 記下步驟和一段說明（太長的截斷），並立即寫進 trace.log。
+pub fn note(step: &'static str, detail: &str) {
+    mark(step);
+    let mut b = Buf::<512>::new();
+    b.time();
+    b.put(b" [");
+    b.dec(unsafe { GetCurrentThreadId() } as u64);
+    b.put(b"] ");
+    b.put(step.as_bytes());
+    b.put(b" ");
+    // 在字元邊界截斷，記錄檔仍是合法的 UTF-8
+    let mut end = detail.len().min(360);
+    while !detail.is_char_boundary(end) {
+        end -= 1;
+    }
+    b.put(&detail.as_bytes()[..end]);
+    b.put(b"\r\n");
+    trace_write(&b);
+}
+
 fn trace_write<const N: usize>(b: &Buf<N>) {
     let h = TRACE.load(Ordering::Relaxed);
     if h == 0 || TRACE_BYTES.fetch_add(b.len, Ordering::Relaxed) > TRACE_LIMIT {

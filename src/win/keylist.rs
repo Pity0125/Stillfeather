@@ -8,10 +8,12 @@
 
 use super::app;
 use super::dialog::{self, Icon};
+use super::scrollbar::{Thin, TIMER_THIN};
 use super::sys::*;
 use super::theme;
 use super::util::*;
 use feather_core::keymap::{Cmd, Combo, Keymap, Section};
+use feather_core::scrollbar::Range;
 use std::cell::Cell;
 
 pub const CLASS: &str = "FeatherFiles.KeyList";
@@ -56,6 +58,8 @@ struct Data {
     /// 等按法時的說明（按了不能用的組合時換成原因）
     message: Option<String>,
     tracking: bool,
+    /// 右緣的細線捲軸（和主視窗同一套）
+    thin: Thin,
 }
 
 impl Data {
@@ -114,7 +118,7 @@ fn register(hinst: HINSTANCE) {
 /// 建立清單，先顯示第一個分類（字型由設定視窗擁有，這裡不刪）
 pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32, overrides: Vec<(String, Vec<String>)>) -> HWND {
     register(unsafe { GetModuleHandleW(std::ptr::null()) });
-    let mut d = Box::new(Data { id, overrides, map: Keymap::default(), lines: lines(SECTIONS[0]), fonts, percent, scroll: 0, hot: None, focus: 0, capture: None, message: None, tracking: false });
+    let mut d = Box::new(Data { id, overrides, map: Keymap::default(), lines: lines(SECTIONS[0]), fonts, percent, scroll: 0, hot: None, focus: 0, capture: None, message: None, tracking: false, thin: Thin::new() });
     d.rebuild();
     let class = wide(CLASS);
     let name = wide(tr!("快速鍵", "Keyboard shortcuts"));
@@ -123,7 +127,7 @@ pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32, ove
             0,
             class.as_ptr(),
             name.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             rect.left,
             rect.top,
             rect.width(),
@@ -136,7 +140,6 @@ pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32, ove
         if hwnd == 0 {
             return 0;
         }
-        theme::apply_explorer_theme(hwnd, app::theme().pal.dark);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(d) as isize);
         update_scroll(hwnd);
         hwnd
@@ -191,20 +194,35 @@ pub fn changed_in(hwnd: HWND, section: Section) -> usize {
     unsafe { data(hwnd).map_or(0, |d| lines(section).into_iter().filter(|c| d.overridden(*c)).count()) }
 }
 
-unsafe fn update_scroll(hwnd: HWND) {
-    let Some(d) = data(hwnd) else { return };
+/// 一列畫到哪裡為止（右邊留給細線捲軸）
+fn row_right(client: &RECT) -> i32 {
+    client.right - app::theme().s(10)
+}
+
+/// 把捲動位置限制在範圍內，回傳目前的捲動範圍
+unsafe fn clamp_scroll(hwnd: HWND, d: &mut Data) -> Range {
     let view = client_rect(hwnd).height().max(1);
     let (_, total) = d.tops();
     d.scroll = d.scroll.clamp(0, (total - view).max(0));
-    let si = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, nMin: 0, nMax: total.max(1) - 1, nPage: view as u32, nPos: d.scroll, nTrackPos: 0 };
-    SetScrollInfo(hwnd, SB_VERT, &si, 1);
+    Range { min: 0, max: total.max(1) - 1, page: view, pos: d.scroll }
 }
 
+/// 大小或內容換了：細線跟著重排，不閃出來
+unsafe fn update_scroll(hwnd: HWND) {
+    let Some(d) = data(hwnd) else { return };
+    let r = client_rect(hwnd);
+    let t = app::theme();
+    d.thin.place(r.right - t.s(2), t.s(4), r.bottom - t.s(4));
+    let range = clamp_scroll(hwnd, d);
+    d.thin.reset(hwnd, range);
+}
+
+/// 使用者捲到 `pos`
 unsafe fn scroll_to(hwnd: HWND, pos: i32) {
-    if let Some(d) = data(hwnd) {
-        d.scroll = pos;
-    }
-    update_scroll(hwnd);
+    let Some(d) = data(hwnd) else { return };
+    d.scroll = pos;
+    let range = clamp_scroll(hwnd, d);
+    d.thin.scrolled(hwnd, range);
     invalidate(hwnd);
 }
 
@@ -239,7 +257,7 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Hot> {
     let cy = y + d.scroll;
     let row = tops.iter().enumerate().rev().find(|(_, t)| **t <= cy).map(|(i, _)| i)?;
     let cmd = d.command(row)?;
-    let row_rect = RECT { left: 0, top: tops[row] - d.scroll, right: r.right, bottom: tops[row] - d.scroll + d.row_h() };
+    let row_rect = RECT { left: 0, top: tops[row] - d.scroll, right: row_right(&r), bottom: tops[row] - d.scroll + d.row_h() };
     if !row_rect.contains(x, y) {
         return None;
     }
@@ -375,11 +393,6 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 SB_PAGEDOWN => d.scroll + (view - line).max(line),
                 SB_TOP => 0,
                 SB_BOTTOM => i32::MAX / 2,
-                SB_THUMBTRACK | SB_THUMBPOSITION => {
-                    let mut si = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_TRACKPOS, nMin: 0, nMax: 0, nPage: 0, nPos: 0, nTrackPos: 0 };
-                    GetScrollInfo(hwnd, SB_VERT, &mut si);
-                    si.nTrackPos
-                }
                 _ => d.scroll,
             };
             scroll_to(hwnd, pos);
@@ -396,7 +409,13 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 track_mouse_leave(hwnd);
                 d.tracking = true;
             }
-            let h = hit(hwnd, get_x_lparam(lparam), get_y_lparam(lparam));
+            let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
+            if let Some(to) = d.thin.drag(y) {
+                scroll_to(hwnd, to);
+                return 0;
+            }
+            d.thin.hover(hwnd, Some((x, y)));
+            let h = hit(hwnd, x, y);
             let d = data(hwnd).expect("data");
             if h != d.hot {
                 d.hot = h;
@@ -407,7 +426,25 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_MOUSELEAVE => {
             d.tracking = false;
             d.hot = None;
+            d.thin.hover(hwnd, None);
             invalidate(hwnd);
+            return 0;
+        }
+        WM_LBUTTONUP => {
+            if d.thin.dragging() {
+                ReleaseCapture();
+                if let Some(d) = data(hwnd) {
+                    d.thin.release(hwnd);
+                }
+            }
+            return 0;
+        }
+        WM_CAPTURECHANGED => {
+            d.thin.release(hwnd);
+            return 0;
+        }
+        WM_TIMER if wparam == TIMER_THIN => {
+            d.thin.timer(hwnd);
             return 0;
         }
         WM_SETCURSOR => {
@@ -419,7 +456,20 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             SetFocus(hwnd);
-            match hit(hwnd, get_x_lparam(lparam), get_y_lparam(lparam)) {
+            let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
+            let Some(d) = data(hwnd) else { return 0 };
+            match d.thin.press(hwnd, x, y) {
+                Some(Some(to)) => {
+                    scroll_to(hwnd, to);
+                    return 0;
+                }
+                Some(None) => {
+                    SetCapture(hwnd);
+                    return 0;
+                }
+                None => {}
+            }
+            match hit(hwnd, x, y) {
                 Some(Hot::Reset(row)) => {
                     let d = data(hwnd).expect("data");
                     if let Some(cmd) = d.command(row) {
@@ -537,7 +587,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
             if top + h < 0 || top > rect.bottom {
                 continue;
             }
-            let row = RECT { left: 0, top, right: rect.right, bottom: top + h };
+            let row = RECT { left: 0, top, right: row_right(&rect), bottom: top + h };
             {
                 {
                     let capturing = d.capture == Some(i);
@@ -595,6 +645,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
                 }
             }
         }
+        d.thin.paint(hwnd, dc, p.muted, p.surface);
     }
     EndPaint(hwnd, &ps);
 }

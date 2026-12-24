@@ -2,11 +2,13 @@
 //!
 //! - 文字與語言：文字大小、工具列圖示大小（檔案清單上方那一排按鈕）、右鍵選單大小（各是一個下拉選單，附即時預覽）、介面語言
 //! - 主題與顏色：深淺色、預先調好的主題（每一組都有淺色與深色，選項上畫出那個主題的小預覽）、
+//!   圖示樣式（簡約：Stillfeather 自己畫的；Windows 預設：系統圖示，見 placeicons.rs）、
 //!   「自訂顏色（進階）」：勾選後才能填重點色與背景色，取代主題的顏色；兩個顏色各有「重設」，清空改回主題的顏色
 //! - 側欄圖示：要不要在側欄上方顯示圖示與名稱（關掉時資料夾樹往上補滿）、只拿掉「Stillfeather」字樣、
 //!   把圖示換成自己的圖片（用 Stillfeather 的選擇器選，在另一個程序解碼，存成設定檔旁的 `brand::FILE_NAME`；
 //!   按「儲存」才寫入），以及圖示的大小（−、＋）與位置（四個箭頭稍微移動；收進側欄放得下的範圍，見 brand::header）
-//! - 檔案瀏覽：緊湊清單、顯示副檔名、側欄寬度、雙欄模式的左欄比例、還原上次的分頁
+//! - 檔案瀏覽：緊湊清單、顯示副檔名、側欄寬度、收合側欄的圖示大小（附預覽）、雙欄模式的左欄比例、
+//!   狀態列右下角放哪幾個檢視按鈕、還原上次的分頁、起始資料夾（使用者資料夾、「本機」或自選的資料夾）
 //! - 預覽：啟用快速預覽（總開關），底下是「預覽方式」下拉選單：懸停預覽或空白鍵預覽
 //! - Windows 整合：設為預設檔案總管、攔截 Win+E（放在它下面，停用時就近說明原因）、
 //!   其他程式開啟或儲存檔案時也用 Stillfeather。這三項寫在登錄，不在設定檔（見 [`Integration`]）。
@@ -32,8 +34,13 @@ use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::brand::{self, HeaderSpec, Logo, Look};
 use feather_core::feedback::{self, Failure};
-use feather_core::settings::{color_to_hex, parse_color, Language, Settings, ThemeMode, ICON_SIZES, MENU_SIZES, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, TEXT_SIZES};
+use feather_core::paths;
+use feather_core::settings::{
+    color_to_hex, parse_color, Language, Settings, ThemeMode, ICON_SIZES, MENU_SIZES, OPTIONAL_COLUMNS, RAIL_SIZES, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, STATUS_VIEWS_MAX, TEXT_SIZES,
+};
+use feather_core::sorting;
 use feather_core::themes::{self, PRESETS};
+use feather_core::view::{self, ViewMode};
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
@@ -42,9 +49,15 @@ const CLASS: &str = "FeatherFiles.Settings";
 const SEG_SYSTEM: u16 = 10;
 const SEG_LIGHT: u16 = 11;
 const SEG_DARK: u16 = 12;
+/// 圖示樣式：「簡約」「Windows 預設」
+const ICONS_SIMPLE: u16 = 56;
+const ICONS_WINDOWS: u16 = 57;
 /// 起始資料夾：「選擇資料夾…」與「改回使用者資料夾」
 const T_START_PICK: u16 = 14;
 const T_START_RESET: u16 = 15;
+const T_START_DRIVES: u16 = 55;
+/// 狀態列的檢視按鈕：VIEW_PILL_FIRST + 0～7（順序同 feather_core::view::ALL）
+const VIEW_PILL_FIRST: u16 = 120;
 /// 介面語言的下拉選單
 const LANG_MENU: u16 = 13;
 const ACCENT_EDIT: u16 = 20;
@@ -79,6 +92,8 @@ const NAV_FIRST: u16 = 60;
 const THEME_FIRST: u16 = 70;
 const NOTE_ID: u16 = 90;
 /// 側欄圖示：顯示圖示與名稱、換成圖片、用原本的圖示
+/// 清單欄位：每一欄一個勾選方塊（依 `settings::OPTIONAL_COLUMNS` 的順序）
+const COLUMN_FIRST: u16 = 80;
 const T_BRAND: u16 = 45;
 const LOGO_PICK: u16 = 46;
 const LOGO_RESET: u16 = 47;
@@ -117,7 +132,10 @@ const P_WINDOWS: usize = 5;
 const P_ABOUT: usize = 6;
 const P_SHORTCUTS: usize = 7;
 const P_FEEDBACK: usize = 8;
-const PAGES: usize = 9;
+const P_COLUMNS: usize = 9;
+const PAGES: usize = 10;
+/// 左邊導覽由上到下的順序
+const NAV_ORDER: [usize; PAGES] = [P_TEXT, P_THEME, P_BRAND, P_BROWSE, P_COLUMNS, P_PREVIEW, P_WINDOWS, P_ABOUT, P_SHORTCUTS, P_FEEDBACK];
 /// 快速鍵的功能分類按鈕（依 keylist::SECTIONS 的順序）與命令清單
 const KEY_TAB_FIRST: u16 = 100;
 const KEY_LIST: u16 = 110;
@@ -131,6 +149,7 @@ fn page_title(page: usize) -> &'static str {
         P_THEME => tr!("主題與顏色", "Theme & colors"),
         P_BRAND => tr!("側欄圖示", "Sidebar logo"),
         P_BROWSE => tr!("檔案瀏覽", "Browsing"),
+        P_COLUMNS => tr!("清單欄位", "List columns"),
         P_PREVIEW => tr!("預覽", "Preview"),
         P_WINDOWS => tr!("Windows 整合", "Windows integration"),
         P_FEEDBACK => tr!("意見回報", "Feedback"),
@@ -144,6 +163,7 @@ fn page_glyph(page: usize) -> char {
         P_THEME => glyph::PALETTE,
         P_BRAND => glyph::PHOTO,
         P_BROWSE => glyph::FOLDER,
+        P_COLUMNS => glyph::VIEW_DETAILS,
         P_PREVIEW => glyph::PREVIEW,
         P_WINDOWS => glyph::LINK,
         P_SHORTCUTS => glyph::KEYBOARD,
@@ -156,15 +176,45 @@ fn size_label(i: usize) -> &'static str {
     [tr!("標準", "Standard"), tr!("大", "Large"), tr!("更大", "Larger"), tr!("最大", "Largest")][i.min(3)]
 }
 
-/// 三種大小，各有四個級距、一個下拉選單與一塊預覽
+/// 「清單欄位」的勾選方塊文字（和清單的欄位標題相同）
+fn column_label(column: usize) -> &'static str {
+    match column {
+        sorting::COL_SIZE => tr!("大小", "Size"),
+        sorting::COL_TYPE => tr!("類型", "Type"),
+        sorting::COL_MODIFIED => tr!("修改日期", "Date modified"),
+        sorting::COL_TAKEN => tr!("拍攝日期", "Date taken"),
+        sorting::COL_DIMENSIONS => tr!("尺寸", "Dimensions"),
+        sorting::COL_DURATION => tr!("長度", "Length"),
+        sorting::COL_NOTE => tr!("備註", "Notes"),
+        _ => tr!("所在位置", "Location"),
+    }
+}
+
+/// 狀態列檢視按鈕的選項文字（比選單上的短，一列放得下四個）
+fn view_pill_text(m: ViewMode) -> &'static str {
+    match m {
+        ViewMode::ExtraLarge => tr!("超大圖示", "Extra large"),
+        ViewMode::Large => tr!("大圖示", "Large"),
+        ViewMode::Medium => tr!("中圖示", "Medium"),
+        ViewMode::Small => tr!("小圖示", "Small"),
+        ViewMode::List => tr!("清單", "List"),
+        ViewMode::Details => tr!("詳細資料", "Details"),
+        ViewMode::Tiles => tr!("並排", "Tiles"),
+        ViewMode::Content => tr!("內容", "Content"),
+    }
+}
+
+/// 四種大小，各有四個級距、一個下拉選單與一塊預覽
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SizeKind {
     Text,
     Icon,
     Menu,
+    /// 收合側欄的圖示（在「檔案瀏覽」）
+    Rail,
 }
 
-const SIZE_KINDS: [SizeKind; 3] = [SizeKind::Text, SizeKind::Icon, SizeKind::Menu];
+const SIZE_KINDS: [SizeKind; 4] = [SizeKind::Text, SizeKind::Icon, SizeKind::Menu, SizeKind::Rail];
 
 impl SizeKind {
     fn steps(self) -> &'static [u32; 4] {
@@ -172,6 +222,7 @@ impl SizeKind {
             SizeKind::Text => &TEXT_SIZES,
             SizeKind::Icon => &ICON_SIZES,
             SizeKind::Menu => &MENU_SIZES,
+            SizeKind::Rail => &RAIL_SIZES,
         }
     }
 
@@ -180,6 +231,7 @@ impl SizeKind {
             SizeKind::Text => s.text_size,
             SizeKind::Icon => s.icon_size,
             SizeKind::Menu => s.menu_size,
+            SizeKind::Rail => s.rail_icon_size,
         }
     }
 
@@ -197,7 +249,7 @@ impl SizeKind {
 
 /// 版面的基準大小（邏輯像素，文字大小 100% 時）
 const BASE_W: i32 = 780;
-const BASE_H: i32 = 560;
+const BASE_H: i32 = 630;
 const NAV_W: i32 = 200;
 /// 底部「還原預設值、儲存、取消」那一列的高度
 const BAR_H: i32 = 68;
@@ -274,11 +326,18 @@ struct State {
     nav: [HWND; PAGES],
     /// 各分類的控制項（切換分類時顯示或隱藏）
     pages: [Vec<HWND>; PAGES],
-    size_menus: [HWND; 3],
-    /// 選到的大小（百分比）與三塊預覽的位置（依 [`SizeKind`]）
-    size_choice: std::cell::Cell<[u32; 3]>,
-    size_previews: [RECT; 3],
+    size_menus: [HWND; 4],
+    /// 選到的大小（百分比）與各塊預覽的位置（依 [`SizeKind`]）
+    size_choice: std::cell::Cell<[u32; 4]>,
+    size_previews: [RECT; 4],
+    /// 狀態列檢視按鈕的八個選項與下面的說明
+    view_pills: [HWND; 8],
+    views_note: HWND,
+    /// 清單欄位的勾選方塊（依 `OPTIONAL_COLUMNS`）
+    columns: [HWND; 8],
     segments: [HWND; 3],
+    /// 圖示樣式的兩個選項（簡約、Windows 預設）
+    icon_styles: [HWND; 2],
     /// 介面語言：下拉選單按鈕與選到的語言
     language: HWND,
     language_choice: std::cell::Cell<Language>,
@@ -297,10 +356,10 @@ struct State {
     compact: HWND,
     extensions: HWND,
     restore_tabs: HWND,
-    /// 起始資料夾：選到的值（None 是使用者資料夾）、顯示它的那一行、「改回使用者資料夾」
+    /// 起始資料夾：選到的值（None 是使用者資料夾、DRIVES_PAGE 是「本機」）、顯示它的那一行、三個選項
     start_folder: std::cell::RefCell<Option<String>>,
     start_label: HWND,
-    start_reset: HWND,
+    start_segments: [HWND; 3],
     /// 「啟用快速預覽」
     preview_on: HWND,
     /// 「預覽方式」下拉選單（按鈕上寫目前的方式）、標題與說明（跟著選的方式換）
@@ -807,6 +866,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
         P_THEME => {
             check_one(&st.segments, THEMES.iter().position(|m| *m == s.theme_mode));
             check_one(&st.tiles, Some(themes::index_of(&s.theme)));
+            check_one(&st.icon_styles, Some(s.windows_icons as usize));
             set_window_text(st.accent, s.accent_color.as_deref().unwrap_or(""));
             set_window_text(st.background, s.background_color.as_deref().unwrap_or(""));
             controls::set_checked(st.custom, s.accent_color.is_some() || s.background_color.is_some());
@@ -825,9 +885,18 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             controls::set_checked(st.extensions, s.show_extensions);
             set_window_text(st.sidebar, &s.sidebar_width.to_string());
             set_window_text(st.split, &s.split_percent.to_string());
+            for (h, mode) in st.view_pills.iter().zip(view::ALL) {
+                controls::set_checked(*h, s.status_views.contains(&mode));
+            }
+            views_note_changed(st, false);
             controls::set_checked(st.restore_tabs, s.restore_tabs);
             *st.start_folder.borrow_mut() = s.start_folder.clone();
             start_folder_changed(st);
+        }
+        P_COLUMNS => {
+            for (h, col) in st.columns.iter().zip(OPTIONAL_COLUMNS) {
+                controls::set_checked(*h, !s.hidden_columns.contains(&col));
+            }
         }
         P_PREVIEW => {
             controls::set_checked(st.preview_on, s.preview);
@@ -1047,21 +1116,52 @@ unsafe fn paint_logo_preview(hdc: HDC, st: &State) {
     }
 }
 
-/// 起始資料夾改了：寫上目前的資料夾，選的是使用者資料夾時「改回」不能按
+/// 起始資料夾改了：三個選項跟著標示，下面一行寫目前的位置
 fn start_folder_changed(st: &State) {
     let chosen = st.start_folder.borrow().clone();
-    let text = chosen.clone().unwrap_or_else(|| tr!("使用者資料夾", "Your user folder").to_string());
+    let (index, text) = match chosen.as_deref() {
+        None => (0, tr!("你的使用者資料夾", "Your user folder").to_string()),
+        Some(paths::DRIVES_PAGE) => (1, tr!("列出所有磁碟和剩餘空間", "All drives and their free space").to_string()),
+        Some(path) => (2, path.to_string()),
+    };
+    check_one(&st.start_segments, Some(index));
     set_window_text(st.start_label, &text);
-    controls::set_enabled(st.start_reset, chosen.is_some());
 }
 
-/// 「選擇資料夾…」：用 Stillfeather 的選擇器選起始資料夾。選到使用者資料夾就當作沒有指定
+/// 「其他資料夾…」：用 Stillfeather 的選擇器選起始資料夾。選到使用者資料夾就當作沒有指定
 fn pick_start_folder(dlg: HWND, st: &State) {
     let home = super::fs::profile_dir();
-    let current = st.start_folder.borrow().clone().unwrap_or_else(|| home.clone());
-    let Some(path) = super::picker::choose_folder(dlg, tr!("選擇起始資料夾", "Choose the start folder"), tr!("使用這個資料夾", "Use this folder"), &current) else { return };
-    *st.start_folder.borrow_mut() = (!feather_core::paths::same_path(&path, &home)).then_some(path);
+    let current = st.start_folder.borrow().clone().filter(|p| p != paths::DRIVES_PAGE).unwrap_or_else(|| home.clone());
+    if let Some(path) = super::picker::choose_folder(dlg, tr!("選擇起始資料夾", "Choose the start folder"), tr!("使用這個資料夾", "Use this folder"), &current) {
+        *st.start_folder.borrow_mut() = (!paths::same_path(&path, &home)).then_some(path);
+    }
+    // 取消時選項回到原本的
     start_folder_changed(st);
+}
+
+/// 勾了幾個檢視按鈕（依 view::ALL 的順序）
+fn checked_views(st: &State) -> Vec<ViewMode> {
+    st.view_pills.iter().zip(view::ALL).filter(|(h, _)| controls::is_checked(**h)).map(|(_, m)| m).collect()
+}
+
+/// 點了檢視按鈕的選項：加入或拿掉，最多 [`STATUS_VIEWS_MAX`] 個
+fn toggle_view_pill(st: &State, i: usize) {
+    let on = !controls::is_checked(st.view_pills[i]);
+    let full = on && checked_views(st).len() >= STATUS_VIEWS_MAX;
+    if !full {
+        controls::set_checked(st.view_pills[i], on);
+    }
+    views_note_changed(st, full);
+}
+
+/// 檢視按鈕的說明；已經放滿了又點一個時說明原因
+fn views_note_changed(st: &State, full: bool) {
+    let text = if full {
+        trf!("最多放 {} 個：先點掉一個再加。", "Up to {} buttons: remove one before adding another.", STATUS_VIEWS_MAX)
+    } else {
+        trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", STATUS_VIEWS_MAX)
+    };
+    set_window_text(st.views_note, &text);
 }
 
 /// 「自訂顏色（進階）」勾選時才能填重點色與背景色
@@ -1285,7 +1385,11 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.text_size = st.size(SizeKind::Text);
     s.icon_size = st.size(SizeKind::Icon);
     s.menu_size = st.size(SizeKind::Menu);
+    s.rail_icon_size = st.size(SizeKind::Rail);
+    s.status_views = checked_views(st);
+    s.hidden_columns = st.columns.iter().zip(OPTIONAL_COLUMNS).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, col)| col).collect();
     s.theme_mode = st.segments.iter().position(|h| controls::is_checked(*h)).map_or(ThemeMode::System, |i| THEMES[i]);
+    s.windows_icons = controls::is_checked(st.icon_styles[1]);
     // 沒有選任何主題（設定檔裡是更新的版本才有的主題）時保留原本的名稱
     if let Some(i) = st.tiles.iter().position(|h| controls::is_checked(*h)) {
         s.theme = PRESETS[i].id.to_string();
@@ -1383,10 +1487,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         page: P_TEXT,
         nav: [0; PAGES],
         pages: Default::default(),
-        size_menus: [0; 3],
+        size_menus: [0; 4],
         size_choice: std::cell::Cell::new(SIZE_KINDS.map(|k| k.of(current))),
-        size_previews: [RECT::default(); 3],
+        size_previews: [RECT::default(); 4],
+        view_pills: [0; 8],
+        columns: [0; 8],
+        views_note: 0,
         segments: [0; 3],
+        icon_styles: [0; 2],
         language: 0,
         language_choice: std::cell::Cell::new(current.language),
         tiles: [0; PRESETS.len()],
@@ -1403,7 +1511,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         restore_tabs: 0,
         start_folder: Default::default(),
         start_label: 0,
-        start_reset: 0,
+        start_segments: [0; 3],
         preview_on: 0,
         preview_mode: 0,
         preview_label: 0,
@@ -1444,8 +1552,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
 
     // 左邊：分類導覽
     let nav_h = k(40);
-    for page in 0..PAGES {
-        let r = RECT::new(k(12), k(16) + page as i32 * (nav_h + k(4)), k(NAV_W) - k(24), nav_h);
+    // 依導覽的順序建立（Tab 鍵的順序也一樣）
+    for (at, page) in NAV_ORDER.into_iter().enumerate() {
+        let r = RECT::new(k(12), k(16) + at as i32 * (nav_h + k(4)), k(NAV_W) - k(24), nav_h);
         st.nav[page] = button(dlg, NAV_FIRST + page as u16, Kind::Nav(page_glyph(page)), page_title(page), r, &st.fonts);
     }
 
@@ -1485,6 +1594,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             }
             h
         };
+        let toggle_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first().map(|c| c.label()));
+        let rail_note = match toggle_key {
+            Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", key),
+            None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons").to_string(),
+        };
         let rows = [
             (
                 tr!("文字大小", "Text size"),
@@ -1503,6 +1617,12 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
                 glyph::VIEW_DETAILS,
                 tr!("在檔案、資料夾、分頁與側欄按右鍵時跳出的選單", "Right-click menus for files, folders, tabs and the sidebar"),
                 line_of(MENU_SIZES[3]) + scale(14 * MENU_SIZES[3] as i32 / 100, t.dpi) + t.s(10),
+            ),
+            (
+                tr!("收合側欄圖示大小", "Collapsed icon size"),
+                glyph::SIDEBAR,
+                rail_note.as_str(),
+                scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12),
             ),
         ];
         for (i, (title, icon, text, preview_h)) in rows.into_iter().enumerate() {
@@ -1590,6 +1710,17 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let h = note(dlg, tr!("每個主題都有調好的淺色與深色，跟著上面的深淺色切換。", "Each theme has tuned light and dark colors that follow the setting above."), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
         y += note_h + k(16);
+        let h = label(dlg, tr!("圖示樣式", "Icon style"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[p].push(h);
+        for (i, (cid, text)) in [(ICONS_SIMPLE, tr!("簡約", "Minimal")), (ICONS_WINDOWS, tr!("Windows 預設", "Windows default"))].into_iter().enumerate() {
+            let h = button(dlg, cid, Kind::Segment, text, RECT::new(cx + i as i32 * (seg3 + k(6)), y, seg3, row_h), &st.fonts);
+            st.icon_styles[i] = h;
+            st.pages[p].push(h);
+        }
+        y += row_h + k(4);
+        let h = note(dlg, tr!("側欄、分頁和「本機」頁的資料夾與磁碟圖示。", "Folder and drive icons in the sidebar, tabs and This PC."), RECT::new(cx, y, ctrl_w, note_h), f_small);
+        st.pages[p].push(h);
+        y += note_h + k(14);
         let (h, mut y) = toggle(
             &mut st,
             p,
@@ -1626,6 +1757,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         y += row_h + k(4);
         let h = note(dlg, tr!("留白（或按「重設」）使用主題的顏色；格式為 #RRGGBB。", "Leave blank (or press Reset) to use the theme's color. Format: #RRGGBB"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
+        debug_assert!(y + note_h <= bar_top, "主題與顏色放不下：{} > {bar_top}", y + note_h);
     }
 
     // 側欄圖示
@@ -1724,36 +1856,89 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.extensions = h;
         let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels"), y);
         st.sidebar = h;
-        let (h, y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
+        let (h, mut y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
         st.split = h;
-        let (h, y) = toggle(&mut st, p, T_RESTORE, tr!("還原上次的分頁", "Restore last tabs"), Some(tr!("開啟 Stillfeather 時，把上次開著的分頁開回來。", "Reopen the tabs from last time when Stillfeather starts.")), x0, y);
-        st.restore_tabs = h;
-        // 起始資料夾：上面一行寫目前的資料夾，下面是按鈕與說明
-        let h = label(dlg, tr!("起始資料夾", "Start folder"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
-        st.pages[p].push(h);
-        st.start_label = static_text(dlg, "", RECT::new(cx, y, ctrl_w, row_h), f_normal, 0, SS_CENTERIMAGE | SS_PATHELLIPSIS);
-        st.pages[p].push(st.start_label);
-        let y = y + row_h + k(4);
-        let pick_w = k(tr!(132, 150));
-        let h = button(dlg, T_START_PICK, Kind::Text, tr!("選擇資料夾…", "Choose folder…"), RECT::new(cx, y, pick_w, row_h), &st.fonts);
-        st.pages[p].push(h);
-        let reset_w = k(tr!(160, 164));
-        st.start_reset = button(dlg, T_START_RESET, Kind::Text, tr!("改回使用者資料夾", "Use my user folder"), RECT::new(cx + pick_w + k(8), y, reset_w, row_h), &st.fonts);
-        st.pages[p].push(st.start_reset);
-        let y = y + row_h + k(6);
-        let text = tr!(
-            "開啟 Stillfeather（沒有要還原的分頁時）與按 Win+E 時顯示。資料夾不見了時改開使用者資料夾。",
-            "Shown when Stillfeather starts with no tabs to restore, and on Win+E. If the folder is gone, your user folder is shown instead."
-        );
-        let lines_h = unsafe {
+        let wrapped = |text: &str, w: i32| unsafe {
             let hdc = GetDC(dlg);
-            let h = theme::text_height(hdc, text, f_small, ctrl_w, DT_WORDBREAK);
+            let h = theme::text_height(hdc, text, f_small, w, DT_WORDBREAK);
             ReleaseDC(dlg, hdc);
             h
         }
         .max(note_h);
+        // 狀態列右下角的檢視按鈕：點一下加入或拿掉
+        let h = label(dlg, tr!("狀態列的檢視按鈕", "Status bar views"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[p].push(h);
+        let pill_w = (ctrl_w - k(6) * 3) / 4;
+        for (i, mode) in view::ALL.into_iter().enumerate() {
+            let r = RECT::new(cx + (i % 4) as i32 * (pill_w + k(6)), y + (i / 4) as i32 * (row_h + k(6)), pill_w, row_h);
+            st.view_pills[i] = button(dlg, VIEW_PILL_FIRST + i as u16, Kind::Segment, view_pill_text(mode), r, &st.fonts);
+            // 可以選好幾個：螢幕閱讀器當核取方塊念，不是單選
+            super::access::set_role(st.view_pills[i], super::access::ROLE_CHECKBUTTON);
+            st.pages[p].push(st.view_pills[i]);
+        }
+        y += 2 * row_h + k(6) + k(4);
+        let h = wrapped(&trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", STATUS_VIEWS_MAX), ctrl_w);
+        st.views_note = note(dlg, "", RECT::new(cx, y, ctrl_w, h + t.s(2)), f_small);
+        st.pages[p].push(st.views_note);
+        y += h + k(12);
+        let (h, y) = toggle(&mut st, p, T_RESTORE, tr!("還原上次的分頁", "Restore last tabs"), Some(tr!("開啟 Stillfeather 時，把上次開著的分頁開回來。", "Reopen the tabs from last time when Stillfeather starts.")), x0, y);
+        st.restore_tabs = h;
+        // 起始資料夾：三個選項，下面一行寫目前的位置
+        let y = y - k(4);
+        let h = label(dlg, tr!("起始資料夾", "Start folder"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[p].push(h);
+        let seg3 = (ctrl_w - k(6) * 2) / 3;
+        for (i, (cid, text)) in [(T_START_RESET, tr!("使用者資料夾", "User folder")), (T_START_DRIVES, paths::drives_page_title()), (T_START_PICK, tr!("其他資料夾…", "Other folder…"))].into_iter().enumerate() {
+            st.start_segments[i] = button(dlg, cid, Kind::Segment, text, RECT::new(cx + i as i32 * (seg3 + k(6)), y, seg3, row_h), &st.fonts);
+            st.pages[p].push(st.start_segments[i]);
+        }
+        let y = y + row_h + k(4);
+        st.start_label = static_text(dlg, "", RECT::new(cx, y, ctrl_w, note_h + t.s(2)), f_small, NOTE_ID, SS_CENTERIMAGE | SS_PATHELLIPSIS);
+        st.pages[p].push(st.start_label);
+        let y = y + note_h + k(4);
+        let text = tr!(
+            "開啟 Stillfeather（沒有要還原的分頁時）與按 Win+E 時顯示。資料夾不見了時改開使用者資料夾。",
+            "Shown when Stillfeather starts with no tabs to restore, and on Win+E. If the folder is gone, your user folder is shown instead."
+        );
+        let lines_h = wrapped(text, ctrl_w);
         let n = note(dlg, text, RECT::new(cx, y, ctrl_w, lines_h + t.s(2)), f_small);
         st.pages[p].push(n);
+        debug_assert!(y + lines_h <= bar_top, "檔案瀏覽放不下：{} > {bar_top}", y + lines_h);
+    }
+
+    // 清單欄位
+    {
+        let p = P_COLUMNS;
+        let y = top;
+        let text = tr!("詳細資料檢視要顯示哪些欄；名稱欄一定會顯示。", "Columns shown in Details view. Name is always shown.");
+        let h = note(dlg, text, RECT::new(x0, y, full_w, note_h + t.s(2)), f_small);
+        st.pages[p].push(h);
+        let mut y = y + note_h + k(14);
+        let col_w = (full_w - k(16)) / 2;
+        for (i, col) in OPTIONAL_COLUMNS.into_iter().enumerate() {
+            let x = x0 + (i % 2) as i32 * (col_w + k(16));
+            let h = button(dlg, COLUMN_FIRST + i as u16, Kind::Toggle, column_label(col), RECT::new(x, y, col_w, row_h), &st.fonts);
+            st.columns[i] = h;
+            st.pages[p].push(h);
+            if i % 2 == 1 {
+                y += row_h + k(8);
+            }
+        }
+        y += k(8);
+        let text = tr!(
+            "拍攝日期、尺寸、長度只在相片和影片資料夾顯示，所在位置只在搜尋結果顯示。寬度不夠時，放不下的欄會先收起來。欄寬可以在清單上拖欄位之間的分隔線調整。",
+            "Date taken, Dimensions and Length appear only in photo and video folders, Location only in search results. In narrow windows, columns that don't fit are left out. Drag the lines between column headers to resize them."
+        );
+        let lines_h = unsafe {
+            let hdc = GetDC(dlg);
+            let h = theme::text_height(hdc, text, f_small, full_w, DT_WORDBREAK);
+            ReleaseDC(dlg, hdc);
+            h
+        }
+        .max(note_h);
+        let n = note(dlg, text, RECT::new(x0, y, full_w, lines_h + t.s(2)), f_small);
+        st.pages[p].push(n);
+        debug_assert!(y + lines_h <= bar_top, "清單欄位放不下：{} > {bar_top}", y + lines_h);
     }
 
     // 預覽
@@ -1986,7 +2171,8 @@ unsafe fn nav_key(dlg: HWND, st: &mut State, target: HWND, vk: u32) -> bool {
         VK_UP if on_nav => -1,
         _ => return false,
     };
-    let page = (st.page as isize + delta).rem_euclid(PAGES as isize) as usize;
+    let at = NAV_ORDER.iter().position(|p| *p == st.page).unwrap_or(0) as isize;
+    let page = NAV_ORDER[(at + delta).rem_euclid(PAGES as isize) as usize];
     show_page(dlg, st, page);
     if on_nav || ctrl {
         SetFocus(st.nav[page]);
@@ -2065,6 +2251,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     paint_preview(buf.hdc, st);
                     paint_icon_preview(buf.hdc, st);
                     paint_menu_preview(buf.hdc, st);
+                    super::tree::paint_rail_sample(buf.hdc, st.size_previews[SizeKind::Rail as usize], st.size(SizeKind::Rail));
                 }
                 let line = RECT { left: 0, top: bar_top, right: rect.right, bottom: bar_top + 1 };
                 theme::fill(buf.hdc, &line, t.pal.line);
@@ -2088,12 +2275,14 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             match cid {
                 c if (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&c) => show_page(hwnd, st, (c - NAV_FIRST) as usize),
-                c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + 3).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
+                c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + 4).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
+                c if (VIEW_PILL_FIRST..VIEW_PILL_FIRST + 8).contains(&c) => toggle_view_pill(st, (c - VIEW_PILL_FIRST) as usize),
                 SEG_SYSTEM | SEG_LIGHT | SEG_DARK => {
                     check_one(&st.segments, Some((cid - SEG_SYSTEM) as usize));
                     refresh_swatches(st);
                 }
                 c if (THEME_FIRST..THEME_FIRST + PRESETS.len() as u16).contains(&c) => check_one(&st.tiles, Some((c - THEME_FIRST) as usize)),
+                ICONS_SIMPLE | ICONS_WINDOWS => check_one(&st.icon_styles, Some((cid - ICONS_SIMPLE) as usize)),
                 T_CUSTOM => custom_changed(st),
                 T_BRAND | T_BRAND_NAME => brand_changed(st),
                 LOGO_SMALLER | LOGO_BIGGER | LOGO_LEFT | LOGO_RIGHT | LOGO_UP | LOGO_DOWN | LOGO_FIT_RESET => adjust_logo(st, cid),
@@ -2106,8 +2295,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 T_PREVIEW => preview_changed(st),
                 T_START_PICK => pick_start_folder(hwnd, st),
-                T_START_RESET => {
-                    *st.start_folder.borrow_mut() = None;
+                T_START_RESET | T_START_DRIVES => {
+                    *st.start_folder.borrow_mut() = (cid == T_START_DRIVES).then(|| paths::DRIVES_PAGE.to_string());
                     start_folder_changed(st);
                 }
                 // 快速鍵清單改了：分類按鈕上的「•」跟著更新
@@ -2161,7 +2350,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, LANG_MENU | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_RESTORE | T_START_PICK | T_START_RESET | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB)
+                || matches!(cid, LANG_MENU | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_RESTORE | T_START_PICK | T_START_RESET | T_START_DRIVES | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16
                 || (edit_box && code != EN_CHANGE);

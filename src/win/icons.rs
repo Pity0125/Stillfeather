@@ -308,8 +308,7 @@ unsafe fn system_icon(index: i32, source: i32) -> Option<(Vec<u32>, i32, i32)> {
     pixels
 }
 
-/// 依副檔名取得邊長 `px` 的圖示。256 像素版本若只是角落的小圖（舊式圖示），改把 48 像素版本置中，
-/// 和檔案總管一樣，不把小圖放大到模糊。
+/// 依副檔名取得邊長 `px` 的圖示（大小的處理見 [`sized_system_icon`]）
 unsafe fn big_icon(ext: &str, is_dir: bool, px: i32) -> HICON {
     let name = if is_dir {
         "folder".to_string()
@@ -324,13 +323,20 @@ unsafe fn big_icon(ext: &str, is_dir: bool, px: i32) -> HICON {
     if SHGetFileInfoW(w.as_ptr(), attrs, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES) == 0 {
         return 0;
     }
-    let source = view::source_px(px);
-    let Some((pixels, sw, sh)) = system_icon(info.iIcon, source) else { return 0 };
+    sized_system_icon(info.iIcon, px)
+}
+
+/// 系統影像清單裡第 `index` 個圖示做成邊長 `px` 的圖示，做不出來是 0；呼叫端負責 DestroyIcon。
+/// 256 像素版本若只是角落的小圖（舊式圖示），改把 48 像素版本置中，和檔案總管一樣，不把小圖放大到模糊。
+pub(super) unsafe fn sized_system_icon(index: i32, px: i32) -> HICON {
+    // 剛好是小圖示的大小就用系統的小圖示（本來就照這個大小畫的，不必縮放）
+    let source = if px == GetSystemMetrics(SM_CXSMICON) { 16 } else { view::source_px(px) };
+    let Some((pixels, sw, sh)) = system_icon(index, source) else { return 0 };
     let size = sw.min(sh) as usize;
     let square: Vec<u32> = if sw == sh { pixels } else { (0..size * size).map(|i| pixels[(i / size) * sw as usize + i % size]).collect() };
     let pm = premultiply(&square);
     let out = if size >= 128 && view::is_small_in_big(&pm, size) {
-        match system_icon(info.iIcon, 48) {
+        match system_icon(index, 48) {
             Some((small, w48, h48)) if w48 == h48 => view::center_into(&premultiply(&small), w48 as usize, px as usize),
             _ => view::center_into(&pm, size, px as usize),
         }

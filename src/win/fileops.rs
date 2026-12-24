@@ -248,7 +248,7 @@ pub fn start_undo(action: Action, owner: HWND) {
         let report = match action {
             Action::Move { items, .. } => undo_moves(&items, owner),
             Action::Recycle { items, since, until } => undo_recycle(&items, since, until),
-            Action::Rename { .. } | Action::Renames { .. } | Action::NewFolder { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true, created: vec![] },
+            Action::Rename { .. } | Action::Renames { .. } | Action::NewFolder { .. } | Action::Created { .. } => OpReport { kind: OpKind::Move, completed: 0, skipped: 0, errors: vec![], cancelled: false, undo: true, created: vec![] },
         };
         unsafe {
             CoUninitialize();
@@ -574,6 +574,18 @@ pub fn create_new_folder(dir: &str) -> Result<String, String> {
         }
     }
     Err(tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.").into())
+}
+
+/// 資料夾裡什麼都沒有（讀不到時當成有東西）
+pub fn dir_is_empty(path: &str) -> bool {
+    std::fs::read_dir(paths::to_long_path(path)).is_ok_and(|mut d| d.next().is_none())
+}
+
+/// 直接刪掉剛新增的項目（不進資源回收筒）。資料夾只刪空的。
+pub fn delete_new(path: &str, is_dir: bool) -> Result<(), String> {
+    let p = paths::to_long_path(path);
+    let done = if is_dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) };
+    done.map_err(|e| e.raw_os_error().map_or_else(|| e.to_string(), |c| error_text(c as u32)))
 }
 
 /// 刪掉空的資料夾（裡面還有東西就留著，回傳 false）

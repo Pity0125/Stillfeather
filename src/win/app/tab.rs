@@ -48,6 +48,10 @@ pub(in crate::win) const HISTORY_SELECT_MAX: usize = 5000;
 pub(in crate::win) struct Tab {
     pub path: String,
     pub requested: String,
+    /// 顯示的是「本機」磁碟頁（不是資料夾：`path` 是空的，紀錄裡用 `paths::DRIVES_PAGE` 代替）
+    pub drives: bool,
+    /// 「本機」頁選取的磁碟
+    pub drive_cursor: Option<String>,
     pub back: Vec<String>,
     pub forward: Vec<String>,
     /// 目前資料夾（或搜尋結果）的全部項目
@@ -125,6 +129,8 @@ impl Tab {
         Tab {
             path: String::new(),
             requested: String::new(),
+            drives: false,
+            drive_cursor: None,
             back: Vec::new(),
             forward: Vec::new(),
             entries: Vec::new(),
@@ -206,7 +212,9 @@ impl Tab {
     }
 
     pub fn display_path(&self) -> String {
-        if self.path.is_empty() {
+        if self.drives {
+            paths::DRIVES_PAGE.into()
+        } else if self.path.is_empty() {
             self.requested.clone()
         } else {
             self.path.clone()

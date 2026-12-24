@@ -196,6 +196,18 @@ impl<K: Eq + Hash + Clone, V> Cache<K, V> {
         self.map.contains_key(key)
     }
 
+    /// 全部的項目（不改變使用順序）
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.map.iter_mut().map(|(k, (v, _, _))| (k, v))
+    }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        self.map.remove(key).map(|(v, bytes, _)| {
+            self.bytes -= bytes;
+            v
+        })
+    }
+
     /// 取用並標示為最近用過
     pub fn get(&mut self, key: &K) -> Option<&V> {
         self.tick += 1;
@@ -263,7 +275,7 @@ mod tests {
     use std::sync::Arc;
 
     fn entry(name: &str, is_dir: bool) -> Entry {
-        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, is_link: false, hidden: false, media: None }
+        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, is_link: false, hidden: false, media: None, note: None }
     }
 
     #[test]

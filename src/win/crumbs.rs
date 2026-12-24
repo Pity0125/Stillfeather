@@ -132,8 +132,11 @@ fn layout(hwnd: HWND, segments: &[(String, String)], hdc: HDC) -> Layout {
         let right = (x + w).min(r.right - sep_w).max(x);
         out.items.push((i, RECT { left: x, top: 0, right, bottom: r.bottom }));
         x = right;
-        out.arrows.push((i, RECT { left: x, top: 0, right: x + sep_w, bottom: r.bottom }));
-        x += sep_w;
+        // 「本機」頁沒有子資料夾選單
+        if segments[i].1 != feather_core::paths::DRIVES_PAGE {
+            out.arrows.push((i, RECT { left: x, top: 0, right: x + sep_w, bottom: r.bottom }));
+            x += sep_w;
+        }
     }
     out
 }

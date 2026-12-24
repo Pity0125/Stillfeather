@@ -19,6 +19,8 @@ pub struct Entry {
     pub hidden: bool,
     /// 圖片、影片與音樂的屬性（拍攝日期、尺寸、長度）：在背景讀到後才補上；讀過但沒有資料時各欄是 0（見 media.rs）
     pub media: Option<Arc<Media>>,
+    /// 使用者寫的備註（見 notes.rs）；清單讀好後才掛上
+    pub note: Option<Arc<str>>,
 }
 
 impl Entry {
@@ -73,7 +75,7 @@ impl Entry {
 
 #[cfg(test)]
 pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entry {
-    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None }
+    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None, note: None }
 }
 
 #[cfg(test)]

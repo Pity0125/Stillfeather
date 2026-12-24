@@ -20,6 +20,7 @@
 
 use super::anim;
 use super::app;
+use super::placeicons;
 use super::sys::*;
 use super::theme::{self, glyph, Buffered};
 use super::util::*;
@@ -63,11 +64,32 @@ impl Action {
     }
 }
 
+/// 分頁標題前面的圖示
+#[derive(Clone)]
+pub struct TabIcon {
+    pub glyph: char,
+    /// Windows 樣式時的系統圖示（簡約樣式是 None；取不到時畫 `glyph`）
+    pub system: Option<placeicons::Source>,
+}
+
+/// 畫分頁標題前面的圖示：`area` 是圖示那一格（靠左）
+unsafe fn draw_tab_icon(dc: HDC, icon: Option<&TabIcon>, area: &RECT, color: COLORREF) {
+    let t = app::theme();
+    if let Some(source) = icon.and_then(|i| i.system.as_ref()) {
+        let px = t.st(16);
+        if placeicons::draw(dc, &RECT { right: area.left + px, ..*area }, source, px) {
+            return;
+        }
+    }
+    let glyph = icon.map_or(glyph::FOLDER, |i| i.glyph);
+    theme::draw_text(dc, &glyph.to_string(), area, t.fonts.body_icon_small, color, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
 /// 分頁列需要的資料（由 app 提供）。
 pub struct Model {
     pub titles: Vec<String>,
     /// 標題前面的圖示（資料夾、搜尋結果）
-    pub icons: Vec<char>,
+    pub icons: Vec<TabIcon>,
     pub selected: usize,
     /// 選取的分頁的外框顏色：和下面清單卡片的外框相同（雙欄時作用中的一欄是重點色）
     pub outline: COLORREF,
@@ -115,10 +137,12 @@ static DRAGGING: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize
 static PEER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// 拖曳卡片的視窗（第一次用到時建立，之後只是顯示、隱藏）
 static GHOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// 拖曳卡片的細框要自己畫（Windows 10 沒有圓角外框）
+static GHOST_FRAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 拖曳卡片上的內容：圖示、分頁名稱、放開會怎樣
 struct GhostText {
-    icon: char,
+    icon: Option<TabIcon>,
     title: String,
     hint: String,
 }
@@ -144,7 +168,7 @@ pub fn register(hinst: HINSTANCE) {
 // ---------------------------------------------------------------- 拖曳卡片
 
 /// 在游標右下方顯示拖曳卡片（不擋住游標下的視窗：滑鼠穿透，而且不在熱點上）
-fn show_ghost(screen: POINT, icon: char, title: &str, hint: &str) {
+fn show_ghost(screen: POINT, icon: Option<TabIcon>, title: &str, hint: &str) {
     let t = app::theme();
     unsafe {
         let mut hwnd = GHOST.load(std::sync::atomic::Ordering::Relaxed);
@@ -172,12 +196,13 @@ fn show_ghost(screen: POINT, icon: char, title: &str, hint: &str) {
             let off: BOOL = 1;
             DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const BOOL as *const std::ffi::c_void, 4);
             let round: u32 = 2; // DWMWCP_ROUND
-            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const u32 as *const std::ffi::c_void, 4);
+            let rounded = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const u32 as *const std::ffi::c_void, 4) >= 0;
+            GHOST_FRAMED.store(!rounded, std::sync::atomic::Ordering::Relaxed);
             GHOST.store(hwnd, std::sync::atomic::Ordering::Relaxed);
         }
         let changed = GHOST_TEXT.with(|g| {
             let mut g = g.borrow_mut();
-            let same = g.as_ref().is_some_and(|x| x.icon == icon && x.title == title && x.hint == hint);
+            let same = g.as_ref().is_some_and(|x| x.icon.as_ref().map(|i| (i.glyph, &i.system)) == icon.as_ref().map(|i| (i.glyph, &i.system)) && x.title == title && x.hint == hint);
             if !same {
                 *g = Some(GhostText { icon, title: title.to_string(), hint: hint.to_string() });
             }
@@ -237,16 +262,19 @@ unsafe extern "system" fn ghost_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 let p = &t.pal;
                 theme::fill(dc, &rect, p.surface);
                 GHOST_TEXT.with(|g| {
-                    let Some(g) = g.borrow().as_ref().map(|g| (g.icon, g.title.clone(), g.hint.clone())) else { return };
+                    let Some(g) = g.borrow().as_ref().map(|g| (g.icon.clone(), g.title.clone(), g.hint.clone())) else { return };
                     let pad = t.s(12);
                     let line = RECT { left: pad, top: pad - t.s(1), right: rect.right - pad, bottom: pad - t.s(1) + t.fonts.body_height };
                     let ir = RECT { right: pad + icon_width(), ..line };
-                    theme::draw_text(dc, &g.0.to_string(), &ir, t.fonts.body_icon_small, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    draw_tab_icon(dc, g.0.as_ref(), &ir, p.accent);
                     let tr = RECT { left: ir.right, ..line };
                     theme::draw_text(dc, &g.1, &tr, t.fonts.body, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                     let hr = RECT { left: pad, top: line.bottom + t.s(3), right: rect.right - pad, bottom: rect.bottom - pad + t.s(2) };
                     theme::draw_text(dc, &g.2, &hr, t.fonts.body_small, p.muted, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 });
+                if GHOST_FRAMED.load(std::sync::atomic::Ordering::Relaxed) {
+                    theme::round_rect(dc, &rect, 0, None, Some(theme::blend(p.ink, p.surface, 0.14)));
+                }
             }
             EndPaint(hwnd, &ps);
             0
@@ -411,50 +439,11 @@ unsafe fn invalidate_card_edge(hwnd: HWND) {
 }
 
 /// Chrome 那樣的分頁形狀：上緣兩個圓角，底下兩側往外彎成喇叭口，底邊開著（接到下面的卡片）。
-/// 先以 `fill` 填滿，再沿著外形描 `outline`（底邊不描）。
-unsafe fn tab_shape(dc: HDC, x0: i32, x1: i32, top: i32, bottom: i32, fill: COLORREF, outline: Option<COLORREF>) {
+/// 以 `fill` 填滿，沿著外形描 `outline`（底邊不描）。
+fn tab_shape(dc: HDC, x0: i32, x1: i32, top: i32, bottom: i32, fill: COLORREF, outline: Option<COLORREF>) {
     let s = shape();
-    let (rc, rf) = (s.corner as f32, s.flare as f32);
-    // 四分之一圓的貝茲控制點比例
-    const K: f32 = 0.5523;
-    let p = |x: f32, y: f32| POINT { x: x.round() as i32, y: y.round() as i32 };
-    let (x0f, x1f, tf, bf) = (x0 as f32, x1 as f32, top as f32, bottom as f32);
-    let trace = |closed: bool| {
-        BeginPath(dc);
-        MoveToEx(dc, x0 - s.flare, bottom, std::ptr::null_mut());
-        // 左下喇叭口：圓心在 (x0 - rf, bottom - rf)，從圓的底端彎到右端
-        let left_flare = [p(x0f - rf + K * rf, bf), p(x0f, bf - rf + K * rf), p(x0f, bf - rf)];
-        PolyBezierTo(dc, left_flare.as_ptr(), 3);
-        LineTo(dc, x0, top + s.corner);
-        let top_left = [p(x0f, tf + rc - K * rc), p(x0f + rc - K * rc, tf), p(x0f + rc, tf)];
-        PolyBezierTo(dc, top_left.as_ptr(), 3);
-        LineTo(dc, x1 - s.corner, top);
-        let top_right = [p(x1f - rc + K * rc, tf), p(x1f, tf + rc - K * rc), p(x1f, tf + rc)];
-        PolyBezierTo(dc, top_right.as_ptr(), 3);
-        LineTo(dc, x1, bottom - s.flare);
-        let right_flare = [p(x1f, bf - rf + K * rf), p(x1f + rf - K * rf, bf), p(x1f + rf, bf)];
-        PolyBezierTo(dc, right_flare.as_ptr(), 3);
-        if closed {
-            // 底邊往下多一點，填滿到分頁列的最下面一列
-            LineTo(dc, x1 + s.flare, bottom + 1);
-            LineTo(dc, x0 - s.flare, bottom + 1);
-            CloseFigure(dc);
-        }
-        EndPath(dc);
-    };
-    let old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, fill);
-    trace(true);
-    FillPath(dc);
-    if let Some(c) = outline {
-        SelectObject(dc, GetStockObject(DC_PEN));
-        SetDCPenColor(dc, c);
-        trace(false);
-        StrokePath(dc);
-    }
-    SelectObject(dc, old_brush);
-    SelectObject(dc, old_pen);
+    let body = RECT { left: x0, top, right: x1, bottom };
+    super::smooth::tab(dc, &body, s.corner, s.flare, fill, outline);
 }
 
 fn hit_test(l: &Layout, x: i32, y: i32) -> Hit {
@@ -788,7 +777,7 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     } else {
                         let model = app::tab_model(d.side);
                         let title = model.titles.get(g.index).map(String::as_str).unwrap_or("");
-                        let icon = model.icons.get(g.index).copied().unwrap_or(glyph::FOLDER);
+                        let icon = model.icons.get(g.index).cloned();
                         let hint = if peer.is_some() {
                             tr!("放開：移到這個視窗", "Release to move it to this window")
                         } else if outside && app::sole_tab() {
@@ -983,8 +972,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
             let content = RECT { top: sh.top, bottom, ..*tab };
             let ink = if selected || dropping { p.ink } else { anim::mix(p.muted, p.ink, hv) };
             let ir = RECT { left: tab.left + t.st(12), right: tab.left + t.st(12) + icon_width(), ..content };
-            let icon = model.icons.get(*i).copied().unwrap_or(glyph::FOLDER);
-            theme::draw_text(dc, &icon.to_string(), &ir, t.fonts.body_icon_small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            draw_tab_icon(dc, model.icons.get(*i), &ir, ink);
             let text_right = if show_close { close.left - t.s(2) } else { tab.right - t.s(10) };
             let tr = RECT { left: ir.right, right: text_right, ..content };
             theme::draw_text(dc, title, &tr, t.fonts.body, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

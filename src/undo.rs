@@ -1,4 +1,4 @@
-//! 復原（Ctrl+Z）：記錄重新命名、移動與刪除到資源回收筒，並提供從資源回收筒找回項目所需的解析。
+//! 復原（Ctrl+Z）：記錄重新命名、移動、刪除到資源回收筒與剛新增的項目，並提供從資源回收筒找回項目所需的解析。
 //!
 //! 刪除到資源回收筒時，Windows 會在該磁碟的 `$Recycle.Bin\<使用者 SID>` 放兩個檔案：
 //! `$Rxxxxxx.ext` 是項目本身，`$Ixxxxxx.ext` 記錄原本的完整路徑與刪除時間。
@@ -25,6 +25,9 @@ pub enum Action {
     /// 移到新資料夾：在 `dir` 建了 `folder`（完整路徑；建好後馬上改了名就跟著換，見 `History::renamed`），
     /// 把 `names` 從 `dir` 搬進去。按一次 Ctrl+Z 全部搬回 `dir`，資料夾空了就刪掉
     NewFolder { dir: String, folder: String, names: Vec<String> },
+    /// 剛新增的資料夾或檔案（「新增資料夾」、Windows 的「新增 ▸」）：復原就是刪掉它。`stamp` 是建好時的
+    /// 大小與修改時間，判斷之後有沒有動過；`naming`：還在第一次取名，改好的名字記在同一筆（見 `History::renamed`）
+    Created { path: String, is_dir: bool, stamp: Stamp, naming: bool },
 }
 
 impl Action {
@@ -39,6 +42,8 @@ impl Action {
             Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion").to_string(),
             Action::Recycle { items, .. } => trf!("刪除 {} 個項目", "deletion of {} items", items.len()),
             Action::NewFolder { .. } => tr!("移到新資料夾", "move to a new folder").to_string(),
+            Action::Created { is_dir: true, .. } => tr!("新增資料夾", "new folder").to_string(),
+            Action::Created { .. } => tr!("新增檔案", "new file").to_string(),
         }
     }
 }
@@ -52,7 +57,7 @@ pub struct History {
 impl History {
     pub fn push(&mut self, action: Action) {
         let empty = match &action {
-            Action::Rename { .. } => false,
+            Action::Rename { .. } | Action::Created { .. } => false,
             Action::Renames { items } | Action::Move { items, .. } => items.is_empty(),
             Action::Recycle { items, .. } => items.is_empty(),
             Action::NewFolder { names, .. } => names.is_empty(),
@@ -67,15 +72,45 @@ impl History {
         }
     }
 
-    /// 剛「移到新資料夾」又把那個資料夾改了名（建好後直接進入改名）：記在同一筆裡，按一次 Ctrl+Z 就全部復原。
-    /// 是的話回傳 true（不必另外記一筆重新命名）。
+    /// 剛「移到新資料夾」又把那個資料夾改了名（建好後直接進入改名），或剛新增的項目第一次取名：記在同一筆裡，
+    /// 按一次 Ctrl+Z 就全部復原。是的話回傳 true（不必另外記一筆重新命名）。
     pub fn renamed(&mut self, from: &str, to: &str) -> bool {
         match self.items.last_mut() {
             Some(Action::NewFolder { folder, .. }) if paths::eq_ignore_case(folder, from) => {
                 *folder = to.to_string();
                 true
             }
+            Some(Action::Created { path, naming, .. }) if *naming && paths::eq_ignore_case(path, from) => {
+                *path = to.to_string();
+                *naming = false;
+                true
+            }
             _ => false,
+        }
+    }
+
+    /// 剛新增了 `path`。`naming`：接著讓使用者取名。Windows 可能通知兩次（先選取、再改名），同一個只記一筆。
+    pub fn created(&mut self, path: &str, is_dir: bool, stamp: Stamp, naming: bool) {
+        if let Some(Action::Created { path: last, naming: n, .. }) = self.items.last_mut() {
+            if paths::eq_ignore_case(last, path) {
+                *n |= naming;
+                return;
+            }
+        }
+        self.push(Action::Created { path: path.to_string(), is_dir, stamp, naming });
+    }
+
+    /// 最後一筆是剛新增的 `path`，而且還在第一次取名
+    pub fn is_naming(&self, path: &str) -> bool {
+        matches!(self.items.last(), Some(Action::Created { path: p, naming: true, .. }) if paths::eq_ignore_case(p, path))
+    }
+
+    /// 第一次取名結束了（沒有改名就離開改名框）：之後再改名另外記一筆
+    pub fn naming_done(&mut self, path: &str) {
+        if let Some(Action::Created { path: p, naming, .. }) = self.items.last_mut() {
+            if paths::eq_ignore_case(p, path) {
+                *naming = false;
+            }
         }
     }
 
@@ -95,6 +130,32 @@ impl History {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+}
+
+/// 剛新增的項目現在的狀態
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreatedState {
+    /// 不在原處了（或同一個位置換成另一種項目）
+    Gone,
+    /// 動過了：資料夾裡有東西，或檔案的內容改過
+    Changed,
+    /// 和剛建好時一樣，可以直接刪掉
+    Untouched,
+}
+
+/// `now`：現在的（是不是資料夾, 大小與修改時間），不存在是 None；`empty`：資料夾裡什麼都沒有。
+pub fn created_state(is_dir: bool, stamp: Stamp, now: Option<(bool, Stamp)>, empty: bool) -> CreatedState {
+    match now {
+        Some((dir, now)) if dir == is_dir => {
+            let untouched = if is_dir { empty } else { now == stamp };
+            if untouched {
+                CreatedState::Untouched
+            } else {
+                CreatedState::Changed
+            }
+        }
+        _ => CreatedState::Gone,
     }
 }
 
@@ -360,6 +421,46 @@ mod tests {
         let now = filetime_now();
         assert!(now > 132_223_104_000_000_000);
         assert!(now < 195_000_000_000_000_000);
+    }
+
+    #[test]
+    fn created_items_and_their_first_name() {
+        let stamp = Stamp { size: 0, modified: 5 };
+        let mut h = History::default();
+        // 「新增 ▸」：Windows 先要求選取、再要求改名，只記一筆
+        h.created("C:\\a\\新增文字文件.txt", false, stamp, false);
+        h.created("C:\\A\\新增文字文件.TXT", false, Stamp { size: 9, modified: 9 }, true);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.last().unwrap().label(), "新增檔案");
+        assert!(h.is_naming("c:\\a\\新增文字文件.txt"));
+        // 第一次取名算同一筆
+        assert!(h.renamed("C:\\a\\新增文字文件.txt", "C:\\a\\筆記.txt"));
+        assert_eq!(h.last(), Some(&Action::Created { path: "C:\\a\\筆記.txt".into(), is_dir: false, stamp, naming: false }));
+        // 之後按 F2 再改名：另外一筆
+        assert!(!h.renamed("C:\\a\\筆記.txt", "C:\\a\\筆記2.txt"));
+        // 沒改名就離開改名框，之後的改名也是另外一筆
+        h.created("C:\\a\\新增資料夾", true, Stamp::default(), true);
+        h.naming_done("C:\\a\\新增資料夾");
+        assert!(!h.is_naming("C:\\a\\新增資料夾"));
+        assert!(!h.renamed("C:\\a\\新增資料夾", "C:\\a\\x"));
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.last().unwrap().label(), "新增資料夾");
+    }
+
+    #[test]
+    fn created_item_state() {
+        let stamp = Stamp { size: 0, modified: 5 };
+        // 資料夾：空的才算沒動過（修改時間不管）
+        assert_eq!(created_state(true, stamp, Some((true, Stamp { size: 0, modified: 99 })), true), CreatedState::Untouched);
+        assert_eq!(created_state(true, stamp, Some((true, stamp)), false), CreatedState::Changed);
+        // 檔案：大小和修改時間都一樣
+        assert_eq!(created_state(false, stamp, Some((false, stamp)), false), CreatedState::Untouched);
+        assert_eq!(created_state(false, stamp, Some((false, Stamp { size: 1, modified: 5 })), false), CreatedState::Changed);
+        assert_eq!(created_state(false, stamp, Some((false, Stamp { size: 0, modified: 6 })), false), CreatedState::Changed);
+        // 不在了，或同一個名字換成另一種項目
+        assert_eq!(created_state(false, stamp, None, false), CreatedState::Gone);
+        assert_eq!(created_state(false, stamp, Some((true, stamp)), false), CreatedState::Gone);
+        assert_eq!(created_state(true, stamp, Some((false, stamp)), false), CreatedState::Gone);
     }
 
     #[test]

@@ -126,6 +126,7 @@ pub fn list(cancel: &AtomicBool) -> (Vec<Entry>, Vec<BinItem>, bool) {
                     is_link: false,
                     hidden: false,
                     media: None,
+                    note: None,
                 });
                 items.push(BinItem { original: info.original, info: f.path().to_string_lossy().into_owned(), data });
             }

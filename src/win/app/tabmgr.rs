@@ -252,6 +252,7 @@ impl App {
                 }
             }
             DualChange::Hidden => {
+                self.sizes_drop(Side::Right);
                 self.relayout();
             }
         }

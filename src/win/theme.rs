@@ -255,6 +255,12 @@ fn create_font(face: &str, points: i32, weight: i32, dpi: u32) -> HFONT {
     create_font_scaled(face, points, 100, weight, dpi)
 }
 
+/// 高 `px` 像素的圖示字型（收合側欄的圖示照設定放大）
+pub fn icon_font_px(face: &str, px: i32) -> HFONT {
+    let f = wide(face);
+    unsafe { CreateFontW(-px, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, f.as_ptr()) }
+}
+
 /// `points` 點放大 `percent`%（文字大小設定）
 fn create_font_scaled(face: &str, points: i32, percent: u32, weight: i32, dpi: u32) -> HFONT {
     let f = wide(face);
@@ -404,12 +410,14 @@ pub struct Theme {
     pub icon_size: u32,
     /// 右鍵選單的大小（百分比，見 popup.rs）
     pub menu_size: u32,
+    /// 位置圖示用 Windows 的（見 placeicons.rs）
+    pub windows_icons: bool,
 }
 
 impl Theme {
     pub fn new(settings: &Settings, dpi: u32) -> Theme {
         let pal = Palette::from_settings(settings);
-        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size, settings.icon_size), pal, dpi, text_size: settings.text_size, icon_size: settings.icon_size, menu_size: settings.menu_size }
+        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size, settings.icon_size), pal, dpi, text_size: settings.text_size, icon_size: settings.icon_size, menu_size: settings.menu_size, windows_icons: settings.windows_icons }
     }
 
     pub fn set_palette(&mut self, settings: &Settings) {
@@ -530,7 +538,7 @@ pub fn style_caption(hwnd: HWND, pal: &Palette, caption: COLORREF) {
 /// 讓清單、樹狀圖與捲軸採用檔案總管樣式（深色時使用系統的深色檔案總管樣式）。
 pub fn apply_explorer_theme(hwnd: HWND, dark: bool) {
     unsafe {
-        allow_dark_mode_for_window(hwnd, dark);
+        allow_dark_window(hwnd, dark);
         let name = wide(if dark { "DarkMode_Explorer" } else { "Explorer" });
         SetWindowTheme(hwnd, name.as_ptr(), std::ptr::null());
     }
@@ -538,7 +546,7 @@ pub fn apply_explorer_theme(hwnd: HWND, dark: bool) {
 
 pub fn apply_header_theme(hwnd: HWND, dark: bool) {
     unsafe {
-        allow_dark_mode_for_window(hwnd, dark);
+        allow_dark_window(hwnd, dark);
         let name = wide(if dark { "DarkMode_ItemsView" } else { "ItemsView" });
         SetWindowTheme(hwnd, name.as_ptr(), std::ptr::null());
     }
@@ -546,8 +554,17 @@ pub fn apply_header_theme(hwnd: HWND, dark: bool) {
 
 /// 右鍵選單等系統元件的深淺色（2 = ForceDark，3 = ForceLight）。
 pub fn apply_app_mode(dark: bool) {
+    if !feather_core::winver::has_dark_mode_api(windows_build()) {
+        return;
+    }
     unsafe {
         set_preferred_app_mode(if dark { 2 } else { 3 });
+    }
+}
+
+unsafe fn allow_dark_window(hwnd: HWND, dark: bool) {
+    if feather_core::winver::has_dark_mode_api(windows_build()) {
+        allow_dark_mode_for_window(hwnd, dark);
     }
 }
 
@@ -580,22 +597,9 @@ pub fn wash(hdc: HDC, r: &RECT, color: COLORREF, alpha: u8) {
     }
 }
 
+/// 圓角矩形（`radius` 是角落橢圓的寬高，同 GDI `RoundRect`）。圓角有反鋸齒，見 `smooth`
 pub fn round_rect(hdc: HDC, r: &RECT, radius: i32, fill_color: Option<COLORREF>, border: Option<COLORREF>) {
-    unsafe {
-        let old_brush = SelectObject(hdc, if fill_color.is_some() { GetStockObject(DC_BRUSH) } else { GetStockObject(NULL_BRUSH) });
-        let old_pen = SelectObject(hdc, if border.is_some() { GetStockObject(DC_PEN) } else { GetStockObject(NULL_PEN) });
-        if let Some(c) = fill_color {
-            SetDCBrushColor(hdc, c);
-        }
-        if let Some(c) = border {
-            SetDCPenColor(hdc, c);
-        }
-        // NULL_PEN 時 RoundRect 會少畫一個像素，補回來。
-        let extra = if border.is_some() { 0 } else { 1 };
-        RoundRect(hdc, r.left, r.top, r.right + extra, r.bottom + extra, radius, radius);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-    }
+    super::smooth::round_rect(hdc, r, radius, fill_color, border);
 }
 
 /// 浮起的圓角卡片：底下先畫兩層很淡的偏移陰影（GDI 沒有模糊，以色階近似）。
@@ -622,6 +626,11 @@ pub fn draw_text(hdc: HDC, text: &str, r: &RECT, font: HFONT, color: COLORREF, f
         return;
     }
     let w: Vec<u16> = text.encode_utf16().collect();
+    // 圖示字不直接畫：ClearType 在筆畫邊緣留下的紅藍色看起來像毛邊
+    if feather_core::smooth::is_icon_glyph(text) {
+        super::smooth::glyph(hdc, &w, r, font, color, format | DT_NOPREFIX);
+        return;
+    }
     let mut rc = *r;
     unsafe {
         let old = SelectObject(hdc, font);
@@ -719,6 +728,8 @@ pub mod glyph {
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';
     pub const RENAME: char = '\u{E8AC}';
+    /// 備註
+    pub const NOTE: char = '\u{E70B}';
     pub const DELETE: char = '\u{E74D}';
     pub const DUAL: char = '\u{E89F}';
     pub const COPY_ACROSS: char = '\u{E8AB}';
@@ -792,6 +803,10 @@ pub mod glyph {
     pub const CLOUD: char = '\u{E753}';
     pub const FOLDER_FILL: char = '\u{E8D5}';
     pub const HARD_DRIVE: char = '\u{EDA2}';
+    /// 「本機」頁
+    pub const THIS_PC: char = '\u{E977}';
+    /// 收合、展開側欄
+    pub const SIDEBAR: char = '\u{E700}';
     pub const USB: char = '\u{E88E}';
     pub const MAP_DRIVE: char = '\u{E8CE}';
 }

@@ -72,6 +72,8 @@ pub enum Cmd {
     /// 重新開啟剛關掉的分頁
     ReopenTab,
     ToggleDual,
+    /// 收合側欄成只剩圖示，或展開回來
+    ToggleSidebar,
     /// 舊的切換雙欄快速鍵（Ctrl+Shift+D）：什麼都不做，只提示改成 Ctrl+\。保留一兩個版本後拿掉
     OldDualShortcut,
     /// 切換檢視（1 超大圖示…8 內容）
@@ -128,6 +130,7 @@ impl Cmd {
         MoveTabRight,
         ReopenTab,
         ToggleDual,
+        ToggleSidebar,
         View(1),
         View(2),
         View(3),
@@ -191,6 +194,7 @@ impl Cmd {
             MoveTabRight => "move-tab-right",
             ReopenTab => "reopen-tab",
             ToggleDual => "toggle-dual-pane",
+            ToggleSidebar => "toggle-sidebar",
             OldDualShortcut => "old-dual-pane-shortcut",
             View(n) => return format!("view-{n}"),
             Settings => "settings",
@@ -287,6 +291,7 @@ pub const BINDINGS: &[Binding] = &[
     b(digit(6), true, true, false, Global, View(6)),
     b(digit(7), true, true, false, Global, View(7)),
     b(digit(8), true, true, false, Global, View(8)),
+    b(letter(b'B'), true, false, false, Global, ToggleSidebar),
     b(letter(b'E'), true, false, false, Global, EditPath),
     quiet(letter(b'L'), true, false, false, Global, OldPathShortcut),
     b(letter(b'D'), false, false, true, Global, EditPath),
@@ -477,6 +482,7 @@ fn group(cmd: Cmd) -> u8 {
         Properties => 23,
         Settings => 24,
         Help => 25,
+        ToggleSidebar => 26,
     }
 }
 
@@ -493,7 +499,7 @@ pub enum Section {
 fn section_of(group: u8) -> Section {
     match group {
         1..=7 => Section::Tabs,
-        8 => Section::View,
+        8 | 26 => Section::View,
         9..=13 => Section::Navigate,
         14..=23 => Section::Files,
         _ => Section::Other,
@@ -527,7 +533,7 @@ fn group_text(group: u8) -> &'static str {
         11 => tr!("搜尋檔名", "Search file names"),
         12 => tr!("上一頁／下一頁／上一層", "Back/forward/up"),
         13 => tr!("重新整理", "Refresh"),
-        14 => tr!("復原重新命名、移動或刪除", "Undo rename, move or delete"),
+        14 => tr!("復原重新命名、移動、刪除或新增", "Undo rename, move, delete or new item"),
         15 => tr!("開啟", "Open"),
         16 => tr!("重新命名", "Rename"),
         17 => tr!("刪除到資源回收筒", "Delete to Recycle Bin"),
@@ -538,6 +544,7 @@ fn group_text(group: u8) -> &'static str {
         22 => tr!("全選", "Select all"),
         23 => tr!("內容", "Properties"),
         24 => tr!("設定", "Settings"),
+        26 => tr!("收合或展開側欄", "Collapse or expand the sidebar"),
         _ => tr!("說明（這一頁）", "Help (this page)"),
     }
 }

@@ -52,8 +52,11 @@ impl App {
         crate::win::crashlog::crumb("批次重新命名：開啟");
         let Some(pairs) = crate::win::batchrename::show(self.hwnd, items, known) else { return };
         crate::win::crashlog::crumb_value("批次重新命名：改名", pairs.len() as u64);
+        self.sizes_stop(&pairs.iter().map(|p| p.0.as_str()).collect::<Vec<_>>());
         let results = fileops::rename_all(&pairs);
         let done: Vec<(String, String)> = pairs.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
+        self.sizes_renamed(&done);
+        self.notes_moved(&done);
         let errors: Vec<(&String, &String)> = pairs.iter().zip(&results).filter_map(|((from, _), r)| r.as_ref().err().map(|e| (from, e))).collect();
         if !done.is_empty() {
             self.record_renames(done.clone());
@@ -127,6 +130,7 @@ impl App {
             Ok(path) if self.tabs.get(&id).is_some_and(|t| t.search_mode) => {
                 // 正在看搜尋結果：回到資料夾清單，讀好時選取並改名（同以前）
                 crate::win::crashlog::crumb("新增資料夾：已建立，回到資料夾清單");
+                self.record_created(&path, true);
                 if let Some(t) = self.tabs.get_mut(&id) {
                     t.pending_rename = true;
                 }
@@ -134,9 +138,10 @@ impl App {
             }
             Ok(path) => {
                 crate::win::crashlog::crumb("新增資料夾：已建立，加進清單");
+                self.record_created(&path, true);
                 // 不重新讀取整個資料夾：直接把新資料夾加進清單、選取它，再（貼出訊息）進入改名
                 self.add_new_item(id, &path);
-                let msg = Box::into_raw(Box::new(NewItem { tab: Some(id), path, edit: true }));
+                let msg = Box::into_raw(Box::new(NewItem { tab: Some(id), path, edit: true, created: false }));
                 if unsafe { PostMessageW(self.hwnd, WM_APP_BEGIN_RENAME, 0, msg as LPARAM) } == 0 {
                     drop(unsafe { Box::from_raw(msg) });
                 }
@@ -187,6 +192,7 @@ impl App {
         };
         let mut moved: Vec<String> = Vec::new();
         let mut failed: Vec<(String, String)> = Vec::new();
+        self.sizes_stop(&sources);
         for src in &sources {
             let name = paths::file_name(src).to_string();
             match fileops::rename(src, &paths::join(&folder, &name)) {
@@ -194,6 +200,9 @@ impl App {
                 Err(e) => failed.push((src.clone(), e)),
             }
         }
+        let renamed: Vec<(String, String)> = moved.iter().map(|n| (paths::join(&dir, n), paths::join(&folder, n))).collect();
+        self.sizes_renamed(&renamed);
+        self.notes_moved(&renamed);
         if moved.is_empty() {
             fileops::remove_empty_dir(&folder);
             let (src, e) = &failed[0];
@@ -223,7 +232,8 @@ impl App {
             return Some(i);
         }
         if !tab.entries.iter().any(|e| paths::same_path(&e.full_path(), path)) {
-            let entry = fs::entry_of(path)?;
+            let mut entry = fs::entry_of(path)?;
+            self.note_store.notes.attach(std::slice::from_mut(&mut entry));
             tab.entries.push(entry);
             feather_core::sorting::sort_entries(&mut tab.entries, tab.sort_col, tab.desc, folders_on_top);
         }
@@ -252,8 +262,11 @@ impl App {
     /// [`WM_APP_BEGIN_RENAME`]：選取剛建立的項目，`edit` 時進入改名。清單還沒有它（Windows「新增 ▸」剛建立）
     /// 就補上；分頁還在讀取時交給讀取完成（`pending_rename`）。
     pub(super) fn begin_rename_new(&mut self, item: NewItem) {
-        let NewItem { tab, path, edit } = item;
+        let NewItem { tab, path, edit, created } = item;
         crate::win::crashlog::crumb("改名新項目：收到要求");
+        if created {
+            self.record_created(&path, edit);
+        }
         let parent = paths::parent(&path).unwrap_or_default();
         let shows = |a: &App, id: TabId| a.tabs.get(&id).is_some_and(|t| !t.search_mode && paths::same_path(&t.path, &parent));
         let id = match tab {
@@ -443,7 +456,7 @@ impl App {
             return;
         }
         self.add_new_item(id, &path);
-        let msg = Box::into_raw(Box::new(NewItem { tab: Some(id), path, edit: true }));
+        let msg = Box::into_raw(Box::new(NewItem { tab: Some(id), path, edit: true, created: false }));
         if unsafe { PostMessageW(self.hwnd, WM_APP_BEGIN_RENAME, 0, msg as LPARAM) } == 0 {
             drop(unsafe { Box::from_raw(msg) });
         }
@@ -630,11 +643,14 @@ impl App {
         self.op_busy = true;
         self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", kind.verb(), sources.len()));
         self.prepare_undo(kind, &sources, dest.as_deref());
+        self.notes_before_op(kind, &sources, dest.as_deref());
         if kind != OpKind::Copy {
             self.op_sources = sources.clone();
         }
         self.op_dest = if kind == OpKind::Move { dest.clone() } else { None };
         self.paste_guard = dest.as_deref().map(|d| self.selections_showing(d)).unwrap_or_default();
+        // 資料夾大小：來源裡不能開著（搬移、刪除），做完把改到的地方重算
+        self.sizes_op_started(&sources, transfer_changes(&sources, dest.as_deref()));
         fileops::start(kind, sources, dest, self.hwnd);
         true
     }
@@ -696,7 +712,7 @@ impl App {
     pub(super) fn on_file_op(&mut self, report: OpReport) {
         self.op_busy = false;
         // 資料夾大小、磁碟空間都可能變了
-        self.folder_sizes_clear();
+        self.sizes_op_finished();
         self.refresh_drive_space(true);
         let sources = std::mem::take(&mut self.op_sources);
         let dest = self.op_dest.take();
@@ -716,6 +732,12 @@ impl App {
                 send(self.tree, TVM_DELETEITEM, 0, item);
                 self.nodes.remove(&item);
             }
+        }
+        // 備註跟著真的完成的項目走（在重新讀取資料夾之前）
+        if report.undo {
+            self.notes_after_undo();
+        } else {
+            self.notes_after_op(&report.created);
         }
         // 剛貼上的項目：等待期間使用者換了選取就不搶走（長時間複製時正在挑別的檔案）
         let pasted = !report.created.is_empty()
@@ -868,12 +890,13 @@ impl App {
 
     pub(super) fn properties(&mut self) {
         let side = self.active_side();
-        // 焦點在側欄（Alt+Enter）：顯示側欄選取的資料夾
-        let tree = (unsafe { GetFocus() } == self.tree).then(|| self.tree_caret_path()).flatten();
-        if tree.is_none() && self.refuse_in_recycle() {
+        // 焦點在側欄或磁碟卡片（Alt+Enter）：顯示那個資料夾或磁碟
+        let focus = unsafe { GetFocus() };
+        let pointed = if focus == self.tree { self.tree_caret_path() } else { self.focused_drive(focus) };
+        if pointed.is_none() && self.refuse_in_recycle() {
             return;
         }
-        let target = tree
+        let target = pointed
             .or_else(|| self.selected_paths(side).into_iter().next())
             .or_else(|| self.active_tab().map(|t| t.path.clone()).filter(|p| !p.is_empty()));
         if let Some(p) = target {

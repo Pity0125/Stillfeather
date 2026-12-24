@@ -1,2 +1,11 @@
-A new icon:
-• The feather is now an owl, on the taskbar, title bar, installer and the top of the sidebar
+Notes, a “This PC” page, a collapsible sidebar and folder sizes:
+• A new Notes column: right-click › Add note… to describe files and folders without renaming them; choose which columns show in Settings › List columns
+• New “This PC” under Drives in the sidebar: all your drives and their free space on one page, and it can be your start folder
+• Collapse the sidebar to icons with the small arrow on its right edge or Ctrl+B
+• Switch between Large icons, List and Details from the bottom right corner
+• Turn on View › Show › Folder sizes to see how big folders are in Details view
+• Ctrl+Z removes a folder or file you just created, and you can drop files onto a folder shortcut
+• Sidebar and tab icons can be Windows’ own: Settings › Theme & colors › Icon style (Minimal stays the default)
+• Thin scroll bars that fade in and out, and smooth edges on buttons and tabs
+• The Visual C++ Redistributable is no longer needed, so Stillfeather opens even on a fresh Windows install; menus on Windows 10 get a thin border
+• Fixed items made with right-click › New not going straight to renaming, renaming or deleting a folder being refused while the status bar was still sizing it, and streaks while dragging the sidebar wider or narrower

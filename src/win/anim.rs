@@ -278,6 +278,28 @@ pub struct Crossfade {
     ms: f64,
 }
 
+/// `owner` 上面還開著的自己的視窗（設定、對話框、快速預覽…）裡最下面的一個，沒有是 0。
+/// 覆蓋層要放在它下面：新建的視窗排在最上面，會連這些視窗一起蓋成舊畫面，看起來就是整個閃一下。
+/// 最上層（topmost）的選單、提示本來就在覆蓋層上面，不能當基準（排到它後面會讓覆蓋層也變成最上層）。
+unsafe fn window_above(owner: HWND) -> HWND {
+    let mut h = GetWindow(owner, GW_HWNDPREV);
+    // 走訪途中視窗可能增減：設個上限，不會繞不出來
+    for _ in 0..4096 {
+        if h == 0 {
+            break;
+        }
+        if GetWindow(h, GW_OWNER) == owner
+            && IsWindowVisible(h) != 0
+            && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+            && !OVERLAYS.with(|o| o.borrow().iter().any(|(x, _)| *x == h))
+        {
+            return h;
+        }
+        h = GetWindow(h, GW_HWNDPREV);
+    }
+    0
+}
+
 impl Crossfade {
     pub fn none() -> Crossfade {
         Crossfade { overlays: Vec::new(), ms: 0.0 }
@@ -339,6 +361,7 @@ impl Crossfade {
             }
             let mut overlays: Vec<(HWND, RECT)> = Vec::new();
             let class = wide(OVERLAY_CLASS);
+            let under = window_above(owner);
             for a in &areas {
                 let r = RECT {
                     left: a.left.max(0),
@@ -380,7 +403,11 @@ impl Crossfade {
                 let off: BOOL = 1;
                 DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const BOOL as *const c_void, 4);
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                if under != 0 {
+                    SetWindowPos(hwnd, under, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+                } else {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
                 UpdateWindow(hwnd);
                 overlays.push((hwnd, r));
             }

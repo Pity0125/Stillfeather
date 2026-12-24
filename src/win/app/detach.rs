@@ -210,7 +210,8 @@ impl App {
             let path = transfer.path.clone();
             self.incoming_tabs.push((id, transfer, false));
             self.navigate(id, &path, NavKind::NoHistory, Vec::new());
-            if self.tabs.get(&id).is_some_and(|t| !t.loading) { self.finish_incoming_tab(id, false); }
+            // 「本機」頁不用讀資料夾，馬上就好了
+            if let Some(ok) = self.tabs.get(&id).filter(|t| !t.loading).map(|t| t.drives) { self.finish_incoming_tab(id, ok); }
             self.footer_sticky = false;
             self.bind(side);
             self.update_chrome();
@@ -257,7 +258,7 @@ impl App {
         let path = transfer.path.clone();
         self.incoming_tabs.push((id, transfer, true));
         self.navigate(id, &path, NavKind::NoHistory, Vec::new());
-        if !self.tabs[&id].loading { self.finish_incoming_tab(id, false); }
+        if !self.tabs[&id].loading { self.finish_incoming_tab(id, self.tabs[&id].drives); }
     }
 
     pub(super) fn finish_incoming_tab(&mut self, id: TabId, ok: bool) {

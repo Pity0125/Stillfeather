@@ -4,6 +4,10 @@
 //! 點大標籤的標題收起或展開（記在設定檔），平常不顯示展開箭頭，收起來時標題後面有「›」；
 //! 按住標題拖曳可以調整順序（順序見 feather_core::sidebar）；
 //! 在標題或側欄的空白處按右鍵可以新增標籤，自訂標籤可以改名、刪除。把資料夾拖到標籤上就放進那個標籤。
+//! 側欄可以收合成只剩圖示（見 tree/rail.rs）。
+
+mod rail;
+pub(super) use rail::{paint_rail_sample, rail_width};
 
 use super::app::{self, id, App, NavKind, Node, NodeKind, WorkerMsg, WM_APP_TREE_RESET};
 use super::anim;
@@ -13,6 +17,7 @@ use super::shellmenu::{self, Cmd, Part, Pick};
 const TREE_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "rename", "properties", "copyaspath", "cut", "copy", "delete", "powershell"];
 use super::clipboard;
 use super::fileops;
+use super::placeicons;
 use super::fs::{self, FolderListing, FsError};
 use super::sys::*;
 use super::theme::{self, glyph};
@@ -107,9 +112,19 @@ impl App {
         send(self.tree, TVM_SETBKCOLOR, 0, p.sidebar as LPARAM);
         send(self.tree, TVM_SETTEXTCOLOR, 0, p.sidebar_ink as LPARAM);
         send(self.tree, TVM_SETLINECOLOR, 0, p.sidebar_muted as LPARAM);
-        // 列高至少容得下內容文字（文字調大時跟著加高）
-        let item_h = self.s(36).max(self.theme.fonts.body_height + self.s(16));
+        // 列高至少容得下內容文字（文字調大時跟著加高）；收合時跟著圖示大小
+        let item_h = if self.rail() { self.rail_row_height() } else { self.s(36).max(self.theme.fonts.body_height + self.s(16)) };
         send(self.tree, TVM_SETITEMHEIGHT, item_h as usize, 0);
+        // 收合時名稱用自己的提示框（rail_hover），關掉樹狀圖內建的那一個
+        unsafe {
+            let style = GetWindowLongPtrW(self.tree, GWL_STYLE);
+            let bit = TVS_NOTOOLTIPS as isize;
+            let want = if self.rail() { style | bit } else { style & !bit };
+            if want != style {
+                SetWindowLongPtrW(self.tree, GWL_STYLE, want);
+            }
+        }
+        self.fit_rail_rows();
         invalidate(self.tree);
     }
 
@@ -219,6 +234,8 @@ impl App {
         let favorites = self.settings.favorites.clone();
         let groups = self.settings.bookmark_groups.clone();
         let in_group = |p: &str| groups.iter().position(|(_, members)| members.iter().any(|m| paths::eq_ignore_case(m, p)));
+        // 收合時子資料夾不展開
+        let open = !self.rail();
         for section in self.settings.sidebar_sections() {
             let header = match section {
                 Section::Favorites => {
@@ -228,7 +245,7 @@ impl App {
                     // 使用者、桌面、文件…也是一般的釘選（第一次開啟時加進設定檔，見 default_pin_paths），可以拖曳、取消釘選
                     for p in favorites.iter().filter(|p| in_group(p).is_none()) {
                         let label = self.favorite_label(p);
-                        self.insert_node(fav, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
+                        self.insert_node(fav, &label, folder, open, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
                     }
                     // 資源回收筒放在常用位置的最後面（當作選取視窗時不給選裡面的東西）
                     if !self.picker_mode() {
@@ -242,10 +259,10 @@ impl App {
                     let mut any = false;
                     for p in favorites.iter().filter(|p| in_group(p) == Some(i)) {
                         let label = self.favorite_label(p);
-                        self.insert_node(node, &label, folder, true, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
+                        self.insert_node(node, &label, folder, open, false, Node { path: p.clone(), kind: NodeKind::Favorite { custom: true }, loaded: false, token: 0 });
                         any = true;
                     }
-                    if !any {
+                    if !any && open {
                         // 空的標籤：提示怎麼放資料夾進來（拖放到這一行也算放進這個標籤）
                         self.info_node(node, tr!("把資料夾拖到這裡", "Drag folders here"));
                     }
@@ -264,6 +281,8 @@ impl App {
         // 磁碟的用量條（插拔隨身碟後側欄也會重建）
         self.refresh_drive_space(true);
         self.resync_sidebar_selection();
+        self.fit_rail_rows();
+        self.bar_reset(super::scrollbar::TREE_BAR);
     }
 
     /// 側欄反白跟著目前的資料夾：清單、路徑列、切換分頁或欄位換了位置，反白跟著換。只標看得到的項目
@@ -278,6 +297,8 @@ impl App {
             RECENT_KEY.to_string()
         } else if tab.recycle.is_some() {
             RECYCLE_KEY.to_string()
+        } else if tab.drives {
+            paths::DRIVES_PAGE.to_string()
         } else {
             tab.path.clone()
         };
@@ -293,6 +314,8 @@ impl App {
             }
             send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
             invalidate(self.tree);
+            // 跟著目前資料夾捲過去不算使用者捲動
+            self.bar_reset(super::scrollbar::TREE_BAR);
         }
         self.sidebar_key = Some(key);
     }
@@ -312,6 +335,7 @@ impl App {
             NodeKind::Header | NodeKind::Info => false,
             NodeKind::Recent => key == RECENT_KEY,
             NodeKind::Recycle => key == RECYCLE_KEY,
+            NodeKind::ThisPc => key == paths::DRIVES_PAGE,
             _ => !key.is_empty() && key != RECENT_KEY && key != RECYCLE_KEY && paths::same_path(&n.path, key),
         })
     }
@@ -321,6 +345,7 @@ impl App {
         let expanded = send(self.tree, TVM_GETITEMSTATE, item as usize, TVIS_EXPANDED as LPARAM) as u32 & TVIS_EXPANDED != 0;
         send(self.tree, TVM_EXPAND, if expanded { TVE_COLLAPSE } else { TVE_EXPAND }, item);
         self.remember_section_state(item);
+        self.fit_rail_rows();
     }
 
     /// 記下大標籤現在是收起來還是展開（存不進設定檔時就算了，下次開啟照舊展開）
@@ -388,10 +413,16 @@ impl App {
     }
 
     fn fill_drives(&mut self, root: HTREEITEM) {
+        // 「本機」放在磁碟的最前面（當作選取視窗時沒有這一頁）
+        if !self.picker_mode() {
+            let blank = self.icons.tree_blank;
+            self.insert_node(root, paths::drives_page_title(), blank, false, false, Node { path: paths::DRIVES_PAGE.into(), kind: NodeKind::ThisPc, loaded: true, token: 0 });
+        }
         for (drive, _kind) in fs::drives() {
             let image = self.icons.tree_blank;
             let name = self.location_title(&drive);
-            self.insert_node(root, &name, image, true, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
+            let open = !self.rail();
+            self.insert_node(root, &name, image, open, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
         }
     }
 
@@ -425,7 +456,7 @@ impl App {
     pub(super) fn refresh_drives(&mut self) -> bool {
         let Some(root) = self.root_by_key(DRIVES_KEY) else { return false };
         let current: Vec<String> = fs::drives().into_iter().map(|d| d.0).collect();
-        let shown: Vec<String> = self.children_of(root).iter().filter_map(|c| self.nodes.get(c).map(|n| n.path.clone())).collect();
+        let shown: Vec<String> = self.children_of(root).iter().filter_map(|c| self.nodes.get(c).filter(|n| n.kind == NodeKind::Drive).map(|n| n.path.clone())).collect();
         if current == shown {
             return false;
         }
@@ -439,6 +470,8 @@ impl App {
         self.refresh_drive_space(true);
         self.resync_sidebar_selection();
         self.bin_drives_changed();
+        // 開著的「本機」頁
+        self.drives_changed();
         true
     }
 
@@ -482,7 +515,7 @@ impl App {
                     ScreenToClient(self.tree, &mut p);
                     let mut ht = TVHITTESTINFO { pt: p, flags: 0, hItem: 0 };
                     let item = send(self.tree, TVM_HITTEST, 0, &mut ht as *mut TVHITTESTINFO as LPARAM);
-                    if item != 0 && ht.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMRIGHT) != 0 {
+                    if item != 0 && ht.flags & self.tree_hit_flags() != 0 {
                         self.tree_navigate(item);
                         // 點標題收起、展開後，反白回到目前的資料夾
                         if self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::Header) {
@@ -521,6 +554,12 @@ impl App {
                 // 每一列都由 Stillfeather 自己畫（底色、膠囊、展開箭頭、圖示、文字）。
                 // 樹狀圖在「整列選取＋檔案總管主題」下會在預設繪製時蓋上自己的整列底色，
                 // 先畫的膠囊與圖示會被蓋掉，所以這裡完全取代預設繪製（CDRF_SKIPDEFAULT）。
+                // 樹狀圖量自己的文字提示時也會發這個通知，範圍是空的：照畫的話圖示會以左上角為中心
+                // 畫出來，露出右下角那一塊
+                let r = cd.nmcd.rc;
+                if r.right <= r.left || r.bottom <= r.top {
+                    return CDRF_SKIPDEFAULT;
+                }
                 let item = cd.nmcd.dwItemSpec as HTREEITEM;
                 let hot = cd.nmcd.uItemState & CDIS_HOT != 0;
                 self.draw_tree_row(cd.nmcd.hdc, item, cd.nmcd.rc, hot);
@@ -643,6 +682,8 @@ impl App {
             self.set_has_children(item, !new.is_empty());
         }
         self.resync_sidebar_selection();
+        // 監看到變動而更新子資料夾：使用者正在捲的細線照常
+        self.bar_note(super::scrollbar::TREE_BAR);
     }
 
     /// 收合後釋放子節點，下次展開再重新讀取。
@@ -660,7 +701,7 @@ impl App {
     }
 
     fn node_path(&self, item: HTREEITEM) -> Option<String> {
-        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Recycle)).map(|n| n.path.clone())
+        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc)).map(|n| n.path.clone())
     }
 
     fn tree_navigate(&mut self, item: HTREEITEM) {
@@ -678,6 +719,11 @@ impl App {
                 let id = self.active_tab_id();
                 self.show_recycle(id);
             }
+            Some(NodeKind::ThisPc) => {
+                send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
+                let id = self.active_tab_id();
+                self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, vec![]);
+            }
             Some(_) => {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
                 if let Some(p) = self.node_path(item) {
@@ -691,6 +737,10 @@ impl App {
     /// 畫側欄的一列。版面沿用樹狀圖自己的計算（縮排、圖示位置、文字起點），
     /// 所以點選、展開箭頭的感應範圍與畫出來的位置一致。
     unsafe fn draw_tree_row(&mut self, hdc: HDC, item: HTREEITEM, row: RECT, hot: bool) {
+        if self.rail() {
+            self.draw_rail_row(hdc, item, row, hot);
+            return;
+        }
         let p = self.theme.pal;
         let f = &self.theme.fonts;
         theme::fill(hdc, &row, p.sidebar);
@@ -776,9 +826,13 @@ impl App {
             theme::draw_text(hdc, &g.to_string(), &br, f.icon_small, p.sidebar_muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        if let Some(place) = self.nodes.get(&item).and_then(place_of) {
-            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent) | Some(NodeKind::Recycle));
-            self.draw_place_icon(hdc, &icon, place, badge, fill);
+        if let Some((node, place)) = self.nodes.get(&item).and_then(|n| Some((n, place_of(n)?))) {
+            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc));
+            // Windows 樣式：系統的小圖示（和清單一樣大），不加底色方塊；取不到時照畫簡約的
+            let pinned = matches!(kind, Some(NodeKind::Favorite { .. }));
+            if !(self.theme.windows_icons && placeicons::draw(hdc, &icon, &placeicons::source(place, &node.path, pinned), self.s(16))) {
+                self.draw_place_icon(hdc, &icon, place, badge, fill);
+            }
         }
 
         let mut text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
@@ -1203,9 +1257,13 @@ impl App {
         // 一回到側欄裡面就取消拖放（拖出去要超過邊緣幾個像素，所以不會在邊緣來回切換）。
         // 拖放每次移動都先問要不要繼續、再交給底下的拖放目標，所以側欄自己的拖放目標不會收到這次拖放
         let mut back = RECT::default();
+        let mut edge = POINT { x: client_rect(self.tree).right, y: 0 };
         unsafe {
             GetWindowRect(self.tree, &mut back);
+            // 視窗右邊裁掉的捲軸那一段不算側欄
+            ClientToScreen(self.tree, &mut edge);
         }
+        back.right = edge.x;
         crate::win::crashlog::crumb("側欄：拖出資料夾");
         let returned = self.drag_out(self.tree, &[path], Some(&d.label), false, Some(back));
         if !returned {
@@ -1347,10 +1405,36 @@ impl App {
             self.recycle_node_menu(item, pt);
             return;
         }
+        if node.kind == NodeKind::ThisPc {
+            self.this_pc_menu(item, pt);
+            return;
+        }
         let Some(path) = self.node_path(item) else { return };
         let kind = self.nodes.get(&item).map(|n| n.kind);
         // 內建的常用位置（桌面、文件、下載…）一直都在，不需要釘選
         let builtin = matches!(kind, Some(NodeKind::Favorite { custom: false }));
+        self.location_menu(path, builtin, Some(item), pt);
+    }
+
+    /// 側欄「本機」的右鍵選單
+    fn this_pc_menu(&mut self, item: HTREEITEM, pt: POINT) {
+        let items = vec![
+            Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
+            Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB),
+        ];
+        match shellmenu::popup(self.hwnd, &[Part::Ours(items)], None, true, &[], Some(id::OPEN), pt) {
+            Some(Pick::Ours(id::OPEN)) => self.tree_navigate(item),
+            Some(Pick::Ours(id::OPEN_NEW_TAB)) => {
+                let side = self.active_side();
+                self.open_tab(side, paths::DRIVES_PAGE);
+            }
+            _ => {}
+        }
+    }
+
+    /// 資料夾位置（側欄的資料夾與磁碟、「本機」頁的磁碟卡片）的右鍵選單。
+    /// `tree_item`：從側欄開的（刪除後要跟著更新側欄）
+    pub(super) fn location_menu(&mut self, path: String, builtin: bool, tree_item: Option<HTREEITEM>, pt: POINT) {
         let pinned = self.is_pinned(&path);
         let is_root = paths::parent(&path).is_none();
         // 版面同清單的右鍵選單：開啟／編輯／整理，接著是 Windows 與已安裝程式的項目，最後是內容
@@ -1382,9 +1466,12 @@ impl App {
             None => return,
             Some(Pick::Shell(cmd)) => {
                 if let Some(sm) = &shell {
+                    // Windows 的命令可能改名、搬移或刪除：先停下資料夾大小的計算
+                    self.sizes_hold(std::slice::from_ref(&path));
                     if let Err(e) = sm.invoke(self.hwnd, cmd, &path, pt) {
                         self.show_error(&e);
                     }
+                    self.sizes_release(&app::changed_folders([path.as_str()]));
                 }
                 self.after_shell_command();
                 return;
@@ -1425,7 +1512,9 @@ impl App {
             // 按住 Shift 點「刪除」：永久刪除
             id::DELETE => {
                 if self.delete_paths(vec![path.clone()], key_down(VK_SHIFT)) {
-                    self.pending_tree_delete = Some((item, path));
+                    if let Some(item) = tree_item {
+                        self.pending_tree_delete = Some((item, path));
+                    }
                 }
             }
             id::COPY_PATH => {
@@ -1441,8 +1530,29 @@ impl App {
 
 unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     if let Some(a) = app::app_opt() {
+        // 細線捲軸（收合的側欄照舊不顯示，見 scrollbar.rs）
         match msg {
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => a.hide_preview(),
+            WM_NCCALCSIZE if !a.rail() => {
+                let window = *(lparam as *const RECT);
+                let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+                super::scrollbar::reserve_right(lparam, window, super::scrollbar::native_size(a.theme.dpi).0);
+                return result;
+            }
+            WM_MOUSEMOVE => a.bar_pointer_from(hwnd, lparam),
+            WM_MOUSELEAVE => a.bar_pointer(None),
+            _ => {}
+        }
+        match msg {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => {
+                a.hide_preview();
+                a.hide_rail_tip();
+            }
+            // 收合的側欄：游標停著顯示名稱
+            WM_MOUSEMOVE if a.rail() => {
+                track_mouse_leave(hwnd);
+                a.rail_hover(get_x_lparam(lparam), get_y_lparam(lparam));
+            }
+            WM_MOUSELEAVE | WM_KEYDOWN => a.hide_rail_tip(),
             _ => {}
         }
         if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
@@ -1471,15 +1581,23 @@ unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         if msg == WM_MBUTTONUP {
             let mut ht = TVHITTESTINFO { pt: POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) }, flags: 0, hItem: 0 };
             let item = send(hwnd, TVM_HITTEST, 0, &mut ht as *mut TVHITTESTINFO as LPARAM);
-            if item != 0 && ht.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMRIGHT) != 0 {
-                if let Some(path) = a.node_path(item) {
+            if item != 0 && ht.flags & a.tree_hit_flags() != 0 {
+                let this_pc = a.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::ThisPc);
+                if let Some(path) = a.node_path(item).or_else(|| this_pc.then(|| paths::DRIVES_PAGE.to_string())) {
                     a.open_in_background_tab(a.active_side(), &path);
                 }
             }
             return 0;
         }
     }
-    (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
+    let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+    // 滾輪、鍵盤、打字跳到資料夾、拖放到邊緣自動捲動：重畫時看位置變了沒
+    if msg == WM_PAINT {
+        if let Some(a) = app::app_opt() {
+            a.bar_observe(super::scrollbar::TREE_BAR);
+        }
+    }
+    result
 }
 
 // ---------------------------------------------------------------- 位置圖示
@@ -1487,6 +1605,7 @@ unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
 /// 側欄項目的圖示種類。常用資料夾（桌面、文件、下載…）不論出現在哪一層都用自己的圖示。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Place {
+    ThisPc,
     Home,
     Desktop,
     Documents,
@@ -1507,9 +1626,10 @@ pub(super) enum Place {
 
 impl Place {
     /// 圖形與顏色（避開綠色，與篩選籤的色點同一系列）。
-    fn style(self, accent: COLORREF) -> (char, COLORREF) {
+    pub(super) fn style(self, accent: COLORREF) -> (char, COLORREF) {
         use theme::glyph;
         match self {
+            Place::ThisPc => (glyph::THIS_PC, accent),
             Place::Home => (glyph::HOME, accent),
             Place::Desktop => (glyph::MONITOR, rgb(84, 136, 208)),
             Place::Documents => (glyph::DOCUMENT, rgb(104, 118, 196)),
@@ -1574,25 +1694,32 @@ fn known_places() -> &'static [(String, Place)] {
     })
 }
 
+/// 磁碟的圖示種類（系統磁碟、其他磁碟、USB、網路、光碟）
+pub(super) fn drive_place(path: &str) -> Place {
+    let w = wide(path);
+    let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
+    let system = std::env::var("SystemDrive").is_ok_and(|d| !d.is_empty() && path.to_ascii_uppercase().starts_with(&d.to_ascii_uppercase()));
+    match kind {
+        DRIVE_REMOVABLE => Place::Removable,
+        DRIVE_REMOTE => Place::NetworkDrive,
+        DRIVE_CDROM => Place::Disc,
+        _ if system => Place::SystemDrive,
+        _ => Place::Drive,
+    }
+}
+
 fn place_of(node: &Node) -> Option<Place> {
     match node.kind {
         NodeKind::Header | NodeKind::Info => None,
         NodeKind::Recent => Some(Place::Recent),
         NodeKind::Recycle => Some(Place::RecycleBin),
-        NodeKind::Drive => {
-            let w = wide(&node.path);
-            let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
-            let system = std::env::var("SystemDrive").is_ok_and(|d| !d.is_empty() && node.path.to_ascii_uppercase().starts_with(&d.to_ascii_uppercase()));
-            Some(match kind {
-                DRIVE_REMOVABLE => Place::Removable,
-                DRIVE_REMOTE => Place::NetworkDrive,
-                DRIVE_CDROM => Place::Disc,
-                _ if system => Place::SystemDrive,
-                _ => Place::Drive,
-            })
-        }
-        NodeKind::Favorite { .. } | NodeKind::Folder => {
-            Some(known_places().iter().find(|(p, _)| paths::same_path(p, &node.path)).map(|(_, place)| *place).unwrap_or(Place::Folder))
-        }
+        NodeKind::ThisPc => Some(Place::ThisPc),
+        NodeKind::Drive => Some(drive_place(&node.path)),
+        NodeKind::Favorite { .. } | NodeKind::Folder => Some(folder_place(&node.path)),
     }
+}
+
+/// 資料夾的圖示種類：Windows 的常用資料夾用自己的，其他是一般資料夾
+pub(super) fn folder_place(path: &str) -> Place {
+    known_places().iter().find(|(p, _)| paths::same_path(p, path)).map(|(_, place)| *place).unwrap_or(Place::Folder)
 }

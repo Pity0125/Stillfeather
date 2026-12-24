@@ -80,6 +80,7 @@ const KNOWN_GUIDS: &[(u128, &str)] = &[
     (0x00000114_0000_0000_C000_000000000046, "IOleWindow"),
     (0x000214E2_0000_0000_C000_000000000046, "IShellBrowser/SID_SShellBrowser"),
     (0x000214E3_0000_0000_C000_000000000046, "IShellView"),
+    (0xDCB07FDC_3BB5_451C_90BE_966644FED7B0, "INewMenuClient"),
     (0xCDE725B0_CCC9_4519_917E_325D72FAB4CE, "IFolderView/SID_SFolderView"),
     (0x1AF3A467_214F_4298_908E_06B03E0B39F9, "IFolderView2"),
     (0xE7A1AF80_4D96_11CF_960C_0080C7F4EE85, "IShellFolderViewDual"),
@@ -169,7 +170,7 @@ fn guid_value(g: &GUID) -> u128 {
     ((g.data1 as u128) << 96) | ((g.data2 as u128) << 80) | ((g.data3 as u128) << 64) | u64::from_be_bytes(g.data4) as u128
 }
 
-fn guid_text(g: *const GUID) -> String {
+pub(super) fn guid_text(g: *const GUID) -> String {
     if g.is_null() {
         return "(null)".into();
     }
@@ -1559,7 +1560,7 @@ unsafe fn combined_path(folder: &str, child: *const c_void) -> Option<String> {
     path
 }
 
-unsafe fn pidl_path(pidl: *const c_void) -> Option<String> {
+pub(super) unsafe fn pidl_path(pidl: *const c_void) -> Option<String> {
     let mut buf = vec![0u16; 32768];
     if SHGetPathFromIDListEx(pidl, buf.as_mut_ptr(), buf.len() as u32, 0) == 0 {
         return None;

@@ -243,6 +243,9 @@ impl App {
     pub(in crate::win) fn apply_settings(&mut self, new: Settings) {
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::THEME_MS);
         let compact_changed = new.compact_rows != self.settings.compact_rows;
+        // 收合、展開側欄或收合時的圖示大小換了：側欄重建
+        let rail_changed = new.sidebar_collapsed != self.settings.sidebar_collapsed
+            || (new.sidebar_collapsed && new.rail_icon_size != self.settings.rail_icon_size);
         let favorites_changed = new.favorites != self.settings.favorites || new.bookmark_groups != self.settings.bookmark_groups || new.sidebar_order != self.settings.sidebar_order
             || new.collapsed_sections != self.settings.collapsed_sections;
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
@@ -250,6 +253,8 @@ impl App {
         self.settings = new;
         // 右鍵選單每次打開時才照這個大小建立字型
         self.theme.menu_size = self.settings.menu_size;
+        // 圖示樣式換了：側欄、分頁、「本機」頁重畫（下面的 apply_theme_to_controls 與重畫清單會一起做）
+        self.theme.windows_icons = self.settings.windows_icons;
         // 側欄的圖示：設定裡可能換了圖片（檔案換了，設定值不一定變），一律重讀、重建
         self.logo = load_logo(&self.settings);
         self.logo_gen = self.logo_gen.wrapping_add(1);
@@ -265,7 +270,9 @@ impl App {
         }
         // 工具列圖示的大小：下面 relayout 依設定（放不下時縮小一點）換工具列按鈕的圖示字型、把按鈕放大
         self.apply_theme_to_controls();
-        if favorites_changed {
+        if rail_changed {
+            self.apply_rail_mode();
+        } else if favorites_changed {
             self.build_tree();
         }
         self.relayout();
@@ -279,6 +286,7 @@ impl App {
         }
         self.cancel_hover();
         self.sync_label_tips();
+        self.sizes_option_applied();
         self.update_chrome();
     }
 

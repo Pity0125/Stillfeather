@@ -17,6 +17,11 @@ $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 $gnu = 'stable-x86_64-pc-windows-gnu'
 $msvc = 'stable-x86_64-pc-windows-msvc'
 
+# MSVC 建置的三個執行檔（主程式、開檔元件 DLL、安裝程式）都把 vcruntime 併進去：VCRUNTIME140.dll 不是
+# Windows 內建的，沒裝過 Visual C++ 可轉散發套件的電腦會打不開。UCRT 照舊用 Windows 內建的 ucrtbase.dll。
+# 只影響 MSVC 工具鏈（GNU 工具鏈本來就不用 vcruntime）。
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib'
+
 function Add-CargoPath {
     if ((Test-Path $cargoBin) -and -not (($env:Path -split ';') -contains $cargoBin)) {
         $env:Path = "$cargoBin;$env:Path"

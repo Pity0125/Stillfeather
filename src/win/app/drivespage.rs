@@ -1,0 +1,225 @@
+//! 「本機」頁（所有磁碟和剩餘空間）在主視窗這邊：換到這一頁、和清單二選一顯示、卡片送來的動作、狀態列。
+//! 畫面在 win/drives.rs；分頁以 `Tab::drives` 標記，路徑欄位是空的，紀錄裡用 `paths::DRIVES_PAGE` 代替。
+
+use super::*;
+use crate::win::drives::{self, Action, Drive};
+use crate::win::scrollbar::list_bar;
+use crate::win::tree::drive_place;
+
+/// 「4 個磁碟」
+fn count_text(n: usize) -> String {
+    trn!(n; "{} 個磁碟", "{} drive", "{} drives", group_digits(n as u64))
+}
+
+/// 讀取失敗、已取消之類的狀態：要照樣顯示，不能被磁碟資訊蓋掉
+fn status_is_problem(status: &str) -> bool {
+    status.starts_with(tr!("無法", "Couldn't")) || status.starts_with(tr!("已取消", "Cancelled"))
+}
+
+impl App {
+    /// 路徑列打「本機」「This PC」之類：前往「本機」頁（目前資料夾裡真的有同名的子資料夾時以子資料夾為準）
+    pub(super) fn wants_drives_page(&self, text: &str, here: &str) -> bool {
+        !self.picker_mode()
+            && paths::is_drives_alias(text)
+            && !full_path_in(text, Some(here)).is_ok_and(|p| fs::on_local_drive(&p) && fs::is_dir(&p))
+    }
+
+    pub(in crate::win) fn drive_view(&self, side: Side) -> HWND {
+        self.drive_views[side.index()]
+    }
+
+    /// 這一欄顯示的是「本機」頁（在這一頁上搜尋時，蓋在上面的是清單）
+    pub(in crate::win) fn shows_drives(&self, side: Side) -> bool {
+        self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.drives && !t.search_mode)
+    }
+
+    fn drive_list(&self) -> Vec<Drive> {
+        fs::drives()
+            .into_iter()
+            .map(|(root, _)| Drive {
+                title: self.location_title(&root),
+                kind: fs::drive_kind(&root),
+                place: drive_place(&root),
+                space: paths::drive_root(&root).and_then(|r| self.drive_space.get(&r).copied()),
+                root,
+            })
+            .collect()
+    }
+
+    /// 清單和磁碟卡片二選一顯示，卡片的內容與選取跟著分頁。焦點在被藏起來的那一個時移到看得到的那一個
+    pub(in crate::win) fn sync_drive_views(&mut self) {
+        let list_data = (self.shows_drives(Side::Left) || self.shows_drives(Side::Right)).then(|| self.drive_list());
+        for side in [Side::Left, Side::Right] {
+            let i = side.index();
+            let (list, view) = (self.lists[i], self.drive_views[i]);
+            if view == 0 || list == 0 {
+                return;
+            }
+            let shown = side == Side::Left || self.ws.dual;
+            let cards = shown && self.shows_drives(side);
+            if let Some(d) = list_data.as_deref().filter(|_| cards) {
+                let cursor = self.bound[i].and_then(|id| self.tabs.get(&id)).and_then(|t| t.drive_cursor.clone());
+                drives::set(view, d, cursor.as_deref());
+            }
+            let focus = unsafe { GetFocus() };
+            let had_focus = drives::contains(view, focus);
+            // 原本顯示的是哪一個（主視窗還沒顯示時 IsWindowVisible 一律是否，所以看樣式）
+            let was_cards = unsafe { GetWindowLongPtrW(view, GWL_STYLE) } as u32 & WS_VISIBLE != 0;
+            unsafe {
+                ShowWindow(view, if cards { SW_SHOWNA } else { SW_HIDE });
+                ShowWindow(list, if shown && !cards { SW_SHOWNA } else { SW_HIDE });
+            }
+            if cards && focus == list {
+                drives::focus(view);
+            } else if !cards && had_focus {
+                unsafe {
+                    SetFocus(list);
+                }
+            }
+            if was_cards != cards {
+                // 清單和磁碟卡片換過來：細線跟著換，不閃出來
+                self.bar_reset_side(side);
+            } else if cards {
+                // 磁碟清單變了（插拔、容量更新）：位置跟著記下
+                self.bar_note(list_bar(side, false));
+            }
+        }
+    }
+
+    /// 分頁換到「本機」頁（同 `navigate`，但沒有要讀的資料夾）
+    pub(super) fn show_drives(&mut self, tab_id: TabId, kind: NavKind, select: Vec<String>) {
+        // 記下離開的資料夾的選取與捲動位置，按上一頁回去時還原
+        self.remember_history_view(tab_id, paths::DRIVES_PAGE);
+        let Some(tab) = self.tabs.get(&tab_id) else { return };
+        let changed = !tab.drives || tab.search_mode;
+        let side = self.ws.side_of(tab_id).filter(|s| self.bound[s.index()] == Some(tab_id) && (*s == Side::Left || self.ws.dual));
+        let _fade = match side {
+            Some(s) if changed => self.crossfade(self.content_fade_areas(s), anim::CROSSFADE_MS),
+            _ => anim::Crossfade::none(),
+        };
+        let count = fs::drives().len();
+        let Some(tab) = self.tabs.get_mut(&tab_id) else { return };
+        // 還在讀的資料夾、搜尋不要了
+        tab.begin_work();
+        let old = if tab.drives { paths::DRIVES_PAGE.to_string() } else { std::mem::take(&mut tab.path) };
+        match kind {
+            NavKind::Normal => {
+                if !old.is_empty() && old != paths::DRIVES_PAGE {
+                    tab.back.push(old);
+                    tab.forward.clear();
+                }
+            }
+            NavKind::Back(steps) => tab.step_history(true, steps as usize, old),
+            NavKind::Forward(steps) => tab.step_history(false, steps as usize, old),
+            NavKind::NoHistory => {}
+        }
+        if tab.search_mode {
+            if tab.recycle.is_some() {
+                self.footer_sticky = false;
+            }
+            tab.leave_search();
+            tab.search_mode = false;
+        }
+        tab.drives = true;
+        tab.path.clear();
+        tab.requested.clear();
+        tab.loading = false;
+        tab.searching = false;
+        tab.stale = false;
+        tab.restored = false;
+        tab.pending_history = None;
+        tab.pending_sort = None;
+        tab.pending_select.clear();
+        tab.pending_rename = false;
+        tab.query.clear();
+        tab.live = None;
+        tab.filter = Category::All;
+        tab.date = None;
+        tab.size = None;
+        tab.entries.clear();
+        tab.refilter();
+        tab.resummarize();
+        tab.view = ViewState::default();
+        tab.media = false;
+        tab.skipped = 0;
+        tab.notice = None;
+        if let Some(root) = select.into_iter().next() {
+            tab.drive_cursor = Some(root);
+        }
+        tab.status = count_text(count);
+        if let Some(s) = side {
+            self.refresh_list(s, true);
+        }
+        if tab_id == self.active_tab_id() {
+            set_window_text(self.address, "");
+        }
+        if side.is_some() {
+            self.hide_preview();
+        }
+        self.update_chrome();
+        invalidate(self.strips[0]);
+        invalidate(self.strips[1]);
+        self.refresh_drive_space(true);
+    }
+
+    /// 插拔磁碟、名稱或剩餘空間變了：卡片與磁碟數量跟著更新
+    pub(in crate::win) fn drives_changed(&mut self) {
+        if !self.tabs.values().any(|t| t.drives) {
+            return;
+        }
+        let text = count_text(fs::drives().len());
+        for t in self.tabs.values_mut().filter(|t| t.drives && !t.search_mode && !t.loading && !status_is_problem(&t.status)) {
+            t.status = text.clone();
+        }
+        self.sync_drive_views();
+    }
+
+    /// 「本機」頁狀態列左邊：選取的磁碟（名稱、種類、剩餘空間）；讀取中、讀不到時照一般的狀態顯示
+    pub(super) fn drive_footer(&self, side: Side) -> Option<FooterInfo> {
+        if !self.shows_drives(side) {
+            return None;
+        }
+        let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
+        if tab.loading || status_is_problem(&tab.status) {
+            return None;
+        }
+        let root = tab.drive_cursor.as_deref()?;
+        let d = self.drive_list().into_iter().find(|d| paths::same_path(&d.root, root))?;
+        // 沒有自訂名稱的磁碟，標題本身就是種類（「本機磁碟 (C:)」），不重複寫一次
+        let mut parts: Vec<String> = (!d.title.starts_with(d.kind_label())).then(|| d.kind_label().to_string()).into_iter().collect();
+        parts.extend(d.space.map(|(free, total)| feather_core::drivepage::space_text(free, total)));
+        Some(FooterInfo { title: d.title, detail: parts.join(" · "), link: false })
+    }
+
+    /// 磁碟卡片送來的動作（見 drives::WM_APP_DRIVES）
+    pub(super) fn drive_action(&mut self, wparam: WPARAM, lparam: LPARAM) {
+        let side = Side::from_index(wparam & 0xF);
+        let Some(action) = Action::from_bits((wparam >> 4) & 0xF) else { return };
+        if !self.shows_drives(side) {
+            return;
+        }
+        let Some(root) = drives::root_at(self.drive_views[side.index()], wparam >> 8) else { return };
+        self.activate(side);
+        let Some(id) = self.bound[side.index()] else { return };
+        match action {
+            Action::Select => {
+                let changed = self.tabs.get_mut(&id).is_some_and(|t| t.drive_cursor.replace(root.clone()).is_none_or(|old| old != root));
+                if changed {
+                    self.update_selection_footer();
+                }
+            }
+            Action::Open => self.navigate(id, &root, NavKind::Normal, vec![]),
+            Action::NewTab => self.open_in_background_tab(side, &root),
+            Action::Menu => {
+                let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+                self.location_menu(root, false, None, pt);
+            }
+            Action::Back => self.go_back(),
+        }
+    }
+
+    /// 焦點在某張磁碟卡片上時，那個磁碟（複製、複製路徑、內容針對它）
+    pub(super) fn focused_drive(&self, focus: HWND) -> Option<String> {
+        self.drive_views.iter().find_map(|v| drives::root_of(*v, focus))
+    }
+}

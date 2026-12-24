@@ -27,6 +27,7 @@ use super::shellreg;
 use super::sys::*;
 use super::tabs;
 use super::theme::{self, glyph, Theme};
+use super::tree::rail_width;
 use super::util::*;
 use feather_core::anim::{RowFx, Tween};
 use feather_core::category::{self, filter_rows, Category, Summary};
@@ -58,6 +59,9 @@ pub(in crate::win) use fileactions::InUse;
 mod keys;
 mod mediacols;
 mod nav;
+mod notes;
+mod sizecol;
+pub(in crate::win) use sizecol::{changed_folders, transfer_changes, SizeColumn};
 mod search;
 mod recycle;
 mod suggest;
@@ -65,6 +69,7 @@ mod tab;
 mod tabmgr;
 mod detach;
 pub(super) use detach::run_detached;
+mod drivespage;
 mod winproc;
 
 pub(super) use tab::{Baked, HistoryView, Tab, ViewState, HISTORY_SELECT_MAX};
@@ -101,6 +106,8 @@ pub struct NewItem {
     pub path: String,
     /// 進入改名（否則只選取）
     pub edit: bool,
+    /// Windows「新增 ▸」剛建立的：記成可以用 Ctrl+Z 刪掉的操作
+    pub created: bool,
 }
 pub const TIMER_DRIVES: usize = 2;
 /// 執行 Windows 右鍵選單的命令後，稍後再重新整理一次（有些命令在背景完成）。
@@ -115,6 +122,10 @@ pub const TIMER_SELECTION: usize = 19;
 pub const TIMER_WHATS_NEW: usize = 21;
 /// 視窗在最前面時定時讀磁碟的剩餘空間（見 `refresh_drive_space`）
 pub const TIMER_SPACE: usize = 22;
+/// 細線捲軸淡出（見 scrollbar.rs）
+pub const TIMER_SCROLLBAR: usize = 25;
+/// 拖放交給 Windows 後，等它搬完才讓備註跟過去（見 app/notes.rs）
+pub const TIMER_NOTES: usize = 26;
 const SPACE_MS: u32 = 3000;
 /// 網路磁碟的剩餘空間最多隔這麼久讀一次
 const REMOTE_SPACE_SECS: u64 = 30;
@@ -155,6 +166,8 @@ pub mod id {
     pub const QUERY: u16 = 105;
     pub const CLEAR: u16 = 108;
     pub const SEARCH: u16 = 109;
+    /// 收合、展開側欄
+    pub const SIDEBAR: u16 = 110;
     pub const NEW_FOLDER: u16 = 120;
     pub const CUT: u16 = 121;
     pub const COPY: u16 = 122;
@@ -199,6 +212,8 @@ pub mod id {
     pub const RESTORE: u16 = 211;
     /// 「清空資源回收筒」：回收筒畫面的按鈕與右鍵選單、側欄的右鍵選單
     pub const EMPTY_BIN: u16 = 212;
+    /// 右鍵選單的「新增備註／編輯備註」
+    pub const EDIT_NOTE: u16 = 213;
     pub const TAB_NEW: u16 = 220;
     pub const TAB_DUPLICATE: u16 = 221;
     pub const TAB_MOVE_LEFT: u16 = 222;
@@ -220,6 +235,7 @@ pub mod id {
     pub const SORT_TAKEN: u16 = 259;
     pub const SORT_DIMENSIONS: u16 = 268;
     pub const SORT_DURATION: u16 = 269;
+    pub const SORT_NOTE: u16 = 276;
     /// 篩選籤「日期」選單：不限、DATE_PRESETS（281…）、自訂範圍
     pub const DATE_ANY: u16 = 280;
     pub const DATE_FIRST: u16 = 281;
@@ -244,6 +260,8 @@ pub mod id {
     pub const PICK_SYSTEM: u16 = 272;
     pub const PICK_TYPE: u16 = 273;
     pub const PICK_NAME: u16 = 274;
+    /// 「檢視 › 顯示 › 資料夾大小」
+    pub const SHOW_FOLDER_SIZES: u16 = 275;
     /// 檔案類型選單的項目：PICK_TYPE_FIRST + 第幾個類型
     pub const PICK_TYPE_FIRST: u16 = 300;
 }
@@ -273,10 +291,11 @@ pub(super) fn shortcut_command(id: u16) -> Option<keymap::Cmd> {
     use keymap::Cmd::*;
     Some(match id {
         id::TAB_NEW => NewTab, id::TAB_CLOSE => CloseTab, id::TAB_MOVE_LEFT => MoveTabLeft, id::TAB_MOVE_RIGHT => MoveTabRight,
-        id::BACK => Back, id::FORWARD => Forward, id::UP => Up, id::REFRESH => Refresh, id::SEARCH => Search, id::DUAL => ToggleDual,
+        id::SIDEBAR => ToggleSidebar, id::BACK => Back, id::FORWARD => Forward, id::UP => Up, id::REFRESH => Refresh, id::SEARCH => Search, id::DUAL => ToggleDual,
         id::SETTINGS => Settings, id::UNDO => Undo, id::OPEN => Open, id::COPY => Copy, id::CUT => Cut, id::PASTE => Paste,
         id::DELETE => Delete, id::RENAME => Rename, id::NEW_FOLDER => NewFolder, id::COPY_PATH => CopyPath,
         id::PROPERTIES => Properties, id::SELECT_ALL => SelectAll, id::HELP => Help,
+        c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => View((c - id::VIEW_FIRST + 1) as u8),
         _ => return None,
     })
 }
@@ -350,8 +369,8 @@ pub enum WorkerMsg {
     Recycle { tab: TabId, generation: u64, entries: Vec<Entry>, items: Vec<BinItem>, truncated: bool },
     /// 資源回收筒自動重新讀取的結果（有變才換掉清單，見 watch.rs）
     RecycleAuto { tab: TabId, generation: u64, entries: Vec<Entry>, items: Vec<BinItem>, truncated: bool },
-    /// 選取的資料夾大小算好了（None：取消了；見 request_folder_size）
-    FolderSize { path: String, size: Option<fs::FolderSize> },
+    /// 一個資料夾的大小算好了（清單「大小」欄或狀態列，見 win/foldersize.rs）
+    FolderSize(crate::win::foldersize::Done),
     /// 一個磁碟的剩餘空間讀好了；這一輪（本機或網路磁碟）都讀完了（見 refresh_drive_space）
     DriveSpace { root: String, space: Option<(u64, u64)>, label: Option<String> },
     DriveSpaceDone { remote: bool },
@@ -393,16 +412,7 @@ pub fn tab_model(side: Side) -> tabs::Model {
                 None => String::new(),
             })
             .collect(),
-        icons: g
-            .tabs
-            .iter()
-            .map(|id| match a.tabs.get(id) {
-                Some(t) if t.recent => glyph::HISTORY,
-                Some(t) if t.recycle.is_some() => glyph::DELETE,
-                Some(t) if t.search_mode => glyph::SEARCH,
-                _ => glyph::FOLDER,
-            })
-            .collect(),
+        icons: g.tabs.iter().map(|id| tab_icon(a.tabs.get(id), a.theme.windows_icons)).collect(),
         selected: g.selected,
         outline: a.card_border(side.index()),
     }
@@ -427,12 +437,36 @@ pub fn tab_strip(side: Side) -> HWND {
     }
 }
 
+/// 分頁標題前面的圖示：`windows` 是圖示樣式用 Windows 的
+fn tab_icon(tab: Option<&Tab>, windows: bool) -> tabs::TabIcon {
+    use super::tree::Place;
+    let (glyph, place) = match tab {
+        Some(t) if t.display_path() == paths::DRIVES_PAGE && !t.search_mode => (glyph::THIS_PC, Some(Place::ThisPc)),
+        Some(t) if t.recent => (glyph::HISTORY, Some(Place::Recent)),
+        Some(t) if t.recycle.is_some() => (glyph::DELETE, Some(Place::RecycleBin)),
+        // 搜尋結果不是某個位置：兩種樣式都是放大鏡
+        Some(t) if t.search_mode => (glyph::SEARCH, None),
+        Some(_) => (glyph::FOLDER, Some(Place::Folder)),
+        None => (glyph::FOLDER, None),
+    };
+    let system = place.filter(|_| windows).map(|place| {
+        let path = tab.map(Tab::display_path).unwrap_or_default();
+        let place = if place == Place::Folder { super::tree::folder_place(&path) } else { place };
+        super::placeicons::source(place, &path, false)
+    });
+    tabs::TabIcon { glyph, system }
+}
+
 pub fn chip_model() -> chips::Model {
     app().chips_model()
 }
 
 pub fn crumb_model() -> Vec<(String, String)> {
-    app().active_tab().map(|t| paths::segments(&t.display_path())).unwrap_or_default()
+    let path = app().active_tab().map(Tab::display_path).unwrap_or_default();
+    if path == paths::DRIVES_PAGE {
+        return vec![(paths::drives_page_title().into(), path)];
+    }
+    paths::segments(&path)
 }
 
 /// 麵包屑哪一段的子資料夾選單開著（那一段的箭頭朝下）
@@ -464,6 +498,8 @@ pub(super) enum NodeKind {
     Recent,
     /// 「資源回收筒」（見 recyclebin.rs）
     Recycle,
+    /// 「本機」：所有磁碟和剩餘空間（見 app/drivespage.rs）
+    ThisPc,
 }
 
 pub(super) struct Node {
@@ -498,9 +534,14 @@ pub(super) struct Layout {
     pub action_labels: ActionLabels,
     /// 檔案清單卡片
     pub panes: [RECT; 2],
+    /// 兩欄清單看得到的範圍，以及有沒有留橫的捲軸（見 scrollbar.rs）
+    pub lists: [RECT; 2],
+    pub hbar: [bool; 2],
     pub pane_splitter: Option<RECT>,
     /// 底部的單行狀態列（選擇器是檔名欄與按鈕）
     pub footer: RECT,
+    /// 狀態列右邊的檢視按鈕（沒有要顯示的按鈕時是空的；「本機」頁上收起來）
+    pub status_views: RECT,
     /// 第一次開啟時狀態列上方的「三個小技巧」卡片（沒有顯示時是空的）
     pub welcome: RECT,
 }
@@ -549,18 +590,6 @@ enum Drag {
     Split,
 }
 
-/// 資料夾大小的文字：「1.2 GB（3,456 個檔案）」；項目太多沒算完時「超過 1.2 GB」
-fn folder_size_label(size: &fs::FolderSize) -> String {
-    let bytes = format_size(Some(size.bytes));
-    if size.partial {
-        trf!("超過 {}（項目太多，沒有算完）", "Over {} (too many items to finish)", bytes)
-    } else if size.files == 0 && size.folders == 0 {
-        tr!("空的資料夾", "Empty folder").to_string()
-    } else {
-        trn!(size.files; "{}（{} 個檔案）", "{} ({} file)", "{} ({} files)", bytes, group_digits(size.files))
-    }
-}
-
 /// 底部狀態列左側：主要文字（項目數或「已選取 N 個項目」）與細節。
 #[derive(Default)]
 struct FooterInfo {
@@ -580,6 +609,8 @@ pub struct App {
     pub(super) tabs: HashMap<TabId, Tab>,
     pub(super) bound: [Option<TabId>; 2],
     pub(super) lists: [HWND; 2],
+    /// 「本機」頁的磁碟卡片：和清單同一個位置，二選一顯示（見 app/drivespage.rs）
+    pub(super) drive_views: [HWND; 2],
     pub(super) pane_status: [HWND; 2],
     pub(super) strips: [HWND; 2],
     pub(super) crumbs: HWND,
@@ -587,7 +618,14 @@ pub struct App {
     pub(super) tree: HWND,
     pub(super) address: HWND,
     pub(super) query: HWND,
+    pub(super) sidebar_btn: HWND,
+    /// 狀態列右邊的檢視按鈕（順序同 feather_core::view::ALL；顯示哪幾個照設定）
+    pub(super) status_view_btns: [HWND; 8],
     back_btn: HWND,
+    /// 收合側欄的圖示字型（邊長、字型），見 tree/rail.rs
+    pub(super) rail_font: (i32, HFONT),
+    /// 收合側欄上正在顯示名稱提示的那一列（0 是沒有）
+    pub(super) rail_tip: HTREEITEM,
     forward_btn: HWND,
     up_btn: HWND,
     refresh_btn: HWND,
@@ -644,6 +682,10 @@ pub struct App {
     pub(super) show_hidden: bool,
     /// 每個資料夾記住的檢視模式
     pub(super) views: FolderViews,
+    /// 並排、內容檢視每格要不要多一行備註（見 pane.rs 的 fit_tiles）
+    pub(super) tile_notes: [std::cell::Cell<bool>; 2],
+    /// 使用者寫的備註（清單的「備註」欄，見 app/notes.rs）
+    pub(in crate::win) note_store: notes::NoteStore,
     /// 兩欄目前套用的檢視模式（依各自顯示的資料夾）
     pub(super) view: [ViewMode; 2],
     pub(super) op_busy: bool,
@@ -665,12 +707,12 @@ pub struct App {
     welcome: bool,
     /// 小技巧卡片的 × 的位置（畫出來時才有）
     welcome_close: Option<RECT>,
-    /// 正在算大小的資料夾（選取一個資料夾時；換了選取就取消）
+    /// 狀態列正在算大小的資料夾（路徑鍵與取消旗標；換了選取就取消）
     folder_size_job: Option<(String, Arc<AtomicBool>)>,
     /// 這次算狀態列時有選取一個資料夾（沒有時取消正在算的大小）
     folder_size_touched: bool,
-    /// 算好的資料夾大小（小寫路徑 → 算好的時間與大小；一分鐘內再選到直接用，檔案作業完成後清掉）
-    folder_sizes: HashMap<String, (std::time::Instant, fs::FolderSize)>,
+    /// 清單「大小」欄的資料夾大小，以及算好的結果（狀態列共用，見 app/sizecol.rs）
+    pub(in crate::win) sizes: SizeColumn,
     /// 各磁碟的剩餘空間與總容量（`C:\` → (剩餘, 總共)；側欄的用量條與狀態列）
     pub(super) drive_space: HashMap<String, (u64, u64)>,
     /// 磁碟區名稱（根目錄 → 名稱；背景和剩餘空間一起讀），顯示成「Windows (C:)」
@@ -694,6 +736,8 @@ pub struct App {
     /// 路徑列是 Ctrl+P 的快速前往：打開時讀到的最近去過與釘選的資料夾
     quick_go: Option<QuickSources>,
     pub(super) updating_list: bool,
+    /// 細線捲軸（見 scrollbar.rs）
+    pub(super) bars: super::scrollbar::Bars,
     /// 這一欄的選取改了，狀態列等還沒跟上（見 `selection_changed`）
     pub(super) selection_dirty: [bool; 2],
     /// 上次讓狀態列等跟上選取的時間（`anim::now`）
@@ -709,6 +753,8 @@ pub struct App {
     /// 清單列的選取與懸停動畫；捲動位置變了就不替新出現的列播放動畫。
     pub(super) list_fx: [RowFx<usize>; 2],
     pub(super) list_top: [isize; 2],
+    /// 大、中圖示檢視預設的格子大小（寬, 高）；藏著捲軸時可能加寬，見 `fit_cells`
+    pub(super) icon_cell: [(i32, i32); 2],
     /// 淡化的那一列圖示下面的底色（畫完圖示後蓋上，見 list_custom_draw）
     pub(super) list_wash: [COLORREF; 2],
     pub(super) tree_fx: RowFx<HTREEITEM>,
@@ -750,6 +796,8 @@ pub struct App {
     pub(super) rename_rejected: Option<(String, String)>,
     /// 改名編輯框是按 Enter 結束的
     pub(super) rename_enter: bool,
+    /// 改名框打開時放的字（和現在的比，判斷使用者打字了沒有）
+    pub(super) rename_shown: String,
     /// 由「剪下」貼上的檔案：移動完成後清空剪貼簿（與檔案總管相同），避免再貼一次全部失敗
     pub(super) paste_cut: Option<Vec<String>>,
     /// 複製、移動開始時顯示目的地的分頁和它當時選取的項目：完成時選取沒變過，才改成選取剛貼上的項目
@@ -878,7 +926,9 @@ fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std::sync::Mut
         return Err(tr!("另一個視窗已更新設定。切回此視窗後請重試。", "Another window updated the settings. Switch back to this window and retry.").into());
     }
     write_atomic(path, encoded)?;
-    *previous = Some(next.clone());
+    // 記下「重新讀回來」的樣子。記憶體裡的版本有讀回來不會一樣的欄位（資料夾檢視記錄的先後編號），
+    // 直接拿它比，同一個資料夾改到第三次就會被誤認成別的視窗改過，之後都存不進去
+    *previous = Some(parse(encoded).unwrap_or_else(|_| next.clone()));
     Ok(())
 }
 
@@ -1100,6 +1150,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     chips::register(hinst);
     crumbs::register(hinst);
     crumbmenu::register(hinst);
+    super::drives::register(hinst);
     preview::register(hinst);
     settings_dialog::register(hinst);
     super::batchrename::register(hinst);
@@ -1183,6 +1234,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     let show_hidden = settings.show_hidden || pick.as_ref().is_some_and(|p| p.req.show_hidden);
     let default_view = settings.view_mode;
     let (views, views_error) = load_folder_views();
+    let (note_store, notes_error) = notes::NoteStore::load();
     *LAST_SETTINGS.lock().unwrap() = Some(settings.clone());
     // 自訂的側欄圖示（設定選了才讀）
     let logo = load_logo(&settings);
@@ -1195,6 +1247,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         tabs: tabs_map,
         bound: [None, None],
         lists: [0, 0],
+        drive_views: [0, 0],
         pane_status: [0, 0],
         strips: [0, 0],
         crumbs: 0,
@@ -1202,7 +1255,11 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         tree: 0,
         address: 0,
         query: 0,
+        sidebar_btn: 0,
+        status_view_btns: [0; 8],
         back_btn: 0,
+        rail_font: (0, 0),
+        rail_tip: 0,
         forward_btn: 0,
         up_btn: 0,
         refresh_btn: 0,
@@ -1238,6 +1295,8 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         node_token: 0,
         show_hidden,
         views,
+        note_store,
+        tile_notes: Default::default(),
         view: [default_view; 2],
         op_busy: false,
         footer: tr!("就緒", "Ready").into(),
@@ -1252,7 +1311,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         welcome_close: None,
         folder_size_job: None,
         folder_size_touched: false,
-        folder_sizes: HashMap::new(),
+        sizes: Default::default(),
         drive_space: HashMap::new(),
         drive_labels: HashMap::new(),
         space_reads: Default::default(),
@@ -1267,6 +1326,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         suggest: None,
         quick_go: None,
         updating_list: false,
+        bars: super::scrollbar::Bars::new(),
         selection_dirty: [false, false],
         selection_flushed: 0.0,
         builtin_marquee: [false, false],
@@ -1275,6 +1335,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         typeahead: TypeAhead::default(),
         list_fx: [RowFx::default(), RowFx::default()],
         list_top: [-1, -1],
+        icon_cell: [(0, 0); 2],
         list_wash: [0; 2],
         tree_fx: RowFx::default(),
         tree_top: 0,
@@ -1298,6 +1359,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         rename_next: None,
         rename_rejected: None,
         rename_enter: false,
+        rename_shown: String::new(),
         paste_cut: None,
         paste_guard: Vec::new(),
         cut_paths: HashSet::new(),
@@ -1355,14 +1417,14 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     a.focus_list(Side::Left);
     if a.picker_mode() {
         // 選擇器：不開指定的路徑、不檢查更新；從程式指定（或上次用）的資料夾開始
-        let _ = (settings_error, views_error);
+        let _ = (settings_error, views_error, notes_error);
         a.picker_start();
     } else if let Some(transfer) = incoming {
         a.receive_tab(transfer);
     } else {
         a.open_paths(paths_in, true, restored);
         let settings_ok = settings_error.is_none();
-        if let Some(e) = settings_error.or(views_error) {
+        if let Some(e) = settings_error.or(views_error).or(notes_error) {
             a.set_footer(e);
         }
         if settings_ok {
@@ -1484,6 +1546,10 @@ impl App {
         self.chips = chips::create(hwnd);
         let icon = |id: u16, g: char, text: &str, surface: Surface| controls::create(hwnd, id, Kind::Icon(g), text, surface, false);
         let round = |id: u16, g: char, text: &str| controls::create(hwnd, id, Kind::Round(g), text, Surface::Page, false);
+        let sidebar_name = if self.settings.sidebar_collapsed { tr!("展開側欄", "Expand the sidebar") } else { tr!("收合側欄", "Collapse the sidebar") };
+        // 側欄收合、展開：側欄右緣中間的小箭頭（位置見 relayout）
+        let chevron = if self.settings.sidebar_collapsed { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT };
+        self.sidebar_btn = controls::create(hwnd, id::SIDEBAR, Kind::Edge(chevron), sidebar_name, Surface::Page, false);
         self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back"), Surface::Page);
         self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward"), Surface::Page);
         self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up"), Surface::Page);
@@ -1521,6 +1587,7 @@ impl App {
             self.action_buttons.push(round(cid, g, text));
         }
         // 最右邊：排序與檢視（顯示隱藏項目、副檔名在「檢視 › 顯示」裡）
+        self.status_view_btns = self.create_status_views();
         self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort"), Surface::Page, false);
         self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View"), Surface::Page, false);
         // 這一列的圖示跟著「工具列圖示大小」（設定 › 文字與語言）
@@ -1533,6 +1600,7 @@ impl App {
         controls::set_subtle(self.help_btn);
         self.tree = self.create_tree();
         self.lists = [self.create_list(id::LIST_LEFT, Side::Left), self.create_list(id::LIST_RIGHT, Side::Right)];
+        self.drive_views = [super::drives::create(hwnd, Side::Left), super::drives::create(hwnd, Side::Right)];
         self.pane_status = [create_static(hwnd), create_static(hwnd)];
         self.preview.popup = preview::create_popup(hwnd);
         self.crumb_menu.popup = crumbmenu::create_popup(hwnd);
@@ -1590,16 +1658,17 @@ impl App {
     }
 
     fn sync_shortcut_tips(&self, message: u32) {
-        let mut tipped: Vec<HWND> = vec![self.back_btn, self.forward_btn, self.up_btn, self.refresh_btn, self.clear_btn, self.search_btn, self.help_btn];
+        let mut tipped: Vec<HWND> = vec![self.sidebar_btn, self.back_btn, self.forward_btn, self.up_btn, self.refresh_btn, self.clear_btn, self.search_btn, self.help_btn];
         tipped.extend(self.top_buttons.iter().copied());
         tipped.extend(self.action_buttons.iter().skip(1).copied());
         tipped.extend([self.sort_btn, self.view_btn]);
+        tipped.extend(self.status_view_btns);
         for b in tipped {
             self.set_tooltip(b, message);
         }
     }
 
-    fn set_tooltip(&self, target: HWND, message: u32) {
+    pub(super) fn set_tooltip(&self, target: HWND, message: u32) {
         let mut name = window_text(target);
         let id = unsafe { GetWindowLongPtrW(target, -12 /* GWLP_ID */) } as u16;
         if let Some(cmd) = shortcut_command(id) {
@@ -1678,6 +1747,7 @@ impl App {
         let mut all: Vec<HWND> = vec![
             self.address,
             self.query,
+            self.sidebar_btn,
             self.back_btn,
             self.forward_btn,
             self.up_btn,
@@ -1696,11 +1766,15 @@ impl App {
         all.extend(self.top_buttons.iter().copied());
         all.extend(self.action_buttons.iter().copied());
         all.extend([self.empty_btn, self.sort_btn, self.view_btn]);
+        all.extend(self.status_view_btns);
         if let Some(p) = self.picker.as_ref() {
             all.extend([p.name_edit, p.type_btn, p.ok_btn, p.cancel_btn, p.system_btn]);
         }
         for h in all {
             invalidate(h);
+        }
+        for view in self.drive_views {
+            super::drives::repaint(view);
         }
     }
 
@@ -1876,12 +1950,27 @@ impl App {
         let mut pos: Vec<(HWND, RECT, bool)> = Vec::new();
 
         // ---- 側欄卡片（全高）
-        let sidebar_w = s(self.settings.sidebar_width).min((w - s(640)).max(s(SIDEBAR_MIN)));
+        let rail = self.rail();
+        let sidebar_w = if rail { s(rail_width(self.settings.rail_icon_size)) } else { s(self.settings.sidebar_width).min((w - s(640)).max(s(SIDEBAR_MIN))) };
         l.sidebar = RECT { left: m, top: m, right: m + sidebar_w, bottom: h - m };
         // 不顯示圖示與名稱時標頭沒有高度：資料夾樹往上補滿，說明按鈕改放在右上角。
         // 顯示時標頭的高度看圖示的大小與位置（放大、往下移時變高，資料夾樹跟著往下）
         let brand = self.settings.show_brand;
-        if brand {
+        if brand && rail {
+            // 收合時只放小圖示（自訂圖片照比例縮進方框），不放名稱
+            let size = self.rail_badge_px().min(s(36));
+            let (iw, ih) = match &self.logo {
+                Some(g) if g.width > 0 && g.height > 0 => {
+                    let (gw, gh) = (g.width as i32, g.height as i32);
+                    if gw >= gh { (size, (size * gh / gw).max(1)) } else { ((size * gw / gh).max(1), size) }
+                }
+                _ => (size, size),
+            };
+            let top = l.sidebar.top + s(12);
+            l.logo = RECT::new((l.sidebar.left + l.sidebar.right - iw) / 2, top + (size - ih) / 2, iw, ih);
+            l.brand = RECT { left: l.sidebar.left, top: l.sidebar.top, right: l.sidebar.right, bottom: top + size };
+            l.brand_band = (top, top + size);
+        } else if brand {
             let (left, top) = (l.sidebar.left + s(16), l.sidebar.top + s(16));
             let h = self.brand_header(l.sidebar.width());
             l.brand = RECT { left, top, right: l.sidebar.right - s(52), bottom: top + h.height };
@@ -1897,10 +1986,20 @@ impl App {
         // 說明按鈕與圖示垂直置中，靠右但不貼邊
         let help = s(30);
         let pick = self.picker_mode();
-        pos.push((self.help_btn, RECT::new(l.sidebar.right - s(14) - help, (l.brand_band.0 + l.brand_band.1 - help) / 2, help, help), !pick && brand));
-        pos.push((self.tree, self.tree_rect(&l, l.sidebar.bottom - s(12)), true));
-        let gap = s(18);
+        pos.push((self.help_btn, RECT::new(l.sidebar.right - s(14) - help, (l.brand_band.0 + l.brand_band.1 - help) / 2, help, help), !pick && brand && !rail));
+        // 側欄樹往右多出一個捲軸寬（裁掉，見 fit_rail_rows）；收合時自己算
+        let mut tree = self.tree_rect(&l, l.sidebar.bottom - s(12));
+        if !rail {
+            tree.right += super::scrollbar::native_size(self.theme.dpi).0;
+        }
+        pos.push((self.tree, tree, true));
+        let gap = if rail { s(16) } else { s(18) };
         l.sidebar_splitter = RECT { left: l.sidebar.right, top: l.sidebar.top, right: l.sidebar.right + gap, bottom: l.sidebar.bottom };
+        // 收合、展開的小箭頭：側欄和內容之間、垂直置中。分隔線其他部分照舊可以拖寬度；
+        // 拖曳中先藏起來，不擋住拖曳線
+        let (handle_w, handle_h) = (s(14), s(44));
+        let handle = RECT::new(l.sidebar.right + (gap - handle_w) / 2, (l.sidebar.top + l.sidebar.bottom - handle_h) / 2, handle_w, handle_h);
+        pos.push((self.sidebar_btn, handle, self.drag != Some(Drag::Sidebar)));
         let cl = l.sidebar.right + gap;
         let cr = w - m;
         l.content_left = cl;
@@ -1917,8 +2016,8 @@ impl App {
         let round = s(40);
         let mut x = cr - round;
         for b in self.top_buttons.iter().rev() {
-            // 右上角的說明按鈕只在不顯示側欄的圖示與名稱時出現
-            let show = !pick && (*b != self.help_top || !brand);
+            // 右上角的說明按鈕只在側欄放不下時出現（不顯示圖示與名稱、或收合）
+            let show = !pick && (*b != self.help_top || !brand || rail);
             pos.push((*b, if show { RECT::new(x, row_top + (row_h - round) / 2, round, round) } else { RECT::default() }, show));
             if show {
                 x -= round + s(8);
@@ -1972,7 +2071,7 @@ impl App {
             ax += menu_w + s(6);
         }
         l.chips = RECT { left: cl, top: bar_top, right: (cr - actions_w - s(16)).max(cl), bottom: bar_top + act };
-        pos.push((self.chips, l.chips, !pick));
+        pos.push((self.chips, l.chips, !pick && !self.shows_drives(self.active_side())));
 
         // ---- 分頁（選擇器沒有：清單卡片直接接在動作列下）
         let strip_top = bar_top + act + s(4);
@@ -1983,6 +2082,7 @@ impl App {
         // 狀態列的字跟著文字大小放大，高度至少容得下一行
         let status_h = if pick { s(62) } else { s(26).max(self.theme.fonts.body_height + s(8)) };
         l.footer = RECT { left: cl, top: h - m - status_h, right: cr, bottom: h - m };
+        l.status_views = self.layout_status_views(l.footer, status_h, &mut pos);
         if pick {
             pos.extend(self.picker_bar_layout(l.footer));
         }
@@ -2016,11 +2116,23 @@ impl App {
             let visible = i == 0 || self.ws.dual;
             let pane = l.panes[i];
             let status_h = if pane_status { s(22).max(self.theme.fonts.body_height + s(6)) } else { 0 };
-            let list = RECT { left: pane.left + s(10), top: pane.top + s(6), right: pane.right - s(10), bottom: pane.bottom - s(6) - status_h };
+            let mut list = RECT { left: pane.left + s(10), top: pane.top + s(6), right: pane.right - s(10), bottom: pane.bottom - s(6) - status_h };
             let status = RECT { left: pane.left + s(20), top: list.bottom + s(2), right: pane.right - s(20), bottom: pane.bottom - s(4) };
-            pos.push((self.lists[i], list, visible));
+            let side = Side::from_index(i);
+            let hbar = self.needs_hbar(side);
+            // 橫的細線畫在清單下緣：雙欄時下面緊接著狀態文字，另外讓出空間
+            if pane_status && hbar {
+                list.bottom -= s(6);
+            }
+            l.lists[i] = list;
+            l.hbar[i] = hbar;
+            let cards = self.shows_drives(side);
+            // Windows 捲軸放在看得到的範圍外面（移動後在 clip_lists 裁掉）
+            pos.push((self.lists[i], self.list_window(side, list, hbar), visible && !cards));
+            pos.push((self.drive_views[i], list, visible && cards));
             pos.push((self.pane_status[i], status, visible && pane_status));
         }
+        let sidebar_resized = l.sidebar.width() != self.layout.sidebar.width();
         self.layout = l;
         // 工具列圖示的大小換了（設定改了，或視窗變窄、變寬而放大縮小）：換工具列按鈕的圖示字型，重畫這一列
         if fit != self.theme.icon_size {
@@ -2030,14 +2142,23 @@ impl App {
             }
         }
         move_windows(&pos);
+        self.clip_lists();
+        self.fit_rail_rows();
         unsafe {
             InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            // 側欄的寬度變了：樹狀圖只重畫新露出的部分，靠右的剩餘空間、用量條、選取膠囊會留下舊的殘影（像畫面撕裂），整個重畫
+            if sidebar_resized {
+                InvalidateRect(self.tree, std::ptr::null(), 0);
+            }
         }
         for side in [Side::Left, Side::Right] {
             self.fit_columns(side);
         }
         for h in [self.strips[0], self.strips[1], self.chips, self.crumbs] {
             invalidate(h);
+        }
+        for bar in 0..super::scrollbar::BARS {
+            self.bar_reset(bar);
         }
     }
 
@@ -2075,6 +2196,7 @@ impl App {
             self.crossfade(vec![self.layout.crumbs.inflate(self.s(4), self.s(8))], anim::HOVER_MS)
         };
         let path = self.active_tab().map(|t| t.display_path()).unwrap_or_default();
+        let path = if path == paths::DRIVES_PAGE { paths::drives_page_title().into() } else { path };
         set_window_text(self.address, &path);
         self.address_editing = true;
         self.relayout();
@@ -2170,7 +2292,7 @@ impl App {
         // 側欄標頭的圖示：大小在版面裡算好（依 DPI 與設定的大小；自訂圖片照比例，見 relayout），
         // 第一次畫、大小改變或換了自訂圖片時才重建
         let show_brand = self.settings.show_brand;
-        let show_name = self.settings.show_brand_name;
+        let show_name = self.settings.show_brand_name && !self.rail();
         let (logo_w, logo_h) = (self.layout.logo.width(), self.layout.logo.height());
         let key = (logo_w, logo_h, self.logo_gen);
         if show_brand && self.brand_icon_key != key {
@@ -2301,6 +2423,9 @@ impl App {
                     theme::round_rect(dc, &bar, s(4), Some(p.accent), None);
                 }
 
+                // ---- 清單、側欄的細線捲軸（畫在卡片邊緣的空隙，見 scrollbar.rs）
+                self.paint_bars(dc);
+
                 // ---- 選擇器：檔名欄與按鈕（取代浮動狀態列）
                 if self.picker_mode() {
                     self.paint_picker_bar(dc, l.footer);
@@ -2314,7 +2439,9 @@ impl App {
                     anim::request_rects(self.hwnd, vec![ft]);
                 }
                 let right_w = (ft.width() / 3).min(s(360));
-                let rr = RECT { left: ft.right - s(12) - right_w, right: ft.right - s(12), ..ft };
+                // 右邊的檢視按鈕（「本機」頁上收起來）
+                let right_edge = if l.status_views.width() > 0 && !self.shows_drives(self.active_side()) { l.status_views.left - s(8) } else { ft.right - s(12) };
+                let rr = RECT { left: right_edge - right_w, right: right_edge, ..ft };
                 // 右邊只是分頁數這類短字時，空出來的寬度讓給左邊（有操作結果、進度、更新提示時維持固定寬度，左邊才不會跳動）
                 let idle = !self.op_busy && !self.footer_sticky && self.whats_new.is_none();
                 let right_used = if idle { theme::text_width(dc, &self.footer, f.body).min(right_w) } else { right_w };
@@ -2539,6 +2666,9 @@ impl App {
             }
         }
         controls::set_enabled(self.empty_btn, recycle && self.active_tab().is_some_and(|t| !t.searching && !t.entries.is_empty()));
+        let drives = self.shows_drives(side);
+        controls::set_enabled(self.sort_btn, !drives);
+        controls::set_enabled(self.view_btn, !drives);
         if self.bin_toolbar.replace(recycle) != recycle {
             if let Some(delete) = self.action_buttons.get(DELETE_BUTTON) {
                 set_window_text(*delete, delete_tip(recycle));
@@ -2553,7 +2683,7 @@ impl App {
         let tab_id = self.active_tab_id();
         let (path, can_back, can_fwd, can_up, query) = match self.tabs.get(&tab_id) {
             // 資源回收筒：上一頁、上一層都回到原本的資料夾
-            Some(t) => (t.path.clone(), !t.back.is_empty() || t.recycle.is_some(), !t.forward.is_empty(), paths::up_target(&t.path).is_some() || t.recycle.is_some(), t.query.clone()),
+            Some(t) => (t.path.clone(), !t.back.is_empty() || t.recycle.is_some(), !t.forward.is_empty(), paths::up_target(&t.path).is_some() || self.up_to_drives(&t.path) || t.recycle.is_some(), t.query.clone()),
             None => (String::new(), false, false, false, String::new()),
         };
         if self.address_editing && unsafe { GetFocus() } != self.address {
@@ -2567,7 +2697,15 @@ impl App {
         controls::set_enabled(self.back_btn, can_back);
         controls::set_enabled(self.forward_btn, can_fwd);
         controls::set_enabled(self.up_btn, can_up);
-        controls::set_enabled(self.refresh_btn, !path.is_empty());
+        controls::set_enabled(self.refresh_btn, !path.is_empty() || self.shows_drives(side));
+        // 「本機」頁沒有東西可以依類型、日期、大小篩選
+        if self.picker.is_none() {
+            unsafe {
+                ShowWindow(self.chips, if self.shows_drives(side) { SW_HIDE } else { SW_SHOWNA });
+            }
+        }
+        self.sync_drive_views();
+        self.sync_status_views();
         self.update_action_states();
         // 殼層視窗清單登記的位置：作用中分頁顯示的資料夾（讀取新資料夾時 path 還是舊的，讀好才換）；搜尋結果、首頁不登記
         if self.picker.is_none() {
@@ -2663,6 +2801,9 @@ impl App {
     }
 
     fn footer_info_for(&mut self, side: Side) -> FooterInfo {
+        if let Some(info) = self.drive_footer(side) {
+            return info;
+        }
         let count = self.selected_count(side);
         if count == 0 {
             let (title, detail, link) = self.folder_status_line();
@@ -2681,6 +2822,10 @@ impl App {
                 let date = format_filetime(e.modified);
                 if !date.is_empty() {
                     parts.push(date);
+                }
+                // 備註欄藏起來、或視窗太窄放不下時，選取後在這裡看得到
+                if let Some(note) = &e.note {
+                    parts.push(trf!("備註：{}", "Note: {}", note));
                 }
                 return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected").to_string(), detail: parts.join(" · "), link: false };
             }
@@ -2707,34 +2852,32 @@ impl App {
         FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64)), detail, link: false }
     }
 
-    /// 選取一個資料夾時狀態列的大小：算好的（一分鐘內）直接用，否則在背景算（等選取停 0.2 秒才開始，
-    /// 按住方向鍵經過的資料夾不會每個都算），先顯示「正在計算大小…」。連結、網路上的資料夾不算。
+    /// 選取一個資料夾時狀態列的大小：算好的（一分鐘內、之後沒有檔案作業改過）直接用，否則在背景算
+    /// （等選取停 0.2 秒才開始，按住方向鍵經過的資料夾不會每個都算），先顯示「正在計算大小…」。
+    /// 連結、網路上的資料夾不算。
     fn folder_size_text(&mut self, e: &Entry) -> Option<String> {
         let path = e.full_path();
         if e.is_link || !fs::on_local_drive(&path) {
             return None;
         }
         self.folder_size_touched = true;
-        if let Some((at, size)) = self.folder_sizes.get(&path.to_lowercase()) {
-            if at.elapsed() < std::time::Duration::from_secs(60) {
-                return Some(folder_size_label(size));
-            }
+        let key = paths::path_key(&path);
+        let now = unsafe { GetTickCount64() };
+        if let Some(r) = self.sizes.results.get(&key).filter(|r| feather_core::foldersize::status_fresh(r, now)) {
+            // 有算好的：之前選的那個不用再算了
+            self.cancel_folder_size();
+            return Some(feather_core::foldersize::status_text(&r.size));
         }
         let calculating = tr!("正在計算大小…", "Calculating size…").to_string();
-        if self.folder_size_job.as_ref().is_some_and(|(p, _)| paths::same_path(p, &path)) {
+        if self.folder_size_job.as_ref().is_some_and(|(k, c)| *k == key && !c.load(Ordering::Relaxed)) {
             return Some(calculating);
         }
         self.cancel_folder_size();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.folder_size_job = Some((path.clone(), cancel.clone()));
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            let size = fs::folder_size(&path, &cancel);
-            post(WorkerMsg::FolderSize { path, size });
-        });
+        // 拖放中、或檔案作業正在動它：做完再算
+        if !self.sizes.queue.holding(&key) {
+            let cancel = self.sizes.queue.start_status(key.clone(), path, e.modified);
+            self.folder_size_job = Some((key, cancel));
+        }
         Some(calculating)
     }
 
@@ -2766,27 +2909,12 @@ impl App {
         super::watch::unregister_drive_events(std::mem::take(&mut self.drive_events));
     }
 
-    pub(super) fn folder_sizes_clear(&mut self) {
-        self.folder_sizes.clear();
-    }
-
     fn cancel_folder_size(&mut self) {
         if let Some((_, cancel)) = self.folder_size_job.take() {
             cancel.store(true, Ordering::Relaxed);
+            // 畫面上還看得到它的話，清單那邊接著算
+            self.sizes_touch(false);
         }
-    }
-
-    /// 資料夾大小算好了：記下來，還選著它就更新狀態列（不重播淡入，數字直接換上）
-    pub(super) fn on_folder_size(&mut self, path: String, size: Option<fs::FolderSize>) {
-        if self.folder_size_job.as_ref().is_some_and(|(p, _)| paths::same_path(p, &path)) {
-            self.folder_size_job = None;
-        }
-        let Some(size) = size else { return };
-        if self.folder_sizes.len() > 128 {
-            self.folder_sizes.clear();
-        }
-        self.folder_sizes.insert(path.to_lowercase(), (std::time::Instant::now(), size));
-        self.refresh_footer_quietly();
     }
 
     /// 重算狀態列左邊（背景的結果到了：資料夾大小、磁碟空間），內容換了就重畫，不重播淡入
@@ -2855,6 +2983,10 @@ impl App {
     /// 沒有指定、或指定的資料夾不在了（例如拔掉隨身碟）時是使用者資料夾；網路位置不先檢查（離線時會卡很久）
     pub(super) fn start_folder(&self) -> String {
         if let Some(f) = self.settings.start_folder.as_deref() {
+            if f == paths::DRIVES_PAGE {
+                // 選擇器要從資料夾開始
+                return if self.picker_mode() { fs::profile_dir() } else { f.into() };
+            }
             let network = paths::is_unc(f) || paths::drive_root(f).is_some_and(|r| matches!(fs::drive_kind(&r), paths::DriveKind::Network));
             if network || fs::is_dir(f) {
                 return f.to_string();
@@ -2895,6 +3027,9 @@ impl App {
             invalidate(self.tree);
             self.refresh_footer_quietly();
         }
+        if renamed || changed {
+            self.sync_drive_views();
+        }
     }
 
     /// 剪貼簿換了內容：重新讀「剪下」的項目，有變就重畫清單
@@ -2921,6 +3056,8 @@ impl App {
             self.ws.active = side;
             self.footer_sticky = false;
             self.update_chrome();
+            // 資料夾大小：作用中的那一欄先算
+            self.sizes_touch(false);
         }
     }
 
@@ -2933,10 +3070,11 @@ impl App {
         brand::header(&spec, self.logo.as_ref().map(|l| (l.width, l.height)), look)
     }
 
-    fn tree_rect(&self, l: &Layout, bottom: i32) -> RECT {
+    pub(super) fn tree_rect(&self, l: &Layout, bottom: i32) -> RECT {
         // 不顯示圖示與名稱時，資料夾樹從側欄卡片上緣開始（只留圓角的空間）
-        let gap = if self.settings.show_brand { self.s(16) } else { self.s(14) };
-        RECT { left: l.sidebar.left + self.s(8), top: l.brand.bottom + gap, right: l.sidebar.right - self.s(8), bottom }
+        let gap = if self.rail() { self.s(8) } else if self.settings.show_brand { self.s(16) } else { self.s(14) };
+        let inset = if self.rail() { self.s(4) } else { self.s(8) };
+        RECT { left: l.sidebar.left + inset, top: l.brand.bottom + gap, right: l.sidebar.right - inset, bottom }
     }
 
     // ------------------------------------------------------------ 交叉淡化
@@ -2971,6 +3109,11 @@ impl App {
     // ------------------------------------------------------------ 命令
 
     fn command(&mut self, cmd: u16, code: u16, ctl: HWND) {
+        // 清單的改名框取得焦點、打字時，清單會把它的通知轉送過來。那不是命令：當成命令更新工具列的話，
+        // 版面一重排（欄寬重設）改名框就被收掉
+        if ctl != 0 && self.lists.contains(&unsafe { GetParent(ctl) }) {
+            return;
+        }
         if ctl == self.query && code as u32 == EN_CHANGE {
             if !self.suppress_query_change {
                 let text = window_text(self.query);
@@ -3012,11 +3155,13 @@ impl App {
             return;
         }
         match cmd {
+            id::SIDEBAR => self.toggle_sidebar(),
             id::BACK => self.go_back(),
             id::FORWARD => self.go_forward(),
             id::UP => self.go_up(),
             id::REFRESH => {
                 let id = self.active_tab_id();
+                self.sizes_recompute();
                 self.refresh_tab(id);
                 self.refresh_drive_space(true);
             }
@@ -3048,6 +3193,7 @@ impl App {
             c if (id::SORT_NAME..=id::SORT_DESC).contains(&c) => self.sort_command(c),
             id::NEW_FOLDER => self.new_folder(),
             id::EMPTY_BIN => self.empty_recycle_bin(),
+            id::EDIT_NOTE => self.edit_note(),
             id::MOVE_TO_NEW_FOLDER => self.move_to_new_folder(),
             id::CUT => self.clipboard_files(true),
             id::COPY => self.clipboard_files(false),
@@ -3216,7 +3362,7 @@ impl App {
 
     fn splitter_at(&self, x: i32, y: i32) -> Option<Drag> {
         let grow = self.s(2);
-        if self.layout.sidebar_splitter.inflate(grow, 0).contains(x, y) {
+        if !self.rail() && self.layout.sidebar_splitter.inflate(grow, 0).contains(x, y) {
             return Some(Drag::Sidebar);
         }
         if self.layout.pane_splitter.is_some_and(|r| r.inflate(grow, 0).contains(x, y)) {
@@ -3248,7 +3394,14 @@ impl App {
     }
 
     fn end_drag(&mut self) {
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            // 放開後：藏起來的小箭頭放回去、擦掉拖曳線
+            if drag == Drag::Sidebar {
+                unsafe {
+                    ShowWindow(self.sidebar_btn, SW_SHOWNA);
+                }
+            }
+            invalidate(self.hwnd);
             if let Err(e) = write_settings(&self.settings) {
                 self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
             }
@@ -3326,3 +3479,23 @@ pub(super) fn popup_menu(owner: HWND, items: &[(u16, &str, bool)], pt: POINT) ->
 }
 
 // ---------------------------------------------------------------- 視窗程序
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 同一個資料夾連改幾次檢視，每次都要存得進去（不能被誤認成別的視窗改過）
+    #[test]
+    fn repeated_view_changes_are_saved() {
+        let file = std::env::temp_dir().join(format!("stillfeather-views-test-{}.json", std::process::id()));
+        let path = file.to_string_lossy().into_owned();
+        let last = std::sync::Mutex::new(Some(FolderViews::default()));
+        let mut views = FolderViews::default();
+        for mode in [ViewMode::Large, ViewMode::List, ViewMode::Details, ViewMode::Large, ViewMode::List] {
+            views.set("C:\\a", mode, ViewMode::Details);
+            save_shared(&path, &last, &views, FolderViews::from_json, &views.to_json()).unwrap();
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{path}.lock"));
+    }
+}

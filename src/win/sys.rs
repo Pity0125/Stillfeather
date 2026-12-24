@@ -628,6 +628,15 @@ pub struct SHFILEINFOW {
 }
 
 #[repr(C)]
+pub struct SHSTOCKICONINFO {
+    pub cbSize: u32,
+    pub hIcon: HICON,
+    pub iSysImageIndex: i32,
+    pub iIcon: i32,
+    pub szPath: [u16; 260],
+}
+
+#[repr(C)]
 pub struct SHELLEXECUTEINFOW {
     pub cbSize: u32,
     pub fMask: u32,
@@ -776,6 +785,7 @@ pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_ENABLE: u32 = 0x000A;
 pub const WM_SETTEXT: u32 = 0x000C;
 pub const WM_PAINT: u32 = 0x000F;
+pub const WM_NCCALCSIZE: u32 = 0x0083;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_SETTINGCHANGE: u32 = 0x001A;
@@ -826,6 +836,7 @@ pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
 pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_VSCROLL: u32 = 0x0020_0000;
+pub const WS_HSCROLL: u32 = 0x0010_0000;
 pub const WS_SYSMENU: u32 = 0x0008_0000;
 pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
 pub const WS_TABSTOP: u32 = 0x0001_0000;
@@ -862,6 +873,8 @@ pub const SWP_FRAMECHANGED: u32 = 0x0020;
 pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_HIDEWINDOW: u32 = 0x0080;
 pub const SWP_NOOWNERZORDER: u32 = 0x0200;
+pub const GW_HWNDPREV: u32 = 3;
+pub const GW_OWNER: u32 = 4;
 pub const SWP_NOCOPYBITS: u32 = 0x0100;
 
 pub const GWLP_USERDATA: i32 = -21;
@@ -973,6 +986,7 @@ pub const WM_SETICON: u32 = 0x0080;
 pub const ICON_SMALL: usize = 0;
 pub const ICON_BIG: usize = 1;
 pub const SM_CXVSCROLL: i32 = 2;
+pub const SM_CYHSCROLL: i32 = 3;
 
 pub const MONITOR_DEFAULTTONULL: u32 = 0;
 pub const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
@@ -1050,18 +1064,16 @@ pub const SB_LINEUP: usize = 0;
 pub const SB_LINEDOWN: usize = 1;
 pub const SB_PAGEUP: usize = 2;
 pub const SB_PAGEDOWN: usize = 3;
-pub const SB_THUMBPOSITION: usize = 4;
-pub const SB_THUMBTRACK: usize = 5;
 pub const SB_TOP: usize = 6;
 pub const SB_BOTTOM: usize = 7;
-/// SetScrollInfo 的 nBar：視窗自己的垂直捲軸
+/// GetScrollInfo 的 nBar：視窗自己的捲軸
+pub const SB_HORZ: i32 = 0;
 pub const SB_VERT: i32 = 1;
 pub const SIF_RANGE: u32 = 0x1;
 pub const SIF_PAGE: u32 = 0x2;
 pub const SIF_POS: u32 = 0x4;
 pub const SIF_TRACKPOS: u32 = 0x10;
-/// 不需要捲動時捲軸停用（不隱藏）：內容區的寬度不會跟著變
-pub const SIF_DISABLENOSCROLL: u32 = 0x8;
+pub const SIF_ALL: u32 = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS;
 pub const TVGN_DROPHILITE: usize = 0x8;
 pub const TVIS_DROPHILITED: u32 = 0x8;
 /// DROPDESCRIPTION.type：交給系統顯示預設說明
@@ -1083,6 +1095,12 @@ pub const SHGFI_SMALLICON: u32 = 0x0001;
 pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x0010;
 pub const SHGFI_ICON: u32 = 0x0100;
 pub const SHGFI_SYSICONINDEX: u32 = 0x4000;
+pub const SHGFI_PIDL: u32 = 0x0008;
+/// SHGetStockIconInfo：只要系統影像清單的索引
+pub const SHGSI_SYSICONINDEX: u32 = 0x4000;
+pub const SIID_DRIVEREMOVE: i32 = 7;
+pub const SIID_DRIVENET: i32 = 9;
+pub const SIID_DRIVECD: i32 = 11;
 /// 搭配 SHGFI_ICON：圖示加上捷徑箭頭
 pub const SHGFI_LINKOVERLAY: u32 = 0x8000;
 pub const SHCNE_UPDATEDIR: i32 = 0x0000_1000;
@@ -1118,6 +1136,8 @@ pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 pub const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
 pub const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000;
 pub const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+/// 這個執行緒的 CPU、磁碟與記憶體優先順序都降到背景等級（SetThreadPriority）
+pub const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
 pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
 pub const INVALID_HANDLE_VALUE: HANDLE = -1;
 pub const FIND_EX_INFO_BASIC: i32 = 1;
@@ -1180,10 +1200,7 @@ pub struct BLENDFUNCTION {
     pub AlphaFormat: u8,
 }
 pub const TRANSPARENT: i32 = 1;
-pub const NULL_BRUSH: i32 = 5;
-pub const NULL_PEN: i32 = 8;
 pub const DC_BRUSH: i32 = 18;
-pub const DC_PEN: i32 = 19;
 pub const FW_NORMAL: i32 = 400;
 pub const FW_SEMIBOLD: i32 = 600;
 pub const DEFAULT_CHARSET: u32 = 1;
@@ -1256,9 +1273,11 @@ pub const LVM_SETTEXTCOLOR: u32 = 0x1024;
 pub const LVM_SETTEXTBKCOLOR: u32 = 0x1026;
 pub const LVM_GETTOPINDEX: u32 = 0x1027;
 pub const LVM_GETCOUNTPERPAGE: u32 = 0x1028;
+pub const LVM_REDRAWITEMS: u32 = 0x1015;
 pub const LVM_SETITEMSTATE: u32 = 0x102B;
 pub const LVM_GETITEMSTATE: u32 = 0x102C;
 pub const LVM_SETITEMCOUNT: u32 = 0x102F;
+pub const LVM_GETITEMSPACING: u32 = 0x1033;
 pub const LVM_GETSELECTEDCOUNT: u32 = 0x1032;
 pub const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
 /// 清單自己的提示視窗（截斷的名稱滑鼠停上去時顯示完整名稱）
@@ -1321,6 +1340,9 @@ pub const NM_CLICK: u32 = n(-2);
 pub const NM_SETFOCUS: u32 = n(-7);
 pub const NM_CUSTOMDRAW: u32 = n(-12);
 /// 欄位標題：拖完欄寬、雙擊分隔線（A、W 兩種都可能送來）
+/// 欄位標題：開始拖分隔線（回傳 TRUE 不讓拖）
+pub const HDN_BEGINTRACKA: u32 = n(-306);
+pub const HDN_BEGINTRACKW: u32 = n(-326);
 pub const HDN_DIVIDERDBLCLICKA: u32 = n(-305);
 pub const HDN_ENDTRACKA: u32 = n(-307);
 pub const HDN_DIVIDERDBLCLICKW: u32 = n(-325);
@@ -1365,6 +1387,7 @@ pub const TVS_SHOWSELALWAYS: u32 = 0x0020;
 pub const TVS_TRACKSELECT: u32 = 0x0200;
 pub const TVS_FULLROWSELECT: u32 = 0x1000;
 pub const TVS_NOHSCROLL: u32 = 0x8000;
+pub const TVS_NOTOOLTIPS: u32 = 0x0080;
 pub const TVS_EX_DOUBLEBUFFER: usize = 0x0004;
 pub const TVM_DELETEITEM: u32 = 0x1101;
 pub const TVM_EXPAND: u32 = 0x1102;
@@ -1373,6 +1396,7 @@ pub const TVM_GETNEXTITEM: u32 = 0x110A;
 pub const TVM_SELECTITEM: u32 = 0x110B;
 pub const TVM_HITTEST: u32 = 0x1111;
 pub const TVM_SETITEMHEIGHT: u32 = 0x111B;
+pub const TVM_GETITEMHEIGHT: u32 = 0x111C;
 pub const TVM_SETBKCOLOR: u32 = 0x111D;
 pub const TVM_SETTEXTCOLOR: u32 = 0x111E;
 pub const TVM_SETLINECOLOR: u32 = 0x1128;
@@ -1405,6 +1429,8 @@ pub const TVI_FIRST: HTREEITEM = -0xFFFF;
 pub const TVI_LAST: HTREEITEM = -0xFFFE;
 pub const TVHT_ONITEMICON: u32 = 0x2;
 pub const TVHT_ONITEMLABEL: u32 = 0x4;
+pub const TVHT_ONITEMINDENT: u32 = 0x8;
+pub const TVHT_ONITEMBUTTON: u32 = 0x10;
 pub const TVHT_ONITEMRIGHT: u32 = 0x20;
 pub const TVSIL_NORMAL: usize = 0;
 
@@ -1504,6 +1530,8 @@ extern "system" {
     pub fn SetStdHandle(which: u32, handle: HANDLE) -> BOOL;
     pub fn AddVectoredExceptionHandler(first: u32, handler: unsafe extern "system" fn(*mut EXCEPTION_POINTERS) -> i32) -> *mut c_void;
     pub fn GetCurrentThreadId() -> u32;
+    pub fn GetCurrentThread() -> HANDLE;
+    pub fn SetThreadPriority(thread: HANDLE, priority: i32) -> BOOL;
     pub fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE;
     pub fn Process32FirstW(snapshot: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
     pub fn Process32NextW(snapshot: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
@@ -1562,6 +1590,7 @@ extern "system" {
     pub fn UpdateWindow(hwnd: HWND) -> BOOL;
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
+    pub fn SetWindowRgn(hwnd: HWND, rgn: HGDIOBJ, redraw: BOOL) -> i32;
     pub fn BeginDeferWindowPos(n: i32) -> HDWP;
     pub fn DeferWindowPos(h: HDWP, hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> HDWP;
     pub fn EndDeferWindowPos(h: HDWP) -> BOOL;
@@ -1591,6 +1620,7 @@ extern "system" {
     pub fn IsIconic(hwnd: HWND) -> BOOL;
     pub fn GetParent(hwnd: HWND) -> HWND;
     pub fn GetAncestor(hwnd: HWND, flags: u32) -> HWND;
+    pub fn GetWindow(hwnd: HWND, cmd: u32) -> HWND;
     pub fn SetCapture(hwnd: HWND) -> HWND;
     pub fn ReleaseCapture() -> BOOL;
     pub fn GetCapture() -> HWND;
@@ -1604,6 +1634,7 @@ extern "system" {
     pub fn GetDpiForWindow(hwnd: HWND) -> u32;
     pub fn GetDpiForSystem() -> u32;
     pub fn GetSystemMetrics(index: i32) -> i32;
+    pub fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
     pub fn SetProcessDpiAwarenessContext(ctx: isize) -> BOOL;
     pub fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     pub fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
@@ -1635,7 +1666,6 @@ extern "system" {
     pub fn AppendMenuW(menu: HMENU, flags: u32, id: usize, text: *const u16) -> BOOL;
     pub fn InsertMenuItemW(menu: HMENU, item: u32, by_position: BOOL, info: *const MENUITEMINFOW) -> BOOL;
     pub fn GetMenuItemCount(menu: HMENU) -> i32;
-    pub fn SetScrollInfo(hwnd: HWND, bar: i32, info: *const SCROLLINFO, redraw: BOOL) -> i32;
     pub fn GetScrollInfo(hwnd: HWND, bar: i32, info: *mut SCROLLINFO) -> BOOL;
     pub fn GetMenuItemID(menu: HMENU, pos: i32) -> u32;
     pub fn GetMenuState(menu: HMENU, id: u32, flags: u32) -> u32;
@@ -1686,14 +1716,13 @@ extern "system" {
     ) -> HFONT;
     pub fn CreateSolidBrush(color: COLORREF) -> HBRUSH;
     pub fn DeleteObject(obj: HGDIOBJ) -> BOOL;
+    pub fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> HGDIOBJ;
     pub fn SelectObject(hdc: HDC, obj: HGDIOBJ) -> HGDIOBJ;
     pub fn GetStockObject(index: i32) -> HGDIOBJ;
     pub fn SetDCBrushColor(hdc: HDC, color: COLORREF) -> COLORREF;
-    pub fn SetDCPenColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn SetTextColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn SetBkColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
-    pub fn RoundRect(hdc: HDC, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> BOOL;
     pub fn GetTextExtentPoint32W(hdc: HDC, text: *const u16, len: i32, size: *mut SIZE) -> BOOL;
     pub fn GetTextFaceW(hdc: HDC, len: i32, buf: *mut u16) -> i32;
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
@@ -1716,14 +1745,6 @@ extern "system" {
     pub fn SaveDC(hdc: HDC) -> i32;
     pub fn RestoreDC(hdc: HDC, saved: i32) -> BOOL;
     pub fn IntersectClipRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
-    pub fn BeginPath(hdc: HDC) -> BOOL;
-    pub fn EndPath(hdc: HDC) -> BOOL;
-    pub fn CloseFigure(hdc: HDC) -> BOOL;
-    pub fn FillPath(hdc: HDC) -> BOOL;
-    pub fn StrokePath(hdc: HDC) -> BOOL;
-    pub fn MoveToEx(hdc: HDC, x: i32, y: i32, old: *mut POINT) -> BOOL;
-    pub fn LineTo(hdc: HDC, x: i32, y: i32) -> BOOL;
-    pub fn PolyBezierTo(hdc: HDC, points: *const POINT, count: u32) -> BOOL;
 }
 
 #[cfg_attr(windows, link(name = "shell32", kind = "raw-dylib"))]
@@ -1746,6 +1767,7 @@ extern "system" {
     pub fn SHChangeNotify(event: i32, flags: u32, item1: *const c_void, item2: *const c_void);
     pub fn SHGetPropertyStoreFromParsingName(path: *const u16, bind: *mut c_void, flags: u32, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHGetImageList(kind: i32, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub fn SHGetStockIconInfo(id: i32, flags: u32, info: *mut SHSTOCKICONINFO) -> HRESULT;
     pub fn SHCreateDataObject(folder: *const c_void, count: u32, items: *const *const c_void, inner: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn DragQueryFileW(drop: HANDLE, index: u32, buf: *mut u16, len: u32) -> u32;
 }
@@ -1991,6 +2013,7 @@ mod layout_tests {
         assert_eq!(size_of::<SCROLLINFO>(), 28);
         assert_eq!(size_of::<MENUITEMINFOW>(), 80);
         assert_eq!(size_of::<SHFILEINFOW>(), 696);
+        assert_eq!(size_of::<SHSTOCKICONINFO>(), 544);
         assert_eq!(size_of::<SHELLEXECUTEINFOW>(), 112);
         assert_eq!(size_of::<DROPFILES>(), 20);
         assert_eq!(size_of::<BITMAPINFOHEADER>(), 40);

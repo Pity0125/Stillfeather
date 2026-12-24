@@ -17,10 +17,12 @@ use super::app;
 use super::clipboard;
 use super::controls::{self, Kind, Surface};
 use super::modal;
+use super::scrollbar::{Thin, TIMER_THIN};
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::keymap::Keymap;
+use feather_core::scrollbar::Range;
 use feather_core::settings::Settings;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -117,6 +119,8 @@ struct State {
     /// 內容的總高度與目前捲到的位置
     height: i32,
     scroll: i32,
+    /// 右緣的細線捲軸（和主視窗同一套）
+    thin: Thin,
 }
 
 impl State {
@@ -169,7 +173,7 @@ pub fn open(owner: HWND, pages: Vec<Page>, topic: Topic) {
             0,
             class.as_ptr(),
             title.as_ptr(),
-            (WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX) | WS_VSCROLL | WS_CLIPCHILDREN,
+            (WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX) | WS_CLIPCHILDREN,
             x,
             y,
             cw,
@@ -183,10 +187,8 @@ pub fn open(owner: HWND, pages: Vec<Page>, topic: Topic) {
             return;
         }
         theme::style_caption(hwnd, &t.pal, t.pal.surface);
-        // 捲軸跟著深淺色
-        theme::apply_explorer_theme(hwnd, t.pal.dark);
         let fonts = Fonts::new(percent, t.dpi);
-        let mut st = Box::new(State { pages, page: 0, nav: Vec::new(), fonts, percent, items: Vec::new(), height: 0, scroll: 0 });
+        let mut st = Box::new(State { pages, page: 0, nav: Vec::new(), fonts, percent, items: Vec::new(), height: 0, scroll: 0, thin: Thin::new() });
         create_nav(hwnd, &mut st);
         let raw = Box::into_raw(st);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
@@ -292,24 +294,36 @@ unsafe fn relayout(hwnd: HWND, st: &mut State) {
     ReleaseDC(hwnd, hdc);
     st.items = items;
     st.height = y + st.k(30);
-    set_scroll(hwnd, st, st.scroll);
+    let t = app::theme();
+    st.thin.place(r.right - t.s(2), t.s(8), r.bottom - t.s(8));
+    clamp_scroll(hwnd, st, st.scroll);
+    let range = scroll_range(hwnd, st);
+    st.thin.reset(hwnd, range);
 }
 
-/// 捲到 `pos`（限制在範圍內），更新捲軸
-unsafe fn set_scroll(hwnd: HWND, st: &mut State, pos: i32) {
+/// 捲動範圍（給細線捲軸）
+unsafe fn scroll_range(hwnd: HWND, st: &State) -> Range {
     let view = client_rect(hwnd).height().max(1);
-    let max = (st.height - view).max(0);
-    let pos = pos.clamp(0, max);
-    let changed = pos != st.scroll;
-    st.scroll = pos;
-    // 捲軸一直在（不需要捲動時停用）：顯示、隱藏捲軸會改變內容的寬度，又要重排一次
-    let si = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, nMin: 0, nMax: st.height.max(1) - 1, nPage: view as u32, nPos: pos, nTrackPos: 0 };
-    SetScrollInfo(hwnd, SB_VERT, &si, 1);
-    if changed {
+    Range { min: 0, max: st.height.max(1) - 1, page: view, pos: st.scroll }
+}
+
+/// 把位置限制在範圍內，位置變了就重畫內容
+unsafe fn clamp_scroll(hwnd: HWND, st: &mut State, pos: i32) {
+    let view = client_rect(hwnd).height().max(1);
+    let pos = pos.clamp(0, (st.height - view).max(0));
+    if pos != st.scroll {
+        st.scroll = pos;
         let r = client_rect(hwnd);
         let content = RECT { left: st.k(NAV_W), ..r };
         InvalidateRect(hwnd, &content, 0);
     }
+}
+
+/// 使用者捲到 `pos`
+unsafe fn set_scroll(hwnd: HWND, st: &mut State, pos: i32) {
+    clamp_scroll(hwnd, st, pos);
+    let range = scroll_range(hwnd, st);
+    st.thin.scrolled(hwnd, range);
 }
 
 /// 這一頁的純文字（Ctrl+C）
@@ -362,16 +376,53 @@ unsafe extern "system" fn help_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 SB_PAGEDOWN => st.scroll + (view - line).max(line),
                 SB_TOP => 0,
                 SB_BOTTOM => st.height,
-                SB_THUMBTRACK | SB_THUMBPOSITION => {
-                    let mut si = SCROLLINFO { cbSize: std::mem::size_of::<SCROLLINFO>() as u32, fMask: SIF_TRACKPOS, nMin: 0, nMax: 0, nPage: 0, nPos: 0, nTrackPos: 0 };
-                    GetScrollInfo(hwnd, SB_VERT, &mut si);
-                    si.nTrackPos
-                }
                 _ => st.scroll,
             };
             set_scroll(hwnd, st, pos);
             return 0;
         }
+        // 右緣的細線捲軸：靠近變粗、可以拖、按在上下空白翻頁
+        WM_MOUSEMOVE => {
+            let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
+            if let Some(to) = st.thin.drag(y) {
+                set_scroll(hwnd, st, to);
+            } else {
+                st.thin.hover(hwnd, Some((x, y)));
+                track_mouse_leave(hwnd);
+            }
+            return 0;
+        }
+        WM_MOUSELEAVE => {
+            st.thin.hover(hwnd, None);
+            return 0;
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            SetFocus(hwnd);
+            match st.thin.press(hwnd, get_x_lparam(lparam), get_y_lparam(lparam)) {
+                Some(Some(to)) => set_scroll(hwnd, st, to),
+                Some(None) => {
+                    SetCapture(hwnd);
+                }
+                None => {}
+            }
+            return 0;
+        }
+        WM_LBUTTONUP => {
+            if st.thin.dragging() {
+                ReleaseCapture();
+                st.thin.release(hwnd);
+            }
+            return 0;
+        }
+        WM_CAPTURECHANGED => {
+            st.thin.release(hwnd);
+            return 0;
+        }
+        WM_TIMER if wparam == TIMER_THIN => {
+            st.thin.timer(hwnd);
+            return 0;
+        }
+        WM_SETTINGCHANGE => st.thin.settings_changed(hwnd),
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as u16 as i16 as i32;
             // 一格三行（同系統預設）
@@ -468,6 +519,7 @@ unsafe fn paint(hwnd: HWND, st: &State) {
                 _ => {}
             }
         }
+        st.thin.paint(hwnd, dc, p.muted, p.surface);
     }
     EndPaint(hwnd, &ps);
 }
@@ -613,8 +665,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         blocks: vec![
             Block::Section(s(tr!("拖放", "Drag and drop"))),
             Block::Text(s(tr!(
-                "檔案與資料夾可以直接拖到資料夾、另一欄、側欄的資料夾或磁碟。規則和檔案總管一樣：同一個磁碟移動、不同磁碟複製；按住 Ctrl 複製、Shift 移動、Alt 建立捷徑，用右鍵拖曳，放開時出現選單：複製、移動、建立捷徑，以及 7-Zip、WinRAR 等壓縮程式的解壓縮選項（拖到原本資料夾的空白處也可以）。拖到分頁上停一下就切換到那個分頁。把資料夾拖到側欄的「常用位置」或自訂標籤的標題，就會釘選在那個標籤裡。",
-                "Drag files and folders onto a folder, the other pane, or a folder or drive in the sidebar. The rules match File Explorer: the same drive moves, another drive copies; hold Ctrl to copy, Shift to move or Alt to create a shortcut, or drag with the right button for a menu to copy, move or create shortcuts, plus the extract commands of 7-Zip, WinRAR and other archivers (it works in the same folder's empty space too). Pause over a tab to switch to it. Drag a folder onto the sidebar's “Favorites” heading, or one of your own section headings, to pin it there."
+                "檔案與資料夾可以直接拖到資料夾、另一欄、側欄的資料夾或磁碟。規則和檔案總管一樣：同一個磁碟移動、不同磁碟複製；按住 Ctrl 複製、Shift 移動、Alt 建立捷徑，用右鍵拖曳，放開時出現選單：複製、移動、建立捷徑，以及 7-Zip、WinRAR 等壓縮程式的解壓縮選項（拖到原本資料夾的空白處也可以）。拖到分頁上停一下就切換到那個分頁。拖到資料夾的捷徑上，就放進它指向的資料夾。把資料夾拖到側欄的「常用位置」或自訂標籤的標題，就會釘選在那個標籤裡。",
+                "Drag files and folders onto a folder, the other pane, or a folder or drive in the sidebar. The rules match File Explorer: the same drive moves, another drive copies; hold Ctrl to copy, Shift to move or Alt to create a shortcut, or drag with the right button for a menu to copy, move or create shortcuts, plus the extract commands of 7-Zip, WinRAR and other archivers (it works in the same folder's empty space too). Pause over a tab to switch to it. Dropping onto a shortcut to a folder puts the files in that folder. Drag a folder onto the sidebar's “Favorites” heading, or one of your own section headings, to pin it there."
             ))),
             Block::Section(s(tr!("側欄的標籤", "Sidebar sections"))),
             Block::Bullets(vec![
@@ -626,8 +678,13 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("按住標籤的標題上下拖曳可以調整順序（常用位置與磁碟也可以），也可以在標題按右鍵選「往上移」「往下移」。", "Drag a section heading up or down to reorder it (Favorites and Drives too), or right-click it and choose “Move up” or “Move down”.")),
                 s(tr!("自訂標籤可以重新命名、刪除；刪除時裡面的資料夾移回「常用位置」，資料夾本身不會刪除。", "Your own sections can be renamed or deleted; deleting one moves its folders back to Favorites, and the folders themselves aren't deleted.")),
                 s(tr!("「常用位置」最前面的「最近使用的檔案」列出 Windows 記下的、任何程式最近開過的檔案（由新到舊，最多 150 個；刪掉、搬走的不列出）。", "“Recent files” at the top of Favorites lists the files any program opened lately, as Windows records them (newest first, up to 150; deleted or moved files are left out).")),
-                s(tr!("磁碟下面的細條是用量，右邊寫剩多少空間，剩不到一成時變紅色。選取一個資料夾時，狀態列顯示它的大小。", "The thin bar under each drive shows how full it is, with the free space beside it; it turns red below 10%. Select a folder to see its size in the status bar.")),
+                s(tr!("磁碟下面的細條是用量，右邊寫剩多少空間，剩不到一成時變紅色。選取一個資料夾時，狀態列顯示它的大小；打開「檢視 › 顯示 › 資料夾大小」，詳細資料檢視的「大小」欄也會寫。", "The thin bar under each drive shows how full it is, with the free space beside it; it turns red below 10%. Select a folder to see its size in the status bar, or turn on View › Show › Folder sizes to list sizes in the Size column of Details view.")),
             ]),
+            Block::Section(s(tr!("備註", "Notes"))),
+            Block::Text(s(tr!(
+                "在檔案或資料夾上按右鍵「新增備註…」寫一段自己看的說明（路徑只能用英文的檔案，也可以用中文寫它是什麼）；已經有的按「編輯備註…」，清空就拿掉，選多個時寫同一則。備註顯示在「備註」欄、並排與內容檢視的名稱下面和狀態列。它只記在 Stillfeather 裡，不改檔名和檔案內容；在 Stillfeather 裡改名、搬移、複製、刪除再復原時跟著走，用其他程式改的就跟不上。",
+                "Right-click a file or folder and choose “Add note…” to write a note for yourself (handy when a path has to be in English). “Edit note…” changes it, clearing it removes it, and with several items selected they all get the same note. Notes show in the Notes column, under names in Tiles and Content views and in the status bar. They're kept only in Stillfeather, without touching the file's name or contents, and follow the file when you rename, move, copy, or delete and undo it in Stillfeather; changes made by other programs aren't followed."
+            ))),
             Block::Section(s(tr!("批次重新命名", "Renaming several items"))),
             Block::Bullets(vec![
                 s(tr!("一次改一個時，打好名稱按 Tab 直接改下一個（Shift+Tab 改上一個）。", "When renaming one by one, press Tab to go on to the next item (Shift+Tab for the previous one).")),
@@ -642,7 +699,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("Shift+Delete 永久刪除，一定先確認，無法復原。", "Shift+Delete deletes permanently; it always asks first and can't be undone.")),
                 s(tr!("側欄的「資源回收筒」列出刪除的項目：按右鍵（或在預覽視窗）按「還原」放回原處，原位置已經有同名項目時不覆蓋；右鍵也可以開啟原始位置。", "Recycle Bin in the sidebar lists deleted items: right-click (or use the preview) and choose Restore to put them back; an existing item of the same name is never overwritten. The menu can also open the original location.")),
                 s(tr!("回收筒裡按 Delete 永久刪除選取的項目；「清空回收筒」（或在側欄按右鍵）全部刪掉。兩個都一定先確認。", "In the Recycle Bin, Delete removes the selected items for good; Empty bin (or right-click it in the sidebar) removes everything. Both always ask first.")),
-                s(tr!("Ctrl+Z 復原最近 30 個重新命名、移動與刪除；原位置已經有同名檔案時不會覆蓋它。", "Ctrl+Z undoes your last 30 renames, moves and deletes; it never overwrites a file of the same name.")),
+                s(tr!("Ctrl+Z 復原最近 30 個操作：重新命名、移動、刪除，以及剛新增的資料夾和檔案（還沒動過的直接刪掉）；原位置已經有同名檔案時不會覆蓋它。", "Ctrl+Z undoes your last 30 operations: renames, moves, deletes and newly created folders and files (removed only if still untouched); it never overwrites a file of the same name.")),
                 s(tr!("右鍵「移到新資料夾…」把選取的項目搬進一個新資料夾並直接改名；按一次 Ctrl+Z 全部搬回原處、刪掉那個資料夾。", "Right-click › Move to new folder… puts the selected items in a new folder and lets you name it; one Ctrl+Z moves them all back and removes the folder.")),
             ]),
             Block::Section(s(tr!("正在使用中的檔案", "Files in use"))),
@@ -681,26 +738,50 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     });
 
     // ---- 檢視與版面
+    let collapse = match keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first() {
+        Some(key) => trf!("按側欄右緣的小箭頭（或 {}）把側欄收成只剩圖示的窄欄，再按一次展開。", "The small arrow on the sidebar's right edge (or {}) collapses the sidebar to a narrow column of icons, and expands it again.", key.label()),
+        None => tr!("按側欄右緣的小箭頭把側欄收成只剩圖示的窄欄，再按一次展開。", "The small arrow on the sidebar's right edge collapses the sidebar to a narrow column of icons, and expands it again.").to_string(),
+    };
     pages.push(Page {
         title: s(tr!("檢視與版面", "View and layout")),
         glyph: glyph::VIEW_DETAILS,
         blocks: vec![
             Block::Text(s(tr!(
-                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。兩者都記在各個資料夾（「下載」預設最新的在最上面），「檢視 › 套用到所有資料夾」可以把檢視統一。詳細資料的名稱欄可以拉寬，「檢視 › 名稱欄回到自動寬度」改回來。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。",
-                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
+                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。兩者都記在各個資料夾（「下載」預設最新的在最上面），「檢視 › 套用到所有資料夾」可以把檢視統一。詳細資料的名稱欄可以拉寬，「檢視 › 名稱欄回到自動寬度」改回來；要顯示哪些欄在 設定 › 清單欄位 選。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。",
+                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it, and Settings › List columns chooses which columns show. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
             ))),
             Block::Text(s(tr!(
                 "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）的圖示另外在 設定 › 文字與語言 的「工具列圖示大小」放大到 175%；檔案、資料夾、分頁與側欄的右鍵選單在同一頁的「右鍵選單大小」放大到 150%。",
                 "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%. The row of buttons above the file list (New folder, Cut, Copy… Sort, View) has its own “Toolbar icon size” in Settings › Text & language, up to 175%, and right-click menus have “Right-click menu size” on the same page, up to 150%."
             ))),
             Block::Text(s(tr!(
-                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片、調整大小或稍微移動位置，只拿掉「Stillfeather」字樣，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
-                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Under Settings › Theme & colors › Custom colors, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, resizes or nudges it, hides just the “Stillfeather” name, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「圖示樣式」可以把側欄、分頁和「本機」頁的資料夾與磁碟圖示換成 Windows 的。「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片、調整大小或稍微移動位置，只拿掉「Stillfeather」字樣，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
+                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Settings › Theme & colors › Icon style switches the folder and drive icons in the sidebar, tabs and This PC to Windows’ own. Under Custom colors on the same page, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, resizes or nudges it, hides just the “Stillfeather” name, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+            ))),
+            Block::Text(s(tr!(
+                "清單和側欄的捲軸平常不顯示：捲動時，或滑鼠移到右緣時，才出現一條細線，按著可以拖。Windows 打開「一律顯示捲軸」時一直顯示。",
+                "The list and sidebar scrollbars stay out of the way: a thin line appears while you scroll or point at the right edge, and you can drag it. It stays visible if Windows is set to always show scrollbars."
             ))),
             Block::Section(s(tr!("拍攝日期、尺寸、長度", "Date taken, dimensions and length"))),
             Block::Text(s(tr!(
                 "相片資料夾（圖片與影片佔一半以上）的詳細資料多出「拍攝日期」「尺寸」，有影片或音樂時還有「長度」，資料跟 Windows 要（和檔案總管的同名欄位相同），在背景慢慢補上。手機或相機匯入的相片，修改日期常常不準，「排序 › 拍攝日期」或按欄位標題就能依拍攝的時間排；其他資料夾也可以在「排序 › 更多選項」選。影片沒有拍攝日期時用「媒體建立日期」。搜尋可以加 taken: 條件，例如 taken:2024-07。",
                 "In photo folders (at least half images and videos), Details view adds Date taken and Dimensions, plus Length when there are videos or music. The values come from Windows (the same as File Explorer's columns) and fill in gradually in the background. Photos imported from phones and cameras often have the wrong modified date, so use Sort › Date taken (or click the column heading) to sort by when they were taken; other folders have it under Sort › More options. Videos without a date taken use their media created date. Searches can use taken:, such as taken:2024-07."
+            ))),
+            Block::Section(s(tr!("收合側欄", "Collapsing the sidebar"))),
+            Block::Text(collapse),
+            Block::Text(s(tr!(
+                "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。圖示大小在 設定 › 文字與語言 調整；下次開啟時照上次收合或展開。",
+                "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Change the icon size in Settings › Text & language; Stillfeather opens the sidebar the way you left it."
+            ))),
+            Block::Section(s(tr!("「本機」：所有磁碟", "This PC: all drives"))),
+            Block::Text(s(tr!(
+                "側欄「磁碟」最上面的「本機」列出所有磁碟和剩餘空間：點兩下（或按 Enter）開啟，按中鍵開在新分頁，按右鍵有內容等命令。在磁碟根目錄按往上一層、或在路徑框輸入「本機」也會到這裡。設定 › 檔案瀏覽 的「起始資料夾」可以選「本機」。",
+                "“This PC” at the top of Drives in the sidebar lists every drive with its free space: double-click (or press Enter) to open one, middle-click to open it in a new tab, right-click for Properties and more. Going up from a drive's root or typing “This PC” in the path box also gets you there, and it can be your start folder (Settings › Browsing)."
+            ))),
+            Block::Section(s(tr!("狀態列的檢視按鈕", "View buttons in the status bar"))),
+            Block::Text(s(tr!(
+                "視窗右下角的按鈕直接換目前資料夾的檢視方式，預設是大圖示、清單、詳細資料。要放哪幾個（最多 4 個）在 設定 › 檔案瀏覽 選；都不勾就不顯示。",
+                "The buttons at the bottom right switch the current folder's view with one click: Large icons, List and Details by default. Choose which ones (up to 4) in Settings › Browsing, or leave all off to hide them."
             ))),
             Block::Section(s(tr!("分頁與雙欄", "Tabs and panes"))),
             Block::Text(s(tr!(

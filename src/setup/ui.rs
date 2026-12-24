@@ -229,7 +229,10 @@ fn run(flow: Flow, args: SetupArgs, dir: String, default_fm: bool, desktop: bool
         let pal = palette();
         if pal.dark {
             let on = 1u32;
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&on as *const u32).cast(), 4);
+            // Windows 10 1809～1909 不認得 20，改用當時的編號 19
+            if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&on as *const u32).cast(), 4) < 0 {
+                DwmSetWindowAttribute(hwnd, 19, (&on as *const u32).cast(), 4);
+            }
         }
         let fonts = Fonts::new(dpi);
         let edit_class = ops::w("Edit");

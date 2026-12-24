@@ -5,6 +5,7 @@ use crate::json::{self, Value};
 use crate::paths;
 use crate::recent::{self, RecentSearch};
 use crate::sidebar::{self, Section};
+use crate::sorting;
 use crate::view::ViewMode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,38 @@ pub const ICON_SIZE_MAX: u32 = 200;
 pub const MENU_SIZES: [u32; 4] = [100, 115, 130, 150];
 pub const MENU_SIZE_MIN: u32 = 80;
 pub const MENU_SIZE_MAX: u32 = 200;
+/// 收合側欄（只剩圖示）時的圖示大小（百分比）：設定 › 文字與語言 的四個級距。手改的其他值收進 [`RAIL_SIZE_MIN`]～[`RAIL_SIZE_MAX`]
+pub const RAIL_SIZES: [u32; 4] = [100, 125, 150, 175];
+pub const RAIL_SIZE_MIN: u32 = 80;
+pub const RAIL_SIZE_MAX: u32 = 200;
+/// 狀態列右邊最多放幾個檢視按鈕
+pub const STATUS_VIEWS_MAX: usize = 4;
+/// 狀態列右邊預設的檢視按鈕
+pub const STATUS_VIEWS_DEFAULT: [ViewMode; 3] = [ViewMode::Large, ViewMode::List, ViewMode::Details];
+
+/// 整理狀態列的檢視按鈕：去掉重複的、照檢視選單的順序排，最多 [`STATUS_VIEWS_MAX`] 個
+pub fn clean_status_views(views: impl IntoIterator<Item = ViewMode>) -> Vec<ViewMode> {
+    let chosen: Vec<ViewMode> = views.into_iter().collect();
+    crate::view::ALL.into_iter().filter(|m| chosen.contains(m)).take(STATUS_VIEWS_MAX).collect()
+}
+/// 整理不顯示的欄位：只有清單裡有、可以不顯示的欄位（不含名稱），照欄位順序，不重複
+pub fn clean_hidden_columns(columns: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let chosen: Vec<usize> = columns.into_iter().collect();
+    OPTIONAL_COLUMNS.iter().copied().filter(|c| chosen.contains(c)).collect()
+}
+
+/// 可以不顯示的清單欄位，照清單由左到右的順序
+pub const OPTIONAL_COLUMNS: [usize; 8] = [
+    sorting::COL_SIZE,
+    sorting::COL_TYPE,
+    sorting::COL_MODIFIED,
+    sorting::COL_TAKEN,
+    sorting::COL_DIMENSIONS,
+    sorting::COL_DURATION,
+    sorting::COL_NOTE,
+    sorting::COL_LOCATION,
+];
+
 /// 名稱欄手動拉過的寬度的合理範圍（邏輯像素）
 pub const NAME_WIDTH_MIN: i32 = 80;
 pub const NAME_WIDTH_MAX: i32 = 4000;
@@ -142,11 +175,22 @@ pub struct Settings {
     pub update_reminders: bool,
     /// 啟動時還原上次的分頁（Rust 版專用，見 session.rs）
     pub restore_tabs: bool,
-    /// 起始資料夾（開啟時、Win+E 的首頁；Rust 版專用）。None 是使用者資料夾
+    /// 起始資料夾（開啟時、Win+E 的首頁；Rust 版專用）。None 是使用者資料夾；[`paths::DRIVES_PAGE`] 是「本機」
     pub start_folder: Option<String>,
+    /// 側欄收合成只剩圖示（Rust 版專用；工具列左邊的按鈕或 Ctrl+B 切換）
+    pub sidebar_collapsed: bool,
+    /// 收合側欄的圖示大小（百分比，Rust 版專用；見 [`RAIL_SIZES`]）。只是外觀：看不懂就用預設值
+    pub rail_icon_size: u32,
+    /// 側欄、分頁與「本機」頁的位置圖示改用 Windows 的圖示（Rust 版專用；關著是 Stillfeather 自己畫的簡約圖示）。
+    /// 只是外觀：看不懂就用預設值
+    pub windows_icons: bool,
+    /// 狀態列右邊的檢視按鈕，由左到右（Rust 版專用；最多 [`STATUS_VIEWS_MAX`] 個，空的就不放）
+    pub status_views: Vec<ViewMode>,
     /// 相片資料夾（圖片與影片佔一半以上）沒記住檢視時用大圖示顯示縮圖，和檔案總管相同（Rust 版專用）。
     /// 「套用到所有資料夾」時關掉：之後所有資料夾都用同一個檢視。
     pub media_folder_icons: bool,
+    /// 詳細資料檢視的「大小」欄也顯示資料夾的總大小（Rust 版專用；「檢視 › 顯示 › 資料夾大小」，預設關閉）
+    pub show_folder_sizes: bool,
     /// 介面語言（Rust 版專用；改了要重新開啟才套用）
     pub language: Language,
     /// 排序時資料夾一律在最前面（Rust 版專用）。關著時和檔案總管相同：遞增在前、遞減在後。
@@ -160,6 +204,12 @@ pub struct Settings {
     /// 名稱欄手動拉過的寬度（邏輯像素，以 100% 文字大小計；0 是自動），單欄與雙欄分開記（Rust 版專用）
     pub name_width: i32,
     pub name_width_dual: i32,
+    /// 詳細資料不顯示的欄位（`sorting::COL_*`，不含名稱；Rust 版專用，見設定的「檔案瀏覽」）。
+    /// 設定檔裡存欄位的名稱（`sorting::column_key`），不認得的略過
+    pub hidden_columns: Vec<usize>,
+    /// 備註欄手動拉過的寬度（和名稱欄一樣的記法；0 是自動）
+    pub note_width: i32,
+    pub note_width_dual: i32,
     /// 側欄左上角顯示圖示與程式名稱（Rust 版專用）；關掉時資料夾樹往上補滿，說明按鈕移到右上角
     pub show_brand: bool,
     /// 側欄的圖示換成自己的圖片（存在設定檔旁的 `brand::FILE_NAME`；Rust 版專用）
@@ -208,7 +258,12 @@ impl Default for Settings {
             update_reminders: true,
             restore_tabs: true,
             start_folder: None,
+            sidebar_collapsed: false,
+            rail_icon_size: 100,
+            windows_icons: false,
+            status_views: STATUS_VIEWS_DEFAULT.to_vec(),
             media_folder_icons: true,
+            show_folder_sizes: false,
             language: Language::System,
             folders_on_top: false,
             text_size: 100,
@@ -216,6 +271,9 @@ impl Default for Settings {
             menu_size: 100,
             name_width: 0,
             name_width_dual: 0,
+            hidden_columns: Vec::new(),
+            note_width: 0,
+            note_width_dual: 0,
             show_brand: true,
             custom_logo: false,
             show_brand_name: true,
@@ -454,6 +512,7 @@ impl Settings {
             ("UpdateReminders", &mut s.update_reminders),
             ("RestoreTabs", &mut s.restore_tabs),
             ("MediaFolderIcons", &mut s.media_folder_icons),
+            ("ShowFolderSizes", &mut s.show_folder_sizes),
             ("FoldersOnTop", &mut s.folders_on_top),
             ("ShowBrand", &mut s.show_brand),
             ("CustomLogo", &mut s.custom_logo),
@@ -529,6 +588,15 @@ impl Settings {
         let name_width = |key| int(key).map_or(0, |n| if n <= 0 { 0 } else { n.clamp(NAME_WIDTH_MIN as i64, NAME_WIDTH_MAX as i64) as i32 });
         s.name_width = name_width("NameWidth");
         s.name_width_dual = name_width("NameWidthDual");
+        s.note_width = name_width("NoteWidth");
+        s.note_width_dual = name_width("NoteWidthDual");
+        // 不顯示的欄位只是外觀：看不懂的略過
+        if let Some(Value::Arr(items)) = root.get("HiddenColumns") {
+            s.hidden_columns = clean_hidden_columns(items.iter().filter_map(|v| match v {
+                Value::Str(name) => sorting::column_from_key(name),
+                _ => None,
+            }));
+        }
         if let Some(n) = int("LogoSize") {
             s.logo_size = n.clamp(crate::brand::SIZE_MIN as i64, crate::brand::SIZE_MAX as i64) as u32;
         }
@@ -544,6 +612,18 @@ impl Settings {
                 s.start_folder = Some(v.clone());
             }
         }
+        // 收合側欄與狀態列的檢視按鈕只是外觀：看不懂就用預設值
+        s.sidebar_collapsed = matches!(root.get("SidebarCollapsed"), Some(Value::Bool(true)));
+        s.windows_icons = matches!(root.get("WindowsIcons"), Some(Value::Bool(true)));
+        if let Some(n) = int("SidebarIconSize") {
+            s.rail_icon_size = n.clamp(RAIL_SIZE_MIN as i64, RAIL_SIZE_MAX as i64) as u32;
+        }
+        if let Some(Value::Arr(items)) = root.get("StatusViews") {
+            s.status_views = clean_status_views(items.iter().filter_map(|v| match v {
+                Value::Str(name) => ViewMode::parse(name),
+                _ => None,
+            }));
+        }
         // 上次開啟的版本只用來提示新功能：看不懂就當成沒有
         if let Some(Value::Str(v)) = root.get("LastVersion") {
             if !v.trim().is_empty() {
@@ -558,6 +638,8 @@ impl Settings {
     pub fn to_json(&self) -> String {
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
+        let views = format!("[{}]", self.status_views.iter().map(|m| json::quote(m.as_str())).collect::<Vec<_>>().join(", "));
+        let hidden = format!("[{}]", self.hidden_columns.iter().filter_map(|c| sorting::column_key(*c)).map(json::quote).collect::<Vec<_>>().join(", "));
         let opt = |v: &Option<String>| v.as_deref().map(json::quote).unwrap_or_else(|| "null".to_string());
         let favorites = if self.favorites.is_empty() {
             "[]".to_string()
@@ -566,7 +648,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"StartFolder\": {},\n  \"MediaFolderIcons\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -585,7 +667,12 @@ impl Settings {
             self.update_reminders,
             self.restore_tabs,
             opt(&self.start_folder),
+            self.sidebar_collapsed,
+            self.rail_icon_size,
+            self.windows_icons,
+            views,
             self.media_folder_icons,
+            self.show_folder_sizes,
             json::quote(self.language.as_str()),
             self.folders_on_top,
             self.text_size,
@@ -593,6 +680,9 @@ impl Settings {
             self.menu_size,
             self.name_width,
             self.name_width_dual,
+            hidden,
+            self.note_width,
+            self.note_width_dual,
             self.show_brand,
             self.custom_logo,
             self.show_brand_name,
@@ -674,7 +764,12 @@ mod tests {
             update_reminders: false,
             restore_tabs: false,
             start_folder: Some(r"D:\工作".into()),
+            sidebar_collapsed: true,
+            rail_icon_size: 150,
+            windows_icons: true,
+            status_views: vec![ViewMode::Medium, ViewMode::Tiles],
             media_folder_icons: false,
+            show_folder_sizes: true,
             language: Language::English,
             folders_on_top: true,
             text_size: 130,
@@ -682,6 +777,9 @@ mod tests {
             menu_size: 130,
             name_width: 640,
             name_width_dual: 300,
+            hidden_columns: vec![sorting::COL_SIZE, sorting::COL_NOTE],
+            note_width: 220,
+            note_width_dual: 0,
             show_brand: false,
             custom_logo: true,
             show_brand_name: false,
@@ -698,12 +796,46 @@ mod tests {
     }
 
     #[test]
+    fn hidden_columns_keep_only_real_ones() {
+        let s = Settings::from_json("{\"HiddenColumns\": [\"note\", \"Name\", \"Bogus\", 3, \"Size\", \"Note\"], \"NoteWidth\": 5}").unwrap();
+        assert_eq!(s.hidden_columns, [sorting::COL_SIZE, sorting::COL_NOTE]);
+        assert_eq!(s.note_width, NAME_WIDTH_MIN);
+        assert!(Settings::from_json("{\"HiddenColumns\": \"all\"}").unwrap().hidden_columns.is_empty());
+    }
+
+    #[test]
     fn logo_look_is_lenient() {
         // 超出範圍：收進範圍內；看不懂的型別：用預設值，不讓整個設定檔讀不進來
         let s = Settings::from_json("{\"LogoSize\": 5000, \"LogoOffsetX\": -900, \"LogoOffsetY\": 9999, \"ShowBrandName\": false}").unwrap();
         assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (300, -16, 40, false));
         let s = Settings::from_json("{\"LogoSize\": \"big\", \"LogoOffsetX\": 1.5, \"LogoOffsetY\": null, \"ShowBrandName\": \"no\"}").unwrap();
         assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (100, 0, 0, true));
+    }
+
+    #[test]
+    fn rail_and_status_views_are_lenient() {
+        let d = Settings::default();
+        assert!(!d.sidebar_collapsed);
+        assert_eq!(d.rail_icon_size, RAIL_SIZES[0]);
+        assert_eq!(d.status_views, STATUS_VIEWS_DEFAULT);
+        // 預設值本身就是整理過的樣子（照檢視選單的順序）
+        assert_eq!(clean_status_views(STATUS_VIEWS_DEFAULT), STATUS_VIEWS_DEFAULT);
+        let s = Settings::from_json(r#"{"SidebarCollapsed": true, "SidebarIconSize": 9999, "StatusViews": ["details", "Nope", 3, "List", "Details"]}"#).unwrap();
+        assert!(s.sidebar_collapsed);
+        assert_eq!(s.rail_icon_size, RAIL_SIZE_MAX);
+        assert_eq!(s.status_views, [ViewMode::List, ViewMode::Details]);
+        // 一個都不放
+        assert!(Settings::from_json("{\"StatusViews\": []}").unwrap().status_views.is_empty());
+        // 看不懂的值用預設
+        let s = Settings::from_json(r#"{"SidebarCollapsed": 1, "SidebarIconSize": "big", "StatusViews": "List", "WindowsIcons": "yes"}"#).unwrap();
+        assert!(!s.sidebar_collapsed);
+        assert!(!s.windows_icons);
+        assert_eq!(s.rail_icon_size, RAIL_SIZES[0]);
+        assert_eq!(s.status_views, STATUS_VIEWS_DEFAULT);
+        // 超過上限的照檢視選單的順序留前面幾個
+        let all = clean_status_views(crate::view::ALL);
+        assert_eq!(all.len(), STATUS_VIEWS_MAX);
+        assert_eq!(all, crate::view::ALL[..STATUS_VIEWS_MAX]);
     }
 
     #[test]
@@ -736,6 +868,10 @@ mod tests {
         assert_eq!(s.favorites, vec!["C:\\Users\\pity0\\Desktop\\win11".to_string(), "C:\\資料".to_string()]);
         // 舊的設定檔沒有這兩個欄位：用預設值（還原分頁、相片資料夾用大圖示都開著）
         assert!(s.restore_tabs && s.media_folder_icons);
+        // 舊的設定檔沒有 ShowFolderSizes：清單不顯示資料夾大小
+        assert!(!s.show_folder_sizes && !Settings::default().show_folder_sizes);
+        // 舊的設定檔沒有 WindowsIcons：用自己畫的簡約圖示
+        assert!(!s.windows_icons && !Settings::default().windows_icons);
         assert_eq!(s.language, Language::System);
         // 舊的設定檔沒有 FoldersOnTop：和檔案總管相同（遞減時資料夾在後面）
         assert!(!s.folders_on_top);

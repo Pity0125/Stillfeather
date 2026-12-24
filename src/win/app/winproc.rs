@@ -60,7 +60,17 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
             if let Some(d) = a.splitter_at(x, y) {
                 a.drag = Some(d);
+                if d == Drag::Sidebar {
+                    ShowWindow(a.sidebar_btn, SW_HIDE);
+                }
                 SetCapture(hwnd);
+                return 0;
+            }
+            // 細線捲軸：按住拖曳、上方下方翻頁
+            if a.bar_press(x, y) {
+                if a.bar_dragging() {
+                    SetCapture(hwnd);
+                }
                 return 0;
             }
             if a.picker_click(x, y) {
@@ -85,21 +95,40 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             }
             return 0;
         }
-        WM_MOUSEMOVE => {
-            if a.drag.is_some() {
-                a.drag_to(get_x_lparam(lparam));
+        WM_LBUTTONDBLCLK => {
+            if a.bar_press(get_x_lparam(lparam), get_y_lparam(lparam)) {
+                if a.bar_dragging() {
+                    SetCapture(hwnd);
+                }
+                return 0;
             }
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
+            if a.drag.is_some() {
+                a.drag_to(x);
+            } else if !a.bar_drag(x, y) {
+                a.bar_pointer(Some(POINT { x, y }));
+                track_mouse_leave(hwnd);
+            }
+            return 0;
+        }
+        WM_MOUSELEAVE => {
+            a.bar_pointer(None);
             return 0;
         }
         WM_LBUTTONUP => {
             if a.drag.is_some() {
                 ReleaseCapture();
                 a.end_drag();
+            } else if a.bar_release() {
+                ReleaseCapture();
             }
             return 0;
         }
         WM_CAPTURECHANGED => {
             a.end_drag();
+            a.bar_release();
             return 0;
         }
         WM_COMMAND => {
@@ -163,6 +192,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.on_selection_timer();
             } else if wparam == TIMER_WHATS_NEW {
                 a.on_whats_new_timer();
+            } else if wparam == TIMER_SCROLLBAR {
+                a.on_scrollbar_timer();
+            } else if wparam == TIMER_NOTES {
+                a.notes_check_waiting();
             } else if wparam == TIMER_FOOTER_HOT {
                 KillTimer(hwnd, TIMER_FOOTER_HOT);
                 a.invalidate_footer();
@@ -199,6 +232,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.redraw_file_icons();
             } else if wparam == crate::win::media::TIMER_MERGE {
                 a.merge_media();
+            } else if wparam == crate::win::foldersize::TIMER_SCAN {
+                a.scan_folder_sizes();
+            } else if wparam == crate::win::foldersize::TIMER_MERGE {
+                a.merge_folder_sizes();
             }
             return 0;
         }
@@ -243,7 +280,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::Recent { tab, generation, entries } => a.on_recent(tab, generation, entries),
                 WorkerMsg::Recycle { tab, generation, entries, items, truncated } => a.on_recycle(tab, generation, entries, items, truncated),
                 WorkerMsg::RecycleAuto { tab, generation, entries, items, truncated } => a.on_auto_bin(tab, generation, entries, items, truncated),
-                WorkerMsg::FolderSize { path, size } => a.on_folder_size(path, size),
+                WorkerMsg::FolderSize(done) => a.on_folder_size(done),
                 WorkerMsg::DriveSpace { root, space, label } => a.on_drive_space(root, space, label),
                 WorkerMsg::DriveSpaceDone { remote } => a.on_drive_space_done(remote),
                 WorkerMsg::SearchDone { tab, generation, result } => a.on_search_done(tab, generation, result),
@@ -326,6 +363,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.chip_action(wparam);
             return 0;
         }
+        crate::win::drives::WM_APP_DRIVES => {
+            a.drive_action(wparam, lparam);
+            return 0;
+        }
         crumbs::WM_APP_CRUMB => {
             a.crumb_action(wparam, lparam != 0);
             return 0;
@@ -376,8 +417,13 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 return 0;
             }
         }
+        crate::win::scrollbar::WM_APP_HBAR => {
+            a.relayout();
+            return 0;
+        }
         WM_SETTINGCHANGE => {
             anim::refresh_settings();
+            a.bar_settings();
             if lparam != 0 && from_wide_ptr(lparam as *const u16) == "ImmersiveColorSet" {
                 a.system_theme_changed();
             }
@@ -401,6 +447,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 }
             } else if hiword(wparam) == 0 {
                 a.reload_shared_preferences();
+                // 另一個視窗寫的備註
+                a.notes_reload();
                 // 切回視窗：磁碟可能插拔過、空間可能被別的程式改了（網路磁碟的剩餘空間最多每 30 秒讀一次）
                 if !a.refresh_drives() {
                     a.refresh_drive_space(false);
@@ -450,6 +498,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.stop_drive_events();
             crate::win::shellwin::stop();
             a.stop_watching();
+            a.cancel_folder_size();
+            a.sizes_off();
             for h in [a.lists[0], a.lists[1], a.tree, a.crumbs, a.strips[0], a.strips[1]] {
                 dragdrop::revoke(h);
             }

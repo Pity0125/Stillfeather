@@ -4,12 +4,15 @@
 //! 已經被別的程式改動、無法復原的紀錄直接略過，往前找下一個可以復原的。
 //! 重新命名在這裡直接改回；移動與刪除交給背景執行緒（fileops::start_undo），完成後由 on_file_op 收尾。
 
-use super::app::App;
+use super::app::{App, InUse};
 use super::fileops;
 use super::fs;
+use super::sys::*;
+use super::util::{send, window_text};
 use feather_core::paths;
 use feather_core::plan::Stamp;
-use feather_core::undo::{self, Action, FILETIME_SECOND};
+use feather_core::workspace::Side;
+use feather_core::undo::{self, Action, CreatedState, FILETIME_SECOND};
 use std::collections::HashMap;
 
 /// 背景檔案操作開始時先記下的內容；完成後依實際結果寫入復原紀錄。
@@ -78,6 +81,26 @@ impl App {
         self.history.push(Action::Rename { from: from.to_string(), to: to.to_string() });
     }
 
+    /// 剛新增了 `path`（「新增資料夾」、Windows 的「新增 ▸」）：記下來，按 Ctrl+Z 可以刪掉。
+    pub(super) fn record_created(&mut self, path: &str, naming: bool) {
+        if let Some((is_dir, stamp)) = fileops::stat(path) {
+            self.history.created(path, is_dir, stamp, naming);
+        }
+    }
+
+    /// 剛新增的項目正在第一次取名、名稱還沒改過時按 Ctrl+Z（`edit` 是改名框）：關掉改名框並刪掉它。
+    /// 其他情況回傳 false，按鍵照舊交給編輯框（復原打字）。
+    pub(super) fn undo_new_while_naming(&mut self, edit: HWND) -> bool {
+        let Some(side) = [Side::Left, Side::Right].into_iter().find(|s| send(self.lists[s.index()], LVM_GETEDITCONTROL, 0, 0) == edit as LRESULT) else { return false };
+        let naming = self.renaming.as_ref().is_some_and(|(_, path)| self.history.is_naming(path));
+        if !naming || window_text(edit) != self.rename_shown {
+            return false;
+        }
+        send(self.lists[side.index()], LVM_CANCELEDITLABEL, 0, 0);
+        self.undo();
+        true
+    }
+
     /// 批次重新命名完成：改好的項目記成一個操作，按一次 Ctrl+Z 全部改回來
     pub(super) fn record_renames(&mut self, items: Vec<(String, String)>) {
         self.history.push(Action::Renames { items });
@@ -93,6 +116,8 @@ impl App {
             self.set_footer(tr!("請等目前的檔案操作完成再復原", "Wait for the current file operation to finish before undoing").into());
             return;
         }
+        // 拖放還沒讓備註跟過去的先處理（復原要從搬過去的地方拿回來）
+        self.notes_check_waiting();
         loop {
             let Some(action) = self.history.pop() else {
                 self.set_footer(tr!("沒有可以復原的操作", "There's nothing to undo").into());
@@ -105,8 +130,11 @@ impl App {
                     if !exists(&to) || (!case_only && exists(&from)) {
                         continue;
                     }
+                    self.sizes_stop(std::slice::from_ref(&to));
                     match fileops::rename(&to, &from) {
                         Ok(()) => {
+                            self.sizes_renamed(&[(to.clone(), from.clone())]);
+                            self.notes_moved(&[(to.clone(), from.clone())]);
                             self.refresh_after_undo(std::slice::from_ref(&from));
                             self.set_footer(trf!("已復原重新命名：「{}」改回「{}」", "Undid rename: “{}” is back to “{}”", paths::file_name(&to), paths::file_name(&from)));
                         }
@@ -122,7 +150,11 @@ impl App {
                         continue;
                     }
                     let back: Vec<(String, String)> = items.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+                    self.sizes_stop(&back.iter().map(|p| p.0.as_str()).collect::<Vec<_>>());
                     let results = fileops::rename_all(&back);
+                    let done: Vec<(String, String)> = back.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
+                    self.sizes_renamed(&done);
+                    self.notes_moved(&done);
                     let restored: Vec<String> = items.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|((from, _), _)| from.clone()).collect();
                     let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
                     if !restored.is_empty() {
@@ -157,11 +189,18 @@ impl App {
                     if back.is_empty() && !exists(&folder) {
                         continue;
                     }
+                    self.sizes_stop(std::slice::from_ref(&folder));
                     let results = fileops::rename_all(&back);
+                    let done: Vec<(String, String)> = back.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
+                    self.sizes_renamed(&done);
+                    self.notes_moved(&done);
                     let restored: Vec<String> = back.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|((_, original), _)| original.clone()).collect();
                     let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
                     // 搬空了才刪掉資料夾（使用者另外放進去的東西不動）
                     let removed = fileops::remove_empty_dir(&folder);
+                    if removed {
+                        self.notes_deleted(std::slice::from_ref(&folder), true);
+                    }
                     self.refresh_after_undo(&restored);
                     if let Some(e) = errors.first() {
                         self.show_error(&trf!("已搬回 {} 個項目，{} 個無法搬回：{}", "Moved {} items back; {} couldn't be moved back: {}", restored.len(), errors.len(), e));
@@ -190,6 +229,51 @@ impl App {
                     self.run_undo(Action::Recycle { items, since, until });
                     return;
                 }
+                Action::Created { path, is_dir, stamp, .. } => {
+                    let empty = is_dir && fileops::dir_is_empty(&path);
+                    match undo::created_state(is_dir, stamp, fileops::stat(&path), empty) {
+                        CreatedState::Gone => continue,
+                        // 到此為止，不接著復原更早的操作
+                        CreatedState::Changed => {
+                            let name = paths::file_name(&path);
+                            self.set_footer(if is_dir {
+                                trf!("「{}」裡已經有東西，沒有刪除", "“{}” has things in it now, so it wasn't deleted", name)
+                            } else {
+                                trf!("「{}」的內容已經改過，沒有刪除", "“{}” has been changed, so it wasn't deleted", name)
+                            });
+                        }
+                        CreatedState::Untouched => self.delete_created(path, is_dir, stamp),
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// 刪掉剛新增、沒動過的項目（不用確認、不進資源回收筒）。被其他程式開著時說出是哪個程式。
+    fn delete_created(&mut self, path: String, is_dir: bool, stamp: Stamp) {
+        loop {
+            self.sizes_stop(std::slice::from_ref(&path));
+            let e = match fileops::delete_new(&path, is_dir) {
+                Ok(()) => {
+                    self.notes_deleted(std::slice::from_ref(&path), true);
+                    self.refresh_after_undo(&[]);
+                    self.set_footer(trf!("已復原新增：「{}」已刪除", "Undid new item: “{}” was deleted", paths::file_name(&path)));
+                    return;
+                }
+                Err(e) => e,
+            };
+            match self.resolve_in_use(std::slice::from_ref(&path), false) {
+                InUse::Released => continue,
+                // 沒有刪（使用者先去關檔案）：紀錄放回去，再按一次 Ctrl+Z 可以重試
+                InUse::Cancelled | InUse::Skip(_) => {
+                    self.history.push(Action::Created { path, is_dir, stamp, naming: false });
+                    return;
+                }
+                InUse::NotLocked => {
+                    self.show_error(&trf!("無法復原新增：{e}", "Couldn't undo the new item: {e}"));
+                    return;
+                }
             }
         }
     }
@@ -198,6 +282,14 @@ impl App {
         self.op_busy = true;
         self.op_pending = None;
         self.set_footer(trf!("正在復原{}…", "Undoing {}…", action.label()));
+        // 資料夾大小：先停下要移回去的項目，做完把改到的地方重算
+        let (sources, changed): (Vec<String>, Vec<String>) = match &action {
+            Action::Move { items, .. } => (items.iter().map(|(_, to)| to.clone()).collect(), items.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect()),
+            Action::Recycle { items, .. } => (Vec::new(), items.clone()),
+            _ => Default::default(),
+        };
+        self.sizes_op_started(&sources, feather_core::foldersize::Affected::new(&changed));
+        self.notes_before_undo(&action);
         fileops::start_undo(action, self.hwnd);
     }
 }

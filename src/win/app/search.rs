@@ -498,6 +498,7 @@ impl App {
         let n = entries.len();
         tab.scores = (0..n as u32).collect();
         tab.entries = entries;
+        self.note_store.notes.attach(&mut tab.entries);
         tab.resort(folders_on_top);
         tab.refilter();
         tab.resummarize();
@@ -516,13 +517,14 @@ impl App {
     }
 
     /// 一批搜尋結果：依相關性（或點選的欄位）併進已經排好的結果，選取與捲動位置不動。
-    pub(super) fn on_search_batch(&mut self, id: TabId, generation: u64, entries: Vec<Entry>, scanned: usize, skipped: usize) {
+    pub(super) fn on_search_batch(&mut self, id: TabId, generation: u64, mut entries: Vec<Entry>, scanned: usize, skipped: usize) {
         if self.tabs.get(&id).is_none_or(|t| t.generation != generation) {
             return;
         }
         let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
         let kept = side.map(|s| self.keep_view(s));
         let folders_on_top = self.settings.folders_on_top;
+        self.note_store.notes.attach(&mut entries);
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         let mut counts = [0usize; category::COUNT];
         for e in &entries {
@@ -555,6 +557,8 @@ impl App {
     }
 
     pub(super) fn on_search_done(&mut self, id: TabId, generation: u64, result: Result<SearchSummary, FsError>) {
+        // 搜尋跑完才開始算結果裡資料夾的大小
+        self.sizes_touch(false);
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         if tab.generation != generation {
             return;
@@ -821,7 +825,8 @@ impl App {
     pub(in crate::win) fn live_filter(&mut self) {
         let id = self.active_tab_id();
         let Some(t) = self.tabs.get_mut(&id) else { return };
-        if t.search_mode && !t.recent && t.recycle.is_none() {
+        // 搜尋結果不邊打邊篩；「本機」頁沒有清單可以篩（按 Enter 搜尋整台電腦）
+        if (t.search_mode && !t.recent && t.recycle.is_none()) || (t.drives && !t.search_mode) {
             return;
         }
         // 條件還沒打完（例如「size:」）：先照前一個字篩選
@@ -873,7 +878,13 @@ impl App {
         tab.query.clear();
         let filtering = tab.live.take().is_some();
         let showing = tab.search_mode;
-        let path = if tab.path.is_empty() { default_path } else { tab.path.clone() };
+        let path = if tab.drives {
+            paths::DRIVES_PAGE.into()
+        } else if tab.path.is_empty() {
+            default_path
+        } else {
+            tab.path.clone()
+        };
         if self.active_tab_id() == id {
             self.suppress_query_change = true;
             set_window_text(self.query, "");
