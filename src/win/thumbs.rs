@@ -120,7 +120,9 @@ impl Thumbs {
 
     /// 這個項目的縮圖；還沒有而且值得取的話排進佇列，結果回來後清單會重畫
     pub fn get_or_request(&mut self, owner: HWND, e: &Entry, edge: i32) -> Option<Rc<Bitmap>> {
-        if !thumbs::wants(e) {
+        // 手機裡的檔案不取縮圖：不是檔案系統的路徑，失敗多了會讓同一種副檔名在本機也不再取。
+        // 「網路」上的電腦也不取（資料夾縮圖要連進去找相片）
+        if !thumbs::wants(e) || feather_core::paths::is_device_path(&e.dir) || feather_core::paths::is_network_listing_dir(&e.dir) {
             return None;
         }
         let key = thumbs::key(e, edge);

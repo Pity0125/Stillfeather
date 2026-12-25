@@ -2,7 +2,8 @@
 //! （自己畫、可以捲動的清單，設定視窗的子視窗；上面的分類按鈕由設定視窗放，用 [`set_section`] 換）。
 //!
 //! 點一個命令（或用方向鍵選到再按 Enter）就開始等新的按法：直接在鍵盤上按想要的組合就換成它，Esc 取消。
-//! 不能用的按法（沒有 Ctrl 或 Alt 的字母、數字、空白鍵等，見 `keymap::Combo::reserved`）在那一列說明原因；
+//! 空白鍵：「快速預覽」按一下就是它；其他命令要按兩下，設成「雙擊空白鍵」。
+//! 不能用的按法（沒有 Ctrl 或 Alt 的字母、數字等，見 `keymap::Combo::reserved`）在那一列說明原因；
 //! 已經是別的命令的按法時先問要不要改給這個命令。改過的命令後面有「還原」，「不用快速鍵」把它清空。
 //! 改的是這份清單自己的複本，按設定視窗的「儲存」才寫進設定（`Settings::shortcuts`）。
 
@@ -57,6 +58,8 @@ struct Data {
     capture: Option<usize>,
     /// 等按法時的說明（按了不能用的組合時換成原因）
     message: Option<String>,
+    /// 等按法時已經按了一次空白鍵（再按一次是「雙擊空白鍵」）
+    pending_space: bool,
     tracking: bool,
     /// 右緣的細線捲軸（和主視窗同一套）
     thin: Thin,
@@ -118,7 +121,7 @@ fn register(hinst: HINSTANCE) {
 /// 建立清單，先顯示第一個分類（字型由設定視窗擁有，這裡不刪）
 pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32, overrides: Vec<(String, Vec<String>)>) -> HWND {
     register(unsafe { GetModuleHandleW(std::ptr::null()) });
-    let mut d = Box::new(Data { id, overrides, map: Keymap::default(), lines: lines(SECTIONS[0]), fonts, percent, scroll: 0, hot: None, focus: 0, capture: None, message: None, tracking: false, thin: Thin::new() });
+    let mut d = Box::new(Data { id, overrides, map: Keymap::default(), lines: lines(SECTIONS[0]), fonts, percent, scroll: 0, hot: None, focus: 0, capture: None, message: None, pending_space: false, tracking: false, thin: Thin::new() });
     d.rebuild();
     let class = wide(CLASS);
     let name = wide(tr!("快速鍵", "Keyboard shortcuts"));
@@ -282,6 +285,7 @@ unsafe fn begin_capture(hwnd: HWND, row: usize) {
     d.capture = Some(row);
     d.focus = row;
     d.message = None;
+    d.pending_space = false;
     SetFocus(hwnd);
     ensure_visible(hwnd, row);
     invalidate(hwnd);
@@ -300,11 +304,11 @@ unsafe fn take_combo(hwnd: HWND, combo: Combo) {
     let Some(d) = data(hwnd) else { return };
     let Some(row) = d.capture else { return };
     let Some(cmd) = d.command(row) else { return };
-    if combo.reserved() {
+    if combo.reserved(cmd) {
         d.message = Some(trf!(
             "「{}」不能用：打字跳到項目、預覽或換焦點要用。請加上 Ctrl 或 Alt。",
             "“{}” can't be used: it's needed for typing, preview or focus. Add Ctrl or Alt.",
-            combo.label()
+            combo.display_label()
         ));
         invalidate(hwnd);
         return;
@@ -321,7 +325,7 @@ unsafe fn take_combo(hwnd: HWND, combo: Combo) {
         let ok = dialog::confirm(
             owner,
             Icon::Question,
-            &trf!("{} 已經是{}的快速鍵", "{} is already the shortcut for {}", combo.label(), others),
+            &trf!("{}已經是{}的快速鍵", "{} is already the shortcut for {}", combo.inline_label().trim_start(), others),
             &trf!("改給「{}」之後，{}就不再用這個按法。", "If “{}” uses it instead, {} won't use it anymore.", cmd.display_name(), others),
             tr!("改用這個按法", "Use it here"),
         );
@@ -524,7 +528,21 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 }
                 // 按住不放的自動重複不算
                 if lparam & (1 << 30) == 0 {
-                    take_combo(hwnd, Combo { key: vk, ctrl, shift, alt });
+                    let combo = Combo { key: vk, ctrl, shift, alt, double: false };
+                    let preview = d.capture.and_then(|row| d.command(row)) == Some(Cmd::Preview);
+                    if vk == VK_SPACE && !ctrl && !shift && !alt && !preview {
+                        // 單按空白鍵只給快速預覽：其他命令再按一次，設成「雙擊空白鍵」
+                        if d.pending_space {
+                            take_combo(hwnd, Combo { double: true, ..combo });
+                        } else {
+                            d.pending_space = true;
+                            d.message = Some(tr!("再按一次＝雙擊空白鍵", "Again for “Space ×2”").into());
+                            invalidate(hwnd);
+                        }
+                    } else {
+                        d.pending_space = false;
+                        take_combo(hwnd, combo);
+                    }
                 }
                 return 0;
             }
@@ -626,7 +644,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
                         }
                         let chip_h = theme::line_height(d.fonts.small) + d.k(8);
                         for c in combos {
-                            let label = c.label();
+                            let label = c.display_label();
                             let w = theme::text_width(dc, &label, d.fonts.small) + d.k(18);
                             if x + w > chips_right {
                                 theme::draw_text(dc, "…", &RECT { left: x, right: chips_right, ..row }, d.fonts.small, p.muted, flags);

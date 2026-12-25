@@ -20,6 +20,7 @@ use std::collections::HashMap;
 
 /// 本機、資源回收筒、使用者資料夾
 const THIS_PC: &[&str] = &["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"];
+const NETWORK: &[&str] = &["::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"];
 const RECYCLE_BIN: &[&str] = &["::{645FF040-5081-101B-9F08-00AA002F954E}"];
 const USER_FILES: &[&str] = &["::{59031a47-3f72-44a7-89c5-5595fe6b30ee}"];
 /// 「最近使用」：Windows 的「最近的位置」，沒有的話用最近項目資料夾
@@ -49,6 +50,9 @@ pub(super) fn source(place: Place, path: &str, pinned: bool) -> Source {
         Place::Removable => Source::Stock(SIID_DRIVEREMOVE),
         Place::NetworkDrive => Source::Stock(SIID_DRIVENET),
         Place::Disc => Source::Stock(SIID_DRIVECD),
+        Place::Phone => Source::Stock(SIID_DEVICECELLPHONE),
+        Place::Network => Source::Shell(NETWORK),
+        Place::Computer => Source::Stock(SIID_DESKTOPPC),
         Place::SystemDrive | Place::Drive => Source::Path(paths::drive_root(path).unwrap_or_else(|| path.to_string())),
         // 釘選的磁碟根目錄、分頁開著磁碟根目錄：用磁碟的圖示
         Place::Folder if paths::is_drive_root(path) => source(tree::drive_place(path), path, pinned),

@@ -63,7 +63,8 @@ impl App {
             return Some(ScopeChoice::Computer);
         }
         let t = tab?;
-        if paths::unc_server(&t.path).is_some() {
+        // 共用資料夾清單、手機裡的資料夾：不能搜尋子資料夾
+        if paths::is_virtual_list(&t.path) || paths::is_device_path(&t.path) {
             return None;
         }
         Some(if t.recursive { ScopeChoice::Subfolders } else { ScopeChoice::Here })
@@ -125,7 +126,7 @@ impl App {
         self.hide_preview();
         let current = self.search_scope();
         // 沒有資料夾（本機、共用資料夾清單）時只能搜整台電腦
-        let folder = self.active_tab().is_some_and(|t| !t.path.is_empty() && paths::unc_server(&t.path).is_none());
+        let folder = self.active_tab().is_some_and(|t| !t.path.is_empty() && !paths::is_virtual_list(&t.path) && !paths::is_device_path(&t.path));
         let item = |c: ScopeChoice, id: u16| menu::Item::Command {
             id,
             text: c.menu_label(),
@@ -342,6 +343,11 @@ impl App {
         let show_hidden = self.show_hidden;
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         if (tab.path.is_empty() && !global) || tab.loading {
+            return;
+        }
+        if !global && paths::is_device_path(&tab.path) {
+            tab.status = tr!("手機裡的資料夾不支援搜尋；可以在「範圍」改成整台電腦", "Folders on a device can't be searched; choose “Whole PC” as the scope").into();
+            self.update_chrome();
             return;
         }
         let query = match Query::parse(&text) {

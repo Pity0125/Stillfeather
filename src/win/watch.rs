@@ -261,8 +261,8 @@ impl App {
                 continue;
             }
             let Some(t) = self.tabs.get(&id) else { continue };
-            // 共用資料夾清單（`\\nas`）不是真的資料夾，沒辦法監看
-            if t.search_mode || t.path.is_empty() || paths::unc_server(&t.path).is_some() {
+            // 共用資料夾清單（`\\nas`）不是真的資料夾，沒辦法監看（「網路」頁留在清單裡，只是不註冊通知）
+            if t.search_mode || t.path.is_empty() || paths::unc_server(&t.path).is_some() || paths::is_device_path(&t.path) {
                 continue;
             }
             out.push((side, id, t.path.clone()));
@@ -291,7 +291,7 @@ impl App {
         }
         let mut wanted: Vec<(String, bool)> = Vec::new();
         for (_, _, p) in self.watched_tabs() {
-            if !wanted.iter().any(|(w, _)| paths::same_path(w, &p)) {
+            if p != paths::NETWORK_PAGE && !wanted.iter().any(|(w, _)| paths::same_path(w, &p)) {
                 wanted.push((p, false));
             }
         }
@@ -350,6 +350,13 @@ impl App {
         for (_, id) in self.shown_bin_tabs() {
             self.watch.auto(id).sched.changed(now);
         }
+        self.arm_watch_timer();
+    }
+
+    /// 排定在背景重新讀取分頁（「網路」頁陸續找到裝置時，見 app/network.rs）
+    pub(super) fn schedule_reread(&mut self, id: TabId) {
+        let now = self.watch.now();
+        self.watch.auto(id).sched.changed(now);
         self.arm_watch_timer();
     }
 
@@ -539,7 +546,7 @@ impl App {
             };
             // 讀不到時順便確認資料夾還在不在：網路位置斷線時這要等很久，不能在介面執行緒上做
             let gone_to = match &result {
-                Err(FsError::Message(_)) if server.is_none() && !fs::is_dir(&path) => watch::nearest_existing(&path, fs::is_dir),
+                Err(FsError::Message(_)) if !paths::is_virtual_list(&path) && !fs::is_dir(&path) => watch::nearest_existing(&path, fs::is_dir),
                 _ => None,
             };
             app::post(WorkerMsg::AutoDir { tab: id, generation, path, result, gone_to });
@@ -573,7 +580,8 @@ impl App {
         // 讀取期間換了排序方式：依目前的排序排好再比較
         sorting::sort_entries(&mut listing.entries, sort_col, desc, self.settings.folders_on_top);
         let Some(tab) = self.tabs.get(&id) else { return };
-        let same_dir = tab.entries.first().is_none_or(|e| &*e.dir == path.as_str());
+        // 「網路」頁上的電腦和裝置各自記著不同的上層
+        let same_dir = path == paths::NETWORK_PAGE || tab.entries.first().is_none_or(|e| &*e.dir == path.as_str());
         if same_dir && watch::same_entries(&tab.entries, &listing.entries) {
             return;
         }
@@ -587,7 +595,7 @@ impl App {
             return;
         }
         let kept = self.keep_view(side);
-        let folders: Vec<(String, bool)> = listing.entries.iter().filter(|e| e.is_dir).map(|e| (e.name.clone(), e.is_link)).collect();
+        let folders: Vec<(String, bool)> = if path == paths::NETWORK_PAGE { app::computer_names(&listing.entries) } else { listing.entries.iter().filter(|e| e.is_dir).map(|e| (e.name.clone(), e.is_link)).collect() };
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         tab.status = app::folder_status(listing.entries.len(), listing.skipped);
         tab.skipped = listing.skipped;

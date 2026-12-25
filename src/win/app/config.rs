@@ -160,7 +160,7 @@ impl App {
     fn offer_language_restart(&mut self, lang: feather_core::i18n::Lang) {
         let old = feather_core::i18n::lang();
         feather_core::i18n::set_language(lang);
-        let body = if self.settings.restore_tabs {
+        let body = if self.settings.startup == Startup::Restore {
             tr!("新的語言會在重新開啟 Stillfeather 後套用。分頁會照現在的樣子開回來。", "The new language applies after Stillfeather restarts. Your tabs will be reopened as they are now.")
         } else {
             tr!("新的語言會在重新開啟 Stillfeather 後套用。", "The new language applies after Stillfeather restarts.")
@@ -178,7 +178,7 @@ impl App {
     }
 
     /// 重新開啟 Stillfeather：先啟動新的一份（等這一份結束才接手，見 win::entry 的 --wait-pid），再關閉這個視窗。
-    /// 關閉時照常記下分頁，新的一份照「還原上次的分頁」開回來。
+    /// 關閉時照常記下分頁，新的一份照「起始畫面」的設定開分頁。
     pub(super) fn restart(&mut self) {
         let Some(exe) = current_exe_path() else { return };
         let arg = format!("{}{}", crate::win::WAIT_PID_ARG, unsafe { GetCurrentProcessId() });
@@ -247,7 +247,8 @@ impl App {
         let rail_changed = new.sidebar_collapsed != self.settings.sidebar_collapsed
             || (new.sidebar_collapsed && new.rail_icon_size != self.settings.rail_icon_size);
         let favorites_changed = new.favorites != self.settings.favorites || new.bookmark_groups != self.settings.bookmark_groups || new.sidebar_order != self.settings.sidebar_order
-            || new.collapsed_sections != self.settings.collapsed_sections;
+            || new.collapsed_sections != self.settings.collapsed_sections || new.drives_collapsed != self.settings.drives_collapsed;
+        let toolbar_changed = new.toolbar_collapsed != self.settings.toolbar_collapsed;
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
         let text_changed = new.text_size != self.settings.text_size;
         self.settings = new;
@@ -274,6 +275,9 @@ impl App {
             self.apply_rail_mode();
         } else if favorites_changed {
             self.build_tree();
+        }
+        if toolbar_changed {
+            self.sync_toolbar_button();
         }
         self.relayout();
         for side in [Side::Left, Side::Right] {

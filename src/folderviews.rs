@@ -134,6 +134,36 @@ impl FolderViews {
         self.map.retain(|_, r| r.sort.is_some());
     }
 
+    /// 另一個程序（選擇器）存記錄：`self` 是檔案目前的內容，只把那個程序改過的（`next` 和它上次讀到的
+    /// `base` 不一樣的）套上來，檢視和排序分開算；主視窗在這段時間改的保留
+    pub fn apply_changes(&mut self, base: &FolderViews, next: &FolderViews) {
+        let fields = |v: &FolderViews, k: &str| v.map.get(k).map_or((None, None), |r| (r.view, r.sort));
+        let removed = base.map.keys().filter(|k| !next.map.contains_key(*k)).cloned();
+        for k in next.ordered().iter().map(|r| key(&r.path)).chain(removed) {
+            let ((base_view, base_sort), (view_now, sort_now)) = (fields(base, &k), fields(next, &k));
+            if (base_view, base_sort) == (view_now, sort_now) {
+                continue;
+            }
+            let (mut view, mut sort) = fields(self, &k);
+            if view_now != base_view {
+                view = view_now;
+            }
+            if sort_now != base_sort {
+                sort = sort_now;
+            }
+            match next.map.get(&k).or_else(|| self.map.get(&k)).map(|r| r.path.clone()) {
+                Some(path) if view.is_some() || sort.is_some() => {
+                    self.counter += 1;
+                    self.map.insert(k, Record { path, view, sort, n: self.counter });
+                }
+                _ => {
+                    self.map.remove(&k);
+                }
+            }
+        }
+        self.trim();
+    }
+
     /// 依最後修改的順序（舊到新）
     fn ordered(&self) -> Vec<&Record> {
         let mut v: Vec<_> = self.map.values().collect();
@@ -321,5 +351,55 @@ mod tests {
         v.set("C:\\new", ViewMode::List, ViewMode::Details);
         assert_eq!(v.get("C:\\f3"), Some(ViewMode::Tiles));
         assert_eq!(v.get("C:\\f4"), None);
+    }
+
+    #[test]
+    fn picker_changes_are_merged_into_the_file() {
+        let name = (sorting::COL_NAME, false);
+        let newest = (sorting::COL_MODIFIED, true);
+        let mut base = FolderViews::default();
+        base.set_sort("C:\\a", newest, name);
+        base.set("C:\\b", ViewMode::Large, ViewMode::Details);
+        // 選擇器：a 改回預設排序、c 改排序
+        let mut picker = base.clone();
+        picker.set_sort("C:\\a", name, name);
+        picker.set_sort("C:\\c", newest, name);
+        // 主視窗同時改了 b、d
+        let mut file = base.clone();
+        file.set("C:\\b", ViewMode::Small, ViewMode::Details);
+        file.set_sort("C:\\d", newest, name);
+        file.apply_changes(&base, &picker);
+        assert_eq!(file.sort("C:\\a"), None);
+        assert_eq!(file.sort("C:\\c"), Some(newest));
+        assert_eq!(file.get("C:\\b"), Some(ViewMode::Small));
+        assert_eq!(file.sort("C:\\d"), Some(newest));
+        // 寫出去再讀回來一樣
+        let back = FolderViews::from_json(&file.to_json()).unwrap();
+        assert_eq!(back.sort("C:\\c"), Some(newest));
+        assert_eq!(back.len(), file.len());
+    }
+
+    #[test]
+    fn view_and_sort_merge_separately() {
+        let name = (sorting::COL_NAME, false);
+        let newest = (sorting::COL_MODIFIED, true);
+        let mut base = FolderViews::default();
+        base.set("C:\\a", ViewMode::Large, ViewMode::Details);
+        // 選擇器「套用到所有資料夾」清掉檢視；主視窗同時改了同一個資料夾的排序
+        let mut picker = base.clone();
+        picker.clear_views();
+        let mut file = base.clone();
+        file.set_sort("C:\\a", newest, name);
+        file.apply_changes(&base, &picker);
+        assert_eq!(file.get("C:\\a"), None);
+        assert_eq!(file.sort("C:\\a"), Some(newest));
+        // 選擇器只改排序：主視窗改的檢視保留
+        let mut picker = base.clone();
+        picker.set_sort("C:\\a", newest, name);
+        let mut file = base.clone();
+        file.set("C:\\a", ViewMode::Small, ViewMode::Details);
+        file.apply_changes(&base, &picker);
+        assert_eq!(file.get("C:\\a"), Some(ViewMode::Small));
+        assert_eq!(file.sort("C:\\a"), Some(newest));
     }
 }

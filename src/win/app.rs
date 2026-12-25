@@ -45,7 +45,7 @@ use feather_core::searchquery::{format_bytes, parse_size, DateSpec, Filter, Quer
 use feather_core::sorting;
 use feather_core::session::{Session, SideTabs};
 use feather_core::typeahead::TypeAhead;
-use feather_core::settings::{Settings, ICON_SIZE_MAX, ICON_SIZE_MIN, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN};
+use feather_core::settings::{clean_startup_folders, SecondPane, Settings, Startup, ICON_SIZE_MAX, ICON_SIZE_MIN, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN};
 use feather_core::view::ViewMode;
 use feather_core::workspace::{CloseResult, DualChange, Side, TabId, Workspace};
 use std::collections::{HashMap, HashSet};
@@ -59,6 +59,8 @@ pub(in crate::win) use fileactions::InUse;
 mod keys;
 mod mediacols;
 mod nav;
+mod network;
+pub(super) use network::computer_names;
 mod notes;
 mod sizecol;
 pub(in crate::win) use sizecol::{changed_folders, transfer_changes, SizeColumn};
@@ -126,6 +128,8 @@ pub const TIMER_SPACE: usize = 22;
 pub const TIMER_SCROLLBAR: usize = 25;
 /// 拖放交給 Windows 後，等它搬完才讓備註跟過去（見 app/notes.rs）
 pub const TIMER_NOTES: usize = 26;
+/// 「網路」頁開著時隔一陣子重讀（裝置是陸續找到的）
+pub const TIMER_NETWORK: usize = 27;
 const SPACE_MS: u32 = 3000;
 /// 網路磁碟的剩餘空間最多隔這麼久讀一次
 const REMOTE_SPACE_SECS: u64 = 30;
@@ -168,6 +172,8 @@ pub mod id {
     pub const SEARCH: u16 = 109;
     /// 收合、展開側欄
     pub const SIDEBAR: u16 = 110;
+    /// 上方功能列下緣的收合小箭頭
+    pub const TOOLBAR: u16 = 111;
     pub const NEW_FOLDER: u16 = 120;
     pub const CUT: u16 = 121;
     pub const COPY: u16 = 122;
@@ -214,6 +220,10 @@ pub mod id {
     pub const EMPTY_BIN: u16 = 212;
     /// 右鍵選單的「新增備註／編輯備註」
     pub const EDIT_NOTE: u16 = 213;
+    /// 「網路」的右鍵選單：對應、中斷網路磁碟機，Windows 的進階共用設定
+    pub const MAP_DRIVE: u16 = 214;
+    pub const DISCONNECT_DRIVE: u16 = 215;
+    pub const SHARING_SETTINGS: u16 = 216;
     pub const TAB_NEW: u16 = 220;
     pub const TAB_DUPLICATE: u16 = 221;
     pub const TAB_MOVE_LEFT: u16 = 222;
@@ -291,10 +301,10 @@ pub(super) fn shortcut_command(id: u16) -> Option<keymap::Cmd> {
     use keymap::Cmd::*;
     Some(match id {
         id::TAB_NEW => NewTab, id::TAB_CLOSE => CloseTab, id::TAB_MOVE_LEFT => MoveTabLeft, id::TAB_MOVE_RIGHT => MoveTabRight,
-        id::SIDEBAR => ToggleSidebar, id::BACK => Back, id::FORWARD => Forward, id::UP => Up, id::REFRESH => Refresh, id::SEARCH => Search, id::DUAL => ToggleDual,
+        id::SIDEBAR => ToggleSidebar, id::TOOLBAR => ToggleToolbar, id::BACK => Back, id::FORWARD => Forward, id::UP => Up, id::REFRESH => Refresh, id::SEARCH => Search, id::DUAL => ToggleDual,
         id::SETTINGS => Settings, id::UNDO => Undo, id::OPEN => Open, id::COPY => Copy, id::CUT => Cut, id::PASTE => Paste,
         id::DELETE => Delete, id::RENAME => Rename, id::NEW_FOLDER => NewFolder, id::COPY_PATH => CopyPath,
-        id::PROPERTIES => Properties, id::SELECT_ALL => SelectAll, id::HELP => Help,
+        id::PROPERTIES => Properties, id::SELECT_ALL => SelectAll, id::HELP => Help, id::QUICKLOOK => Preview,
         c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => View((c - id::VIEW_FIRST + 1) as u8),
         _ => return None,
     })
@@ -325,6 +335,15 @@ pub fn theme_opt() -> Option<&'static Theme> {
 
 /// 工具列「刪除」在 action_buttons 裡的位置（順序同 create_children）
 const DELETE_BUTTON: usize = 5;
+
+/// 功能列小箭頭的圖示與名稱（展開時朝上、收合時朝下）
+fn toolbar_arrow(collapsed: bool) -> (char, &'static str) {
+    if collapsed {
+        (glyph::SORT_DOWN, tr!("展開功能列", "Show the toolbar"))
+    } else {
+        (glyph::SORT_UP, tr!("收合功能列", "Hide the toolbar"))
+    }
+}
 
 /// 工具列「刪除」的提示；在資源回收筒裡是永久刪除
 fn delete_tip(in_bin: bool) -> &'static str {
@@ -385,6 +404,10 @@ pub enum WorkerMsg {
     Purged(OpReport),
     /// 「清空資源回收筒」做完了（HRESULT）
     Emptied(i32),
+    /// 目前接著的手機、相機等（見 scan_devices）
+    Devices(Vec<super::device::Device>),
+    /// 手機上的檔案複製到電腦了（開啟或選取用，見 copy_from_device）
+    DeviceCopied { result: Result<Vec<String>, String>, pick: bool },
     Update(super::update::Event),
 }
 
@@ -442,6 +465,8 @@ fn tab_icon(tab: Option<&Tab>, windows: bool) -> tabs::TabIcon {
     use super::tree::Place;
     let (glyph, place) = match tab {
         Some(t) if t.display_path() == paths::DRIVES_PAGE && !t.search_mode => (glyph::THIS_PC, Some(Place::ThisPc)),
+        Some(t) if t.display_path() == paths::NETWORK_PAGE && !t.search_mode => (glyph::NETWORK, Some(Place::Network)),
+        Some(t) if paths::unc_server(&t.display_path()).is_some() && !t.search_mode => (glyph::MONITOR, Some(Place::Computer)),
         Some(t) if t.recent => (glyph::HISTORY, Some(Place::Recent)),
         Some(t) if t.recycle.is_some() => (glyph::DELETE, Some(Place::RecycleBin)),
         // 搜尋結果不是某個位置：兩種樣式都是放大鏡
@@ -492,6 +517,8 @@ pub(super) enum NodeKind {
     Header,
     Favorite { custom: bool },
     Drive,
+    /// 手機等沒有磁碟代號的裝置（見 win/device.rs）
+    Device,
     Folder,
     Info,
     /// 「最近使用的檔案」（Windows 的最近清單；見 recent.rs）
@@ -500,6 +527,8 @@ pub(super) enum NodeKind {
     Recycle,
     /// 「本機」：所有磁碟和剩餘空間（見 app/drivespage.rs）
     ThisPc,
+    /// 「網路」：區域網路上的電腦和裝置（見 win/network.rs）
+    Network,
 }
 
 pub(super) struct Node {
@@ -611,6 +640,8 @@ pub struct App {
     pub(super) lists: [HWND; 2],
     /// 「本機」頁的磁碟卡片：和清單同一個位置，二選一顯示（見 app/drivespage.rs）
     pub(super) drive_views: [HWND; 2],
+    /// 「網路」頁自動重讀到第幾次（見 app/network.rs）
+    network_step: usize,
     pub(super) pane_status: [HWND; 2],
     pub(super) strips: [HWND; 2],
     pub(super) crumbs: HWND,
@@ -646,6 +677,8 @@ pub struct App {
     action_buttons: Vec<HWND>,
     /// 資源回收筒畫面的「清空回收筒」：放在「新增資料夾」的位置，兩個只顯示一個
     empty_btn: HWND,
+    /// 上方功能列下緣中間的小箭頭：收合、展開功能列（選擇器沒有）
+    toolbar_btn: HWND,
     /// 工具列目前是不是資源回收筒的樣子（刪除鈕的提示跟著換，見 update_action_states）
     bin_toolbar: std::cell::Cell<bool>,
     dual_btn: HWND,
@@ -674,8 +707,8 @@ pub struct App {
     /// 詳細資料檢視中滑鼠下的那一列（各欄）。懸停由 Stillfeather 自己追蹤、不讓清單知道（見 pane.rs 的
     /// `set_list_hot`）：清單自己換懸停項目時，會先在畫面上畫一格只有底色、沒有文字的列，看起來會閃一下
     pub(super) list_hot: [Option<usize>; 2],
-    /// 清單空著時中間的「清除篩選」按鈕（各欄；沒有顯示時是 None，見 pane.rs 的 paint_empty_message）
-    pub(super) empty_clear: [Option<RECT>; 2],
+    /// 清單空著時中間的按鈕（「清除篩選」…；各欄，沒有顯示時是 None，見 pane.rs 的 paint_empty_message）
+    pub(super) empty_clear: [Option<(RECT, super::pane::EmptyButton)>; 2],
     pub(super) icons: Icons,
     pub(super) nodes: HashMap<HTREEITEM, Node>,
     pub(super) node_token: u64,
@@ -729,8 +762,11 @@ pub struct App {
     /// 滑鼠停在清單項目上的預覽
     pub(super) hover: super::pane::Hover,
     suppress_query_change: bool,
-    /// 空白鍵按下的時間（訊息時間）
-    pub(super) space_down_at: u32,
+    /// 快速預覽的鍵按下的時間（訊息時間）與是哪個鍵（放開時分辨輕點）
+    pub(super) preview_down_at: u32,
+    pub(super) preview_vk: u32,
+    /// 「雙擊空白鍵」的判斷
+    pub(super) space_tap: keymap::DoubleTap,
     /// 路徑列的建議清單（第一次用到時建立）
     suggest: Option<super::suggest::List>,
     /// 路徑列是 Ctrl+P 的快速前往：打開時讀到的最近去過與釘選的資料夾
@@ -763,6 +799,8 @@ pub struct App {
     pub(super) sidebar_key: Option<String>,
     /// 最後一次在側欄的操作是用鍵盤（用鍵盤瀏覽側欄時，展開節點不把游標拉走）
     pub(super) tree_keyboard: bool,
+    /// 程式自己在展開側欄的節點（不改記住的收合狀態，見 `expand_quietly`）
+    pub(super) tree_auto: bool,
     /// 底部狀態列內容更新時淡入
     footer_fx: Tween,
     footer_changed: f64,
@@ -828,6 +866,13 @@ pub struct App {
     drive_events: u32,
     /// 插拔裝置後還要再檢查幾次磁碟清單（磁碟代號可能晚一點才指派）
     pub(super) drive_checks: u8,
+    /// 接著的手機、相機等（背景找，見 scan_devices）
+    pub(super) devices: Vec<super::device::Device>,
+    /// 側欄上次照著排的磁碟和手機（收合的側欄收起磁碟時也記著，插拔才知道有變；見 refresh_drives）
+    pub(super) tree_drives: Vec<String>,
+    /// 正在找裝置；這期間又有要求時找完再找一次
+    pub(super) device_scan: bool,
+    pub(super) device_rescan: bool,
     /// 清單縮圖（見 thumbs.rs）
     pub(super) thumbs: super::thumbs::Thumbs,
     /// 捷徑、程式等每個檔案各自的圖示（見 fileicons.rs）
@@ -909,13 +954,36 @@ pub(super) fn write_atomic_bytes(path: &str, bytes: &[u8]) -> Result<(), String>
 static LAST_SETTINGS: std::sync::Mutex<Option<Settings>> = std::sync::Mutex::new(None);
 static LAST_VIEWS: std::sync::Mutex<Option<FolderViews>> = std::sync::Mutex::new(None);
 
-fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std::sync::Mutex<Option<T>>, next: &T,
-    parse: fn(&str) -> Result<T, String>, encoded: &str) -> Result<(), String> {
+/// 寫設定類的檔案前先鎖住（多個視窗、選擇器是不同的程序）；回傳的檔案關掉就解鎖
+fn lock_shared(path: &str) -> Result<std::fs::File, String> {
     let dir = std::path::Path::new(path).parent().ok_or("Invalid settings path")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(format!("{path}.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+
+/// 選擇器用（主視窗可能同時開著，整份蓋回去會弄丟主視窗剛改的）：鎖住、讀檔案目前的內容，
+/// `merge`（上次讀到的版本、目前的內容）只把在這個程序改過的部分併進去再寫。檔案讀不懂時不寫
+fn save_changes<T: Clone + Default>(path: &str, last: &std::sync::Mutex<Option<T>>, next: &T,
+    parse: fn(&str) -> Result<T, String>, merge: impl FnOnce(&T, T) -> Result<String, String>) -> Result<(), String> {
+    let _lock = lock_shared(path)?;
+    let current = match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => T::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut previous = last.lock().unwrap();
+    let base = previous.clone().unwrap_or_default();
+    write_atomic(path, &merge(&base, current)?)?;
+    *previous = Some(next.clone());
+    Ok(())
+}
+
+fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std::sync::Mutex<Option<T>>, next: &T,
+    parse: fn(&str) -> Result<T, String>, encoded: &str) -> Result<(), String> {
+    let _lock = lock_shared(path)?;
     let current = match std::fs::read_to_string(path) {
         Ok(text) => parse(&text).unwrap_or_default(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => T::default(),
@@ -933,12 +1001,16 @@ fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std::sync::Mut
 }
 
 pub fn write_settings(settings: &Settings) -> Result<(), String> {
-    // 選擇器是另一個程序：改了檢視、隱藏項目等只在這次有效，不寫回設定檔（主程式可能同時開著）
-    if super::picker::active() {
+    // Stillfeather 自己開的選擇器（設定視窗正開著）：不寫，免得那個設定視窗按儲存時以為設定被別的視窗改過
+    if super::picker::internal() {
         return Ok(());
     }
     let mut copy = settings.clone();
     copy.validate()?;
+    // 其他程式的開檔視窗：在裡面改的（隱藏項目、欄寬、釘選…）下次照樣，只併入改過的項目
+    if super::picker::active() {
+        return save_changes(&settings_path()?, &LAST_SETTINGS, &copy, Settings::from_json, |base, current| Settings::merge_changes(base, &copy, &current).map(|s| s.to_json()));
+    }
     save_shared(&settings_path()?, &LAST_SETTINGS, &copy, Settings::from_json, &copy.to_json())
 }
 
@@ -1022,7 +1094,7 @@ fn take_session() -> Option<Session> {
     take_session_file(&session_path().ok()?)
 }
 
-/// 上次獨立視窗留下的分頁記錄（讀完就刪掉）；`keep` 是 false 時只刪掉（沒開「還原上次的分頁」）
+/// 上次獨立視窗留下的分頁記錄（讀完就刪掉）；`keep` 是 false 時只刪掉（起始畫面不是「繼續上次的分頁」）
 fn take_window_sessions(keep: bool) -> Vec<Session> {
     let Some(dir) = session_path().ok().and_then(|p| paths::parent(&p)) else { return Vec::new() };
     let Ok(read) = std::fs::read_dir(&dir) else { return Vec::new() };
@@ -1108,8 +1180,15 @@ pub(super) fn default_sort(path: &str) -> folderviews::Sort {
 }
 
 pub fn write_folder_views(views: &FolderViews) -> Result<(), String> {
-    if super::picker::active() {
+    if super::picker::internal() {
         return Ok(());
+    }
+    // 開檔視窗裡改的排序、檢視也記住（和主視窗共用）
+    if super::picker::active() {
+        return save_changes(&folder_views_path()?, &LAST_VIEWS, views, FolderViews::from_json, |base, mut current| {
+            current.apply_changes(base, views);
+            Ok(current.to_json())
+        });
     }
     save_shared(&folder_views_path()?, &LAST_VIEWS, views, FolderViews::from_json, &views.to_json())
 }
@@ -1248,6 +1327,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         bound: [None, None],
         lists: [0, 0],
         drive_views: [0, 0],
+        network_step: 0,
         pane_status: [0, 0],
         strips: [0, 0],
         crumbs: 0,
@@ -1272,6 +1352,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         top_buttons: Vec::new(),
         action_buttons: Vec::new(),
         empty_btn: 0,
+        toolbar_btn: 0,
         bin_toolbar: Default::default(),
         dual_btn: 0,
         sort_btn: 0,
@@ -1322,7 +1403,9 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         updates: super::update::Ui::load(),
         hover: Default::default(),
         suppress_query_change: false,
-        space_down_at: 0,
+        preview_down_at: 0,
+        preview_vk: VK_SPACE,
+        space_tap: Default::default(),
         suggest: None,
         quick_go: None,
         updating_list: false,
@@ -1341,6 +1424,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         tree_top: 0,
         sidebar_key: None,
         tree_keyboard: false,
+        tree_auto: false,
         footer_fx: Tween::new(1.0),
         footer_changed: 0.0,
         drop_row: None,
@@ -1376,6 +1460,10 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         watch: Default::default(),
         drive_events: 0,
         drive_checks: 0,
+        devices: Vec::new(),
+        tree_drives: Vec::new(),
+        device_scan: false,
+        device_rescan: false,
         thumbs: Default::default(),
         file_icons: Default::default(),
         media_props: Default::default(),
@@ -1400,14 +1488,17 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     a.read_cut_files();
     // 插拔隨身碟時更新側欄的磁碟
     a.drive_events = super::watch::register_drive_events(a.hwnd);
+    // 手機等裝置在背景找；順便清掉幾天前從手機複製來開啟的暫存檔
+    a.scan_devices();
+    std::thread::spawn(super::device::clean_temp);
     a.apply_view();
     a.sync_label_tips();
     a.apply_theme_to_controls();
     a.build_tree();
     a.relayout();
     a.bind(Side::Left);
-    // 還原上次的分頁（設定開著時；選擇器不還原）：在顯示視窗之前，畫面一出現就是上次的樣子
-    let restored = !a.detached && !a.picker_mode() && a.restore_session();
+    // 起始畫面的分頁（上次的分頁或指定的資料夾；選擇器與獨立視窗不開）：在顯示視窗之前，畫面一出現就是最後的樣子
+    let restored = !a.detached && !a.picker_mode() && a.open_startup_tabs();
     a.update_chrome();
     unsafe {
         ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED as i32 } else { SW_SHOWNORMAL });
@@ -1550,6 +1641,9 @@ impl App {
         // 側欄收合、展開：側欄右緣中間的小箭頭（位置見 relayout）
         let chevron = if self.settings.sidebar_collapsed { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT };
         self.sidebar_btn = controls::create(hwnd, id::SIDEBAR, Kind::Edge(chevron), sidebar_name, Surface::Page, false);
+        // 功能列收合、展開：功能列下緣中間的小箭頭
+        let (arrow, toolbar_name) = toolbar_arrow(self.settings.toolbar_collapsed);
+        self.toolbar_btn = controls::create(hwnd, id::TOOLBAR, Kind::Edge(arrow), toolbar_name, Surface::Page, false);
         self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back"), Surface::Page);
         self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward"), Surface::Page);
         self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up"), Surface::Page);
@@ -1658,7 +1752,7 @@ impl App {
     }
 
     fn sync_shortcut_tips(&self, message: u32) {
-        let mut tipped: Vec<HWND> = vec![self.sidebar_btn, self.back_btn, self.forward_btn, self.up_btn, self.refresh_btn, self.clear_btn, self.search_btn, self.help_btn];
+        let mut tipped: Vec<HWND> = vec![self.sidebar_btn, self.toolbar_btn, self.back_btn, self.forward_btn, self.up_btn, self.refresh_btn, self.clear_btn, self.search_btn, self.help_btn];
         tipped.extend(self.top_buttons.iter().copied());
         tipped.extend(self.action_buttons.iter().skip(1).copied());
         tipped.extend([self.sort_btn, self.view_btn]);
@@ -1748,6 +1842,7 @@ impl App {
             self.address,
             self.query,
             self.sidebar_btn,
+            self.toolbar_btn,
             self.back_btn,
             self.forward_btn,
             self.up_btn,
@@ -1838,6 +1933,36 @@ impl App {
         let need = chips::natural_width(self.chips, &self.chips_model());
         let room = cr - cl - self.s(16);
         [ActionLabels::All, ActionLabels::NewFolderOnly].into_iter().find(|l| room - self.actions_width_at(*l, pct) >= need).unwrap_or(ActionLabels::None)
+    }
+
+    /// 上方功能列收合起來（選擇器一律顯示）
+    fn toolbar_hidden(&self) -> bool {
+        self.settings.toolbar_collapsed && !self.picker_mode()
+    }
+
+    /// 收合或展開上方功能列（篩選籤與動作按鈕），下次開啟照樣
+    pub(super) fn toggle_toolbar(&mut self) {
+        if self.picker_mode() {
+            return;
+        }
+        let mut settings = self.settings.clone();
+        settings.toolbar_collapsed = !settings.toolbar_collapsed;
+        // 存不進設定檔時照樣收合，只是下次開啟回到原本的樣子
+        if let Err(e) = write_settings(&settings) {
+            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+        }
+        let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
+        self.settings = settings;
+        self.sync_toolbar_button();
+        self.relayout();
+    }
+
+    /// 小箭頭的方向與名稱（提示與螢幕閱讀器）
+    pub(super) fn sync_toolbar_button(&mut self) {
+        let (arrow, name) = toolbar_arrow(self.settings.toolbar_collapsed);
+        controls::set_edge_glyph(self.toolbar_btn, arrow);
+        set_window_text(self.toolbar_btn, name);
+        self.set_tooltip(self.toolbar_btn, TTM_UPDATETIPTEXTW);
     }
 
     /// 篩選籤的數量、搜尋狀態變了：動作按鈕要不要帶文字可能跟著變，變了才重排
@@ -2043,7 +2168,7 @@ impl App {
         pos.extend(row.windows);
 
         // ---- 第二列（動作列）：左邊是類型篩選籤，右邊是動作按鈕、排序、檢視。
-        // 篩選籤放不下時，「新增資料夾」「排序」「檢視」只顯示圖示（文字仍是提示）
+        // 篩選籤放不下時，「新增資料夾」「排序」「檢視」只顯示圖示（文字仍是提示）。收合功能列時整列藏起來
         let bar_top = row_top + row_h + s(6);
         // 工具列圖示的大小：照設定，放不下時縮小一點（字型在最後換，見下面）
         let fit = self.fitting_icon_size(cl, cr);
@@ -2055,26 +2180,31 @@ impl App {
         let mut ax = cr - actions_w;
         // 資源回收筒：「清空回收筒」換掉「新增資料夾」
         let bin = !pick && self.active_in_recycle();
-        pos.push((self.empty_btn, RECT::new(ax, bar_top, pill_w, act), bin));
+        let shown = !self.toolbar_hidden();
+        pos.push((self.empty_btn, RECT::new(ax, bar_top, pill_w, act), bin && shown));
         for (i, b) in self.action_buttons.iter().enumerate() {
             if pick && i > 0 {
                 pos.push((*b, RECT::default(), false));
                 continue;
             }
             let bw = if i == 0 { pill_w } else { act };
-            pos.push((*b, RECT::new(ax, bar_top, bw, act), i > 0 || !bin));
+            pos.push((*b, RECT::new(ax, bar_top, bw, act), shown && (i > 0 || !bin)));
             ax += bw + if i == 0 { s(10) } else { s(6) };
         }
         ax += s(8);
         for b in [self.sort_btn, self.view_btn] {
-            pos.push((b, RECT::new(ax, bar_top, menu_w, act), true));
+            pos.push((b, RECT::new(ax, bar_top, menu_w, act), shown));
             ax += menu_w + s(6);
         }
         l.chips = RECT { left: cl, top: bar_top, right: (cr - actions_w - s(16)).max(cl), bottom: bar_top + act };
-        pos.push((self.chips, l.chips, !pick && !self.shows_drives(self.active_side())));
+        pos.push((self.chips, l.chips, !pick && shown && !self.hides_chips(self.active_side())));
+        // 收合、展開功能列的小箭頭：功能列下緣（收合時接在第一列下面）、內容中央。選擇器不收合
+        let (arrow_w, arrow_h) = (s(44), s(12));
+        let arrow_top = if shown { bar_top + act + s(1) } else { row_top + row_h + s(2) };
+        pos.push((self.toolbar_btn, RECT::new((cl + cr - arrow_w) / 2, arrow_top, arrow_w, arrow_h), !pick));
 
         // ---- 分頁（選擇器沒有：清單卡片直接接在動作列下）
-        let strip_top = bar_top + act + s(4);
+        let strip_top = if pick { bar_top + act + s(4) } else { arrow_top + arrow_h + if shown { s(1) } else { s(2) } };
         // 分頁列：標題跟著文字大小放大，列高也跟著加高
         let strip_h = s(32).max(self.theme.fonts.body_height + s(14));
 
@@ -2196,7 +2326,7 @@ impl App {
             self.crossfade(vec![self.layout.crumbs.inflate(self.s(4), self.s(8))], anim::HOVER_MS)
         };
         let path = self.active_tab().map(|t| t.display_path()).unwrap_or_default();
-        let path = if path == paths::DRIVES_PAGE { paths::drives_page_title().into() } else { path };
+        let path = if path == paths::DRIVES_PAGE { paths::drives_page_title().into() } else { paths::friendly(&path) };
         set_window_text(self.address, &path);
         self.address_editing = true;
         self.relayout();
@@ -2252,6 +2382,9 @@ impl App {
         let s = &t.summary;
         let total = s.folders + s.files;
         let title = trn!(total; "{} 個項目", "{} item", "{} items", group_digits(total as u64));
+        if t.path == paths::NETWORK_PAGE && !filtered {
+            return (title, self.network_summary(&t.entries), false);
+        }
         let mut parts = vec![trn!(s.folders; "{} 個資料夾", "{} folder", "{} folders", group_digits(s.folders as u64)), trn!(s.files; "{} 個檔案", "{} file", "{} files", group_digits(s.files as u64))];
         if s.files > 0 {
             parts.push(format_size(Some(s.bytes)));
@@ -2497,7 +2630,7 @@ impl App {
         self.welcome_close = welcome_close;
     }
 
-    /// 「三個小技巧」卡片：第一次開啟（全新安裝）時在狀態列上方，只寫三個最有特色的操作——按住空白鍵預覽、
+    /// 「三個小技巧」卡片：第一次開啟（全新安裝）時在狀態列上方，只寫三個最有特色的操作——按住預覽鍵（空白鍵）預覽、
     /// 編輯路徑（Ctrl+E，照自訂的快速鍵）輸入路徑或指令、中鍵在新分頁開啟。一張卡片、一次看完，按 × 關掉就
     /// 不再顯示（不做好幾步的導覽，那種很容易被直接跳過）。回傳 × 的位置。
     unsafe fn paint_welcome(&self, dc: HDC, r: RECT) -> RECT {
@@ -2511,9 +2644,13 @@ impl App {
         let title = RECT { left: r.left + pad, top: r.top + s(12), right: close.left - s(8), bottom: r.top + s(12) + f.body_height };
         theme::draw_text(dc, tr!("三個小技巧", "Three quick tips"), &title, f.body_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         // 編輯路徑照目前的快速鍵（可以自訂；沒有快速鍵時寫「路徑列」）
-        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.label()).unwrap_or_else(|| tr!("路徑列", "Path bar").to_string());
+        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.display_label()).unwrap_or_else(|| tr!("路徑列", "Path bar").to_string());
+        let preview_tip = match self.preview_combo() {
+            Some(c) => (c.display_label(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open")),
+            None => (tr!("懸停", "Hover").to_string(), tr!("滑鼠停在檔案上就預覽", "Rest the pointer on a file to preview it")),
+        };
         let tips = [
-            (tr!("空白鍵", "Space").to_string(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open")),
+            preview_tip,
             (edit_key, tr!("輸入路徑或指令", "Type a path or a command")),
             (tr!("中鍵", "Middle-click").to_string(), tr!("在新分頁開啟資料夾", "Open a folder in a new tab")),
         ];
@@ -2647,10 +2784,11 @@ impl App {
     pub(super) fn update_action_states(&self) {
         let side = self.active_side();
         let path = self.active_tab().map(|t| t.path.as_str()).unwrap_or("");
-        let share_list = paths::unc_server(path).is_some();
+        // 共用資料夾清單（`\\nas`）和「網路」頁
+        let share_list = paths::is_virtual_list(path);
         let selected = send(self.lists[side.index()], LVM_GETSELECTEDCOUNT, 0, 0) > 0;
         // 剪貼簿有檔案，或可以貼成檔案的圖片、文字
-        let paste = !share_list && !path.is_empty() && (super::clipboard::has_files() || super::clipboard::has_content());
+        let paste = !share_list && !path.is_empty() && (super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content());
         // 順序同 create_children：新增資料夾、剪下、複製、貼上、重新命名、刪除、複製到另一欄、內容
         let states = [!share_list && !path.is_empty(), selected && !share_list, selected && !share_list, paste, selected && !share_list, selected && !share_list, selected && !share_list, selected];
         // 資源回收筒：只有「刪除」能按（永久刪除選取的項目），「新增資料夾」換成「清空回收筒」；還原在右鍵選單
@@ -2660,9 +2798,10 @@ impl App {
         }
         // 直接用 ShowWindow（視窗縮小時 IsWindowVisible 一律是否，util::show 會以為已經藏好了）
         if let Some(new_folder) = self.action_buttons.first() {
+            let shown = !self.toolbar_hidden();
             unsafe {
-                ShowWindow(*new_folder, if recycle { SW_HIDE } else { SW_SHOWNA });
-                ShowWindow(self.empty_btn, if recycle { SW_SHOWNA } else { SW_HIDE });
+                ShowWindow(*new_folder, if recycle || !shown { SW_HIDE } else { SW_SHOWNA });
+                ShowWindow(self.empty_btn, if recycle && shown { SW_SHOWNA } else { SW_HIDE });
             }
         }
         controls::set_enabled(self.empty_btn, recycle && self.active_tab().is_some_and(|t| !t.searching && !t.entries.is_empty()));
@@ -2687,7 +2826,7 @@ impl App {
             None => (String::new(), false, false, false, String::new()),
         };
         if self.address_editing && unsafe { GetFocus() } != self.address {
-            set_window_text(self.address, &path);
+            set_window_text(self.address, &paths::friendly(&path));
         }
         if window_text(self.query) != query {
             self.suppress_query_change = true;
@@ -2698,10 +2837,10 @@ impl App {
         controls::set_enabled(self.forward_btn, can_fwd);
         controls::set_enabled(self.up_btn, can_up);
         controls::set_enabled(self.refresh_btn, !path.is_empty() || self.shows_drives(side));
-        // 「本機」頁沒有東西可以依類型、日期、大小篩選
+        // 「本機」和「網路」頁沒有東西可以依類型、日期、大小篩選
         if self.picker.is_none() {
             unsafe {
-                ShowWindow(self.chips, if self.shows_drives(side) { SW_HIDE } else { SW_SHOWNA });
+                ShowWindow(self.chips, if self.hides_chips(side) || self.toolbar_hidden() { SW_HIDE } else { SW_SHOWNA });
             }
         }
         self.sync_drive_views();
@@ -2809,6 +2948,9 @@ impl App {
             let (title, detail, link) = self.folder_status_line();
             return FooterInfo { title, detail, link };
         }
+        if self.active_in_network() {
+            return self.network_footer(side, count);
+        }
         if count == 1 {
             if let Some(e) = self.selected_entries(side).into_iter().next() {
                 let mut parts = vec![e.name.clone(), e.type_label()];
@@ -2895,6 +3037,7 @@ impl App {
         unsafe {
             KillTimer(self.hwnd, TIMER_DRIVES);
         }
+        self.scan_devices();
         if self.refresh_drives() || self.drive_checks <= 1 {
             self.drive_checks = 0;
             return;
@@ -2983,16 +3126,24 @@ impl App {
     /// 沒有指定、或指定的資料夾不在了（例如拔掉隨身碟）時是使用者資料夾；網路位置不先檢查（離線時會卡很久）
     pub(super) fn start_folder(&self) -> String {
         if let Some(f) = self.settings.start_folder.as_deref() {
-            if f == paths::DRIVES_PAGE {
+            if f == paths::DRIVES_PAGE || f == paths::NETWORK_PAGE {
                 // 選擇器要從資料夾開始
                 return if self.picker_mode() { fs::profile_dir() } else { f.into() };
             }
-            let network = paths::is_unc(f) || paths::drive_root(f).is_some_and(|r| matches!(fs::drive_kind(&r), paths::DriveKind::Network));
-            if network || fs::is_dir(f) {
+            if self.can_open_folder(f) {
                 return f.to_string();
             }
         }
         fs::profile_dir()
+    }
+
+    /// 設定裡指定的位置現在能不能開。網路位置和手機不先檢查（離線或鎖定時會卡很久）
+    pub(super) fn can_open_folder(&self, f: &str) -> bool {
+        if f == paths::DRIVES_PAGE || f == paths::NETWORK_PAGE || paths::is_device_path(f) {
+            return true;
+        }
+        let network = paths::is_unc(f) || paths::drive_root(f).is_some_and(|r| matches!(fs::drive_kind(&r), paths::DriveKind::Network));
+        network || fs::is_dir(f)
     }
 
     /// 磁碟根目錄顯示「Windows (C:)」，其他位置照資料夾名稱
@@ -3156,6 +3307,7 @@ impl App {
         }
         match cmd {
             id::SIDEBAR => self.toggle_sidebar(),
+            id::TOOLBAR => self.toggle_toolbar(),
             id::BACK => self.go_back(),
             id::FORWARD => self.go_forward(),
             id::UP => self.go_up(),
@@ -3201,10 +3353,7 @@ impl App {
             id::RENAME => self.begin_rename(),
             // 按住 Shift 點「刪除」（按鈕或右鍵選單）是永久刪除，和檔案總管相同
             id::DELETE => self.delete_selection(key_down(VK_SHIFT)),
-            id::DUAL => {
-                let v = !self.ws.dual;
-                self.set_dual(v);
-            }
+            id::DUAL => self.toggle_dual(),
             id::COPY_ACROSS => self.copy_across(),
             id::HIDDEN => self.toggle_hidden(),
             id::PROPERTIES => self.properties(),

@@ -196,13 +196,15 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.on_scrollbar_timer();
             } else if wparam == TIMER_NOTES {
                 a.notes_check_waiting();
+            } else if wparam == TIMER_NETWORK {
+                a.on_network_timer();
             } else if wparam == TIMER_FOOTER_HOT {
                 KillTimer(hwnd, TIMER_FOOTER_HOT);
                 a.invalidate_footer();
             } else if wparam == preview::HOLD_TIMER {
-                // 空白鍵已放開（放開的訊息可能被輸入法或其他視窗拿走）
-                if preview::is_holding(&a.preview) && !preview::space_held() {
-                    crate::win::crashlog::crumb("計時器：空白鍵已放開");
+                // 預覽鍵已放開（放開的訊息可能被輸入法或其他視窗拿走）
+                if preview::is_holding(&a.preview) && !preview::key_held(a.preview_vk) {
+                    crate::win::crashlog::crumb("計時器：預覽鍵已放開");
                     a.hide_preview();
                 }
             } else if wparam == crate::win::pane::HOVER_TIMER {
@@ -294,6 +296,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::Restored(report) => a.on_restored(report),
                 WorkerMsg::Purged(report) => a.on_purged(report),
                 WorkerMsg::Emptied(hr) => a.on_emptied(hr),
+                WorkerMsg::Devices(devices) => a.on_devices(devices),
+                WorkerMsg::DeviceCopied { result, pick } => a.on_device_copied(result, pick),
                 WorkerMsg::Detached(id, generation, result) => a.finish_detach(id, generation, result),
                 WorkerMsg::Update(event) => a.on_update_event(event),
             }
@@ -453,6 +457,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 if !a.refresh_drives() {
                     a.refresh_drive_space(false);
                 }
+                a.scan_devices();
                 a.bins_catch_up();
                 a.restore_focus();
                 return 0;

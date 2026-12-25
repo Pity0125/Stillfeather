@@ -177,7 +177,7 @@ impl App {
             let page = send(list, LVM_GETCOUNTPERPAGE, 0, 0).max(0) as usize;
             // 多看一列：最下面可能露出半列
             for row in top..(top + page + 1).min(tab.row_count()) {
-                let Some(e) = tab.row(row).filter(|e| e.is_dir && !e.is_link) else { continue };
+                let Some(e) = tab.row(row).filter(|e| e.is_dir && !e.is_link && !paths::is_device_path(&e.dir)) else { continue };
                 let full = e.full_path();
                 let key = paths::path_key(&full);
                 match core::plan(self.sizes.results.get(&key).as_ref(), e.modified, entered, now) {

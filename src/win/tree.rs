@@ -23,7 +23,7 @@ use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::paths;
-use feather_core::sidebar::{self, Section};
+use feather_core::sidebar::{self, free_label, split_drive_letter, FreeLabel, Section};
 use feather_core::typeahead;
 use feather_core::watch::{self, Step};
 use std::sync::atomic::AtomicBool;
@@ -413,17 +413,76 @@ impl App {
     }
 
     fn fill_drives(&mut self, root: HTREEITEM) {
-        // 「本機」放在磁碟的最前面（當作選取視窗時沒有這一頁）
+        let drives: Vec<String> = fs::drives().into_iter().map(|d| d.0).collect();
+        self.tree_drives = drives.iter().cloned().chain(self.devices.iter().map(|d| d.path.clone())).collect();
+        // 「本機」放在磁碟的最前面（當作選取視窗時沒有這一頁）。磁碟和手機掛在它底下，按它前面的箭頭收起來；
+        // 收合的側欄只有圖示、沒有箭頭，照樣排成一排，收起來時不列
+        let mut parent = root;
+        let collapsed = !self.picker_mode() && self.settings.drives_collapsed;
         if !self.picker_mode() {
             let blank = self.icons.tree_blank;
-            self.insert_node(root, paths::drives_page_title(), blank, false, false, Node { path: paths::DRIVES_PAGE.into(), kind: NodeKind::ThisPc, loaded: true, token: 0 });
+            let nest = !self.rail();
+            let arrow = nest && !self.tree_drives.is_empty();
+            let this_pc = self.insert_node(root, paths::drives_page_title(), blank, arrow, false, Node { path: paths::DRIVES_PAGE.into(), kind: NodeKind::ThisPc, loaded: true, token: 0 });
+            if nest && this_pc != 0 {
+                parent = this_pc;
+            }
         }
-        for (drive, _kind) in fs::drives() {
-            let image = self.icons.tree_blank;
-            let name = self.location_title(&drive);
+        if !(collapsed && parent == root) {
+            for drive in drives {
+                let image = self.icons.tree_blank;
+                let name = self.location_title(&drive);
+                let open = !self.rail();
+                self.insert_node(parent, &name, image, open, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
+            }
+            for device in self.devices.clone() {
+                let image = self.icons.tree_blank;
+                let open = !self.rail();
+                self.insert_node(parent, &device.name, image, open, false, Node { path: device.path, kind: NodeKind::Device, loaded: false, token: 0 });
+            }
+        }
+        // 「網路」放在最後：展開列出找到的電腦，同檔案總管的側欄（當作選取視窗時沒有）
+        if !self.picker_mode() {
+            let blank = self.icons.tree_blank;
             let open = !self.rail();
-            self.insert_node(root, &name, image, open, false, Node { path: drive.clone(), kind: NodeKind::Drive, loaded: false, token: 0 });
+            self.insert_node(root, paths::network_page_title(), blank, open, false, Node { path: paths::NETWORK_PAGE.into(), kind: NodeKind::Network, loaded: false, token: 0 });
         }
+        if parent != root && !collapsed {
+            self.expand_quietly(parent);
+        }
+    }
+
+    /// 程式自己展開節點（重建側欄、拖著檔案停在上面）：「本機」記住的收合狀態不跟著改
+    pub(super) fn expand_quietly(&mut self, item: HTREEITEM) {
+        self.tree_auto = true;
+        send(self.tree, TVM_EXPAND, TVE_EXPAND, item);
+        self.tree_auto = false;
+    }
+
+    /// 記下「本機」底下的磁碟現在是收起來還是展開（存不進設定檔時就算了，下次開啟照舊）
+    fn remember_drives_state(&mut self, item: HTREEITEM) {
+        let expanded = send(self.tree, TVM_GETITEMSTATE, item as usize, TVIS_EXPANDED as LPARAM) as u32 & TVIS_EXPANDED != 0;
+        if self.settings.drives_collapsed != expanded {
+            return;
+        }
+        let mut settings = self.settings.clone();
+        settings.drives_collapsed = !expanded;
+        if app::write_settings(&settings).is_ok() {
+            self.settings = settings;
+        }
+        // 收起時系統會把游標移到「本機」：反白回到目前的資料夾
+        self.resync_sidebar_selection();
+    }
+
+    /// 這個點（螢幕座標）下面是不是側欄的「本機」
+    pub(super) fn this_pc_at(&self, pt: POINT) -> Option<HTREEITEM> {
+        let mut p = pt;
+        unsafe {
+            ScreenToClient(self.tree, &mut p);
+        }
+        let mut ht = TVHITTESTINFO { pt: p, flags: 0, hItem: 0 };
+        let item = send(self.tree, TVM_HITTEST, 0, &mut ht as *mut TVHITTESTINFO as LPARAM) as HTREEITEM;
+        self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::ThisPc).then_some(item)
     }
 
     /// 讀到磁碟區名稱（或改了名稱）：側欄的磁碟和釘選的磁碟根目錄換上新名稱
@@ -455,9 +514,9 @@ impl App {
     /// 插拔 USB 等裝置後更新磁碟清單；有變時回傳 true（也重新讀剩餘空間）。
     pub(super) fn refresh_drives(&mut self) -> bool {
         let Some(root) = self.root_by_key(DRIVES_KEY) else { return false };
-        let current: Vec<String> = fs::drives().into_iter().map(|d| d.0).collect();
-        let shown: Vec<String> = self.children_of(root).iter().filter_map(|c| self.nodes.get(c).filter(|n| n.kind == NodeKind::Drive).map(|n| n.path.clone())).collect();
-        if current == shown {
+        let current: Vec<String> = fs::drives().into_iter().map(|d| d.0).chain(self.devices.iter().map(|d| d.path.clone())).collect();
+        // 和上次列的比（磁碟收起來沒列出時，「本機」頁和資源回收筒照樣要跟著更新）
+        if current == self.tree_drives {
             return false;
         }
         crate::win::crashlog::crumb("側欄：磁碟清單變了");
@@ -489,8 +548,12 @@ impl App {
                 TVN_ITEMEXPANDEDW => {
                     let nm = &*(lparam as *const NMTREEVIEWW);
                     let item = nm.itemNew.hItem;
-                    if nm.action as usize & TVE_COLLAPSE != 0 && self.nodes.get(&item).is_some_and(|n| n.kind != NodeKind::Header && n.loaded) {
+                    if nm.action as usize & TVE_COLLAPSE != 0 && self.nodes.get(&item).is_some_and(|n| !matches!(n.kind, NodeKind::Header | NodeKind::ThisPc) && n.loaded) {
                         PostMessageW(self.hwnd, WM_APP_TREE_RESET, 0, item);
+                    }
+                    // 按「本機」的箭頭收起、展開磁碟：記下來
+                    if !self.tree_auto && self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::ThisPc) {
+                        self.remember_drives_state(item);
                     }
                     // 用方向鍵收起、展開大標籤：記下來
                     if self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::Header) {
@@ -614,9 +677,13 @@ impl App {
         }
         self.delete_children(item);
         let folder = self.icons.tree_blank;
+        let network = self.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::Network);
         match result {
             Ok(listing) => {
-                if listing.folders.is_empty() {
+                if listing.folders.is_empty() && network {
+                    // 電腦可能晚一點才找到（見 sync_tree_folder）：留著提示，收合再展開會重找
+                    self.info_node(item, tr!("沒有找到電腦", "No computers found"));
+                } else if listing.folders.is_empty() {
                     self.set_has_children(item, false);
                 }
                 for f in listing.folders {
@@ -651,7 +718,14 @@ impl App {
         let new: Vec<&str> = sorted.iter().map(|f| f.0.as_str()).collect();
         let image = self.icons.tree_blank;
         for (item, node_path) in targets {
-            let children = self.children_of(item);
+            // 「網路」下面是電腦（`\\名稱`）；「沒有找到電腦」的提示在找到後換掉
+            let network = node_path == paths::NETWORK_PAGE;
+            let mut children = self.children_of(item);
+            if network && !new.is_empty() && children.len() == 1 && self.nodes.get(&children[0]).is_some_and(|n| n.kind == NodeKind::Info) {
+                send(self.tree, TVM_DELETEITEM, 0, children[0]);
+                self.forget_subtree(children[0]);
+                children.clear();
+            }
             if children.iter().any(|c| self.nodes.get(c).is_none_or(|n| n.kind != NodeKind::Folder)) {
                 continue;
             }
@@ -671,7 +745,8 @@ impl App {
                     Step::Keep(i) => after = children[i],
                     Step::Insert(j) => {
                         let (name, is_link) = sorted[j];
-                        let node = Node { path: paths::join(&node_path, name), kind: NodeKind::Folder, loaded: false, token: 0 };
+                        let path = if network { format!("\\\\{name}") } else { paths::join(&node_path, name) };
+                        let node = Node { path, kind: NodeKind::Folder, loaded: false, token: 0 };
                         let h = self.insert_node_after(item, after, name, image, !*is_link, false, node);
                         if h != 0 {
                             after = h;
@@ -679,16 +754,28 @@ impl App {
                     }
                 }
             }
-            self.set_has_children(item, !new.is_empty());
+            if network && new.is_empty() {
+                self.info_node(item, tr!("沒有找到電腦", "No computers found"));
+            } else {
+                self.set_has_children(item, !new.is_empty());
+            }
         }
         self.resync_sidebar_selection();
         // 監看到變動而更新子資料夾：使用者正在捲的細線照常
         self.bar_note(super::scrollbar::TREE_BAR);
     }
 
+    /// 展開過的節點重新讀一次子資料夾（「網路」的重新整理）
+    pub(super) fn reload_tree_node(&mut self, item: HTREEITEM) {
+        if self.nodes.get(&item).is_some_and(|n| n.loaded) {
+            self.reset_tree_node(item);
+            send(self.tree, TVM_EXPAND, TVE_EXPAND, item);
+        }
+    }
+
     /// 收合後釋放子節點，下次展開再重新讀取。
     pub(super) fn reset_tree_node(&mut self, item: HTREEITEM) {
-        if !self.nodes.get(&item).is_some_and(|n| n.kind != NodeKind::Header && n.loaded) {
+        if !self.nodes.get(&item).is_some_and(|n| !matches!(n.kind, NodeKind::Header | NodeKind::ThisPc) && n.loaded) {
             return;
         }
         if let Some(n) = self.nodes.get_mut(&item) {
@@ -704,7 +791,7 @@ impl App {
         self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc)).map(|n| n.path.clone())
     }
 
-    fn tree_navigate(&mut self, item: HTREEITEM) {
+    pub(super) fn tree_navigate(&mut self, item: HTREEITEM) {
         match self.nodes.get(&item).map(|n| n.kind) {
             // 大標籤：收起或展開（按住可以拖曳調整順序）
             Some(NodeKind::Header) => self.toggle_section(item),
@@ -827,7 +914,7 @@ impl App {
         }
 
         if let Some((node, place)) = self.nodes.get(&item).and_then(|n| Some((n, place_of(n)?))) {
-            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Recent) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc));
+            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Device) | Some(NodeKind::Recent) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc) | Some(NodeKind::Network));
             // Windows 樣式：系統的小圖示（和清單一樣大），不加底色方塊；取不到時照畫簡約的
             let pinned = matches!(kind, Some(NodeKind::Favorite { .. }));
             if !(self.theme.windows_icons && placeicons::draw(hdc, &icon, &placeicons::source(place, &node.path, pinned), self.s(16))) {
@@ -837,24 +924,34 @@ impl App {
 
         let mut text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
         let font = if selected { f.body_bold } else { f.body };
-        let space = (kind == Some(NodeKind::Drive)).then(|| self.nodes.get(&item).and_then(|n| paths::drive_root(&n.path)).and_then(|r| self.drive_space.get(&r).copied())).flatten();
+        let space = (kind == Some(NodeKind::Drive) && self.settings.sidebar_drive_space).then(|| self.nodes.get(&item).and_then(|n| paths::drive_root(&n.path)).and_then(|r| self.drive_space.get(&r).copied())).flatten();
         // 側欄太窄（例如換文字大小、重新排版的途中，列的寬度可能是負的）就不畫用量條，只畫名稱
-        let room = row.right - self.s(14) - text.left;
+        let room = row.right - self.s(10) - text.left;
         if let Some((free, total)) = space.filter(|_| room >= self.s(40)) {
-            // 磁碟：名稱往上移一點，下面畫細的用量條，右邊「剩 45 GB」（剩不到一成時變紅色）
+            // 磁碟：名稱往上移一點，下面畫細的用量條，右邊「剩 45 GB」（剩不到一成時變紅色）。
+            // 側欄窄時名稱優先：整個名稱放不下時寫短的「45 GB」，再窄就不寫（只留用量條）
             let low = feather_core::format::low_space(free, total);
             let warn = theme::danger(p.dark);
             let bar_h = self.s(3).max(2);
-            let bar = RECT { left: text.left, top: row.bottom - self.s(9), right: row.right - self.s(14), bottom: row.bottom - self.s(9) + bar_h };
+            let bar = RECT { left: text.left, top: row.bottom - self.s(9), right: row.right - self.s(10), bottom: row.bottom - self.s(9) + bar_h };
             text.bottom = bar.top - self.s(1);
             text.top = row.top + self.s(2);
-            let free_text = feather_core::format::free_space(free);
-            let w = theme::text_width(hdc, &free_text, f.body_small);
-            // 右邊和用量條對齊；左邊從同一個右緣往回量（以前從名稱的右緣量，比用量條多 4 像素，「剩」字被裁掉）
-            let fr = RECT { left: (bar.right - w - self.s(1)).max(text.left), right: bar.right, ..text };
-            // 不裁切：量出來的寬度和畫出來的差一點（中文字由連結的字型畫）時也不會切掉「剩」
-            theme::draw_text(hdc, &free_text, &fr, f.body_small, if low { warn } else { p.sidebar_muted }, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | 0x100 /* DT_NOCLIP */);
-            text.right = fr.left - self.s(6);
+            let (long, short) = feather_core::format::sidebar_free_space(free);
+            let width = |t: &str| theme::text_width(hdc, t, f.body_small) + self.s(1);
+            let (long_w, short_w) = (width(&long), width(&short));
+            let gap = self.s(4);
+            let shown = match free_label(room, theme::text_width(hdc, &label, font), long_w, short_w, gap) {
+                FreeLabel::Long => Some((long, long_w)),
+                FreeLabel::Short => Some((short, short_w)),
+                FreeLabel::Hidden => None,
+            };
+            if let Some((free_text, w)) = shown {
+                // 右邊和用量條對齊；左邊從同一個右緣往回量（以前從名稱的右緣量，比用量條多 4 像素，「剩」字被裁掉）
+                let fr = RECT { left: bar.right - w, right: bar.right, ..text };
+                // 不裁切：量出來的寬度和畫出來的差一點（中文字由連結的字型畫）時也不會切掉「剩」
+                theme::draw_text(hdc, &free_text, &fr, f.body_small, if low { warn } else { p.sidebar_muted }, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | 0x100 /* DT_NOCLIP */);
+                text.right = fr.left - gap;
+            }
             let track = theme::blend(p.sidebar_muted, fill, if p.dark { 0.28 } else { 0.22 });
             theme::round_rect(hdc, &bar, bar_h, Some(track), None);
             let used = total.saturating_sub(free) as f64 / total as f64;
@@ -865,7 +962,19 @@ impl App {
             }
         }
         if text.right > text.left {
-            theme::draw_text(hdc, &label, &text, font, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            const FLAGS: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+            // 磁碟名稱要截短時代號「(C:)」留著，只截前面
+            let (head, tail) = if kind == Some(NodeKind::Drive) { split_drive_letter(&label) } else { (label.as_str(), "") };
+            let tail_w = if tail.is_empty() || theme::text_width(hdc, &label, font) <= text.width() { 0 } else { theme::text_width(hdc, tail, font) };
+            if tail_w > 0 && tail_w < text.width() * 3 / 4 {
+                theme::draw_text(hdc, head, &RECT { right: text.right - tail_w, ..text }, font, p.sidebar_ink, FLAGS);
+                theme::draw_text(hdc, tail, &RECT { left: text.right - tail_w, ..text }, font, p.sidebar_ink, FLAGS);
+            } else if tail_w > 0 {
+                // 窄到名稱和代號放不下：只寫「C:」，比「本…」分得出是哪一顆
+                theme::draw_text(hdc, &tail[2..4], &RECT { right: row.right - self.s(2), ..text }, font, p.sidebar_ink, FLAGS);
+            } else {
+                theme::draw_text(hdc, &label, &text, font, p.sidebar_ink, FLAGS);
+            }
         }
     }
 
@@ -1297,7 +1406,7 @@ impl App {
         let Some(t) = d.target else { return true };
         let path = paths::trim_end_sep(&d.path).to_string();
         let pinned = self.is_pinned(&path);
-        if !pinned && (!fs::is_dir(&path) || !paths::is_fully_qualified(&path)) {
+        if !pinned && paths::unc_server(&path).is_none() && (!fs::is_dir(&path) || !paths::is_fully_qualified(&path)) {
             return true;
         }
         if !pinned && self.settings.favorites.len() >= feather_core::settings::MAX_FAVORITES {
@@ -1409,6 +1518,10 @@ impl App {
             self.this_pc_menu(item, pt);
             return;
         }
+        if node.kind == NodeKind::Network {
+            self.network_node_menu(item, pt);
+            return;
+        }
         let Some(path) = self.node_path(item) else { return };
         let kind = self.nodes.get(&item).map(|n| n.kind);
         // 內建的常用位置（桌面、文件、下載…）一直都在，不需要釘選
@@ -1437,31 +1550,43 @@ impl App {
     pub(super) fn location_menu(&mut self, path: String, builtin: bool, tree_item: Option<HTREEITEM>, pt: POINT) {
         let pinned = self.is_pinned(&path);
         let is_root = paths::parent(&path).is_none();
+        // 手機等裝置上的資料夾：Windows 的命令列、釘選用不上
+        let device = paths::is_device_path(&path);
+        // 網路上的電腦（`\\nas`）不是資料夾：沒有剪下、複製、刪除和 PowerShell；內容用 Windows 自己的
+        let server = paths::unc_server(&path).is_some();
         // 版面同清單的右鍵選單：開啟／編輯／整理，接著是 Windows 與已安裝程式的項目，最後是內容
-        let open = vec![
+        let mut open = vec![
             Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
             Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB),
-            Cmd::new(id::OPEN_POWERSHELL, super::pane::powershell_text(), glyph::TERMINAL),
         ];
-        let edit = vec![
-            Cmd::new(id::CUT, tr!("剪下", "Cut"), glyph::CUT).enabled(!is_root),
-            Cmd::new(id::COPY, tr!("複製", "Copy"), glyph::COPY),
-            Cmd::new(id::DELETE, tr!("刪除", "Delete"), glyph::DELETE).enabled(!is_root),
-        ];
+        if !device && !server {
+            open.push(Cmd::new(id::OPEN_POWERSHELL, super::pane::powershell_text(), glyph::TERMINAL));
+        }
+        let edit = if server {
+            Vec::new()
+        } else {
+            vec![
+                Cmd::new(id::CUT, tr!("剪下", "Cut"), glyph::CUT).enabled(!is_root),
+                Cmd::new(id::COPY, tr!("複製", "Copy"), glyph::COPY).enabled(!(device && is_root)),
+                Cmd::new(id::DELETE, tr!("刪除", "Delete"), glyph::DELETE).enabled(!is_root),
+            ]
+        };
         let mut organize = Vec::new();
         if pinned {
             if !self.settings.bookmark_groups.is_empty() {
                 organize.push(Cmd::new(BOOKMARK_MOVE, tr!("移到其他標籤…", "Move to another section…"), glyph::FOLDER));
             }
             organize.push(Cmd::new(id::REMOVE_FAVORITE, tr!("從常用位置取消釘選", "Unpin from Favorites"), glyph::UNPIN));
-        } else if !builtin {
+        } else if !builtin && !device {
             organize.push(Cmd::new(id::ADD_FAVORITE, tr!("釘選到常用位置", "Pin to Favorites"), glyph::PIN));
         }
         organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path"), glyph::LINK));
-        let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)];
-        let shell = shellmenu::ShellMenu::for_items(self.hwnd, std::slice::from_ref(&path));
+        let last = if server { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)] };
+        // 網路上的電腦只在列出過時接 Windows 的選單：沒列出過要先連到那台電腦，離線時整個視窗會卡住
+        let shell = (!server || super::network::info(&path).is_some()).then(|| shellmenu::ShellMenu::for_items(self.hwnd, std::slice::from_ref(&path))).flatten();
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, TREE_HIDDEN_VERBS, Some(id::OPEN), pt);
+        let hidden = if server { super::pane::NETWORK_HIDDEN_VERBS } else { TREE_HIDDEN_VERBS };
+        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, hidden, Some(id::OPEN), pt);
         let cmd = match picked {
             None => return,
             Some(Pick::Shell(cmd)) => {
@@ -1518,7 +1643,7 @@ impl App {
                 }
             }
             id::COPY_PATH => {
-                if let Err(e) = clipboard::set_text(self.hwnd, &path) {
+                if let Err(e) = clipboard::set_text(self.hwnd, &paths::friendly(&path)) {
                     self.show_error(&e);
                 }
             }
@@ -1622,6 +1747,12 @@ pub(super) enum Place {
     Removable,
     NetworkDrive,
     Disc,
+    /// 手機等沒有磁碟代號的裝置
+    Phone,
+    /// 「網路」
+    Network,
+    /// 網路上的電腦（`\\名稱`）
+    Computer,
 }
 
 impl Place {
@@ -1646,6 +1777,9 @@ impl Place {
             Place::Removable => (glyph::USB, rgb(212, 136, 56)),
             Place::NetworkDrive => (glyph::MAP_DRIVE, rgb(70, 128, 200)),
             Place::Disc => (glyph::HARD_DRIVE, rgb(150, 110, 190)),
+            Place::Phone => (glyph::PHONE, rgb(212, 136, 56)),
+            Place::Network => (glyph::NETWORK, accent),
+            Place::Computer => (glyph::MONITOR, rgb(70, 128, 200)),
         }
     }
 }
@@ -1715,11 +1849,22 @@ fn place_of(node: &Node) -> Option<Place> {
         NodeKind::Recycle => Some(Place::RecycleBin),
         NodeKind::ThisPc => Some(Place::ThisPc),
         NodeKind::Drive => Some(drive_place(&node.path)),
+        NodeKind::Device => Some(Place::Phone),
+        NodeKind::Network => Some(Place::Network),
         NodeKind::Favorite { .. } | NodeKind::Folder => Some(folder_place(&node.path)),
     }
 }
 
 /// 資料夾的圖示種類：Windows 的常用資料夾用自己的，其他是一般資料夾
 pub(super) fn folder_place(path: &str) -> Place {
+    if paths::is_device_root(path) {
+        return Place::Phone;
+    }
+    if path == paths::NETWORK_PAGE {
+        return Place::Network;
+    }
+    if paths::unc_server(path).is_some() {
+        return Place::Computer;
+    }
     known_places().iter().find(|(p, _)| paths::same_path(p, path)).map(|(_, place)| *place).unwrap_or(Place::Folder)
 }

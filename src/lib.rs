@@ -11,6 +11,7 @@ pub mod base64;
 pub mod batchrename;
 pub mod brand;
 pub mod anim;
+pub mod archiveicon;
 pub mod category;
 pub mod colorpick;
 pub mod crashguard;

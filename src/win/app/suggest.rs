@@ -57,9 +57,10 @@ impl App {
     /// Ctrl+P：路徑列清空，列出最近去過與釘選的資料夾，打字篩選，Enter 前往
     pub(in crate::win) fn open_quick_go(&mut self) {
         self.begin_address_edit();
-        // 打開時讀一次；本機上已經不在的不列
-        let recent: Vec<String> = load_recent_folders().into_iter().filter(|p| still_there(p)).collect();
-        let pinned: Vec<(String, String)> = self.settings.favorites.iter().filter(|p| still_there(p)).map(|p| (p.clone(), self.favorite_label(p))).collect();
+        // 打開時讀一次；本機上已經不在的不列。手機裡的資料夾看裝置還接著沒有（不在這裡問裝置，避免卡住）
+        let there = |p: &str| if paths::is_device_path(p) { self.devices.iter().any(|d| paths::is_same_or_descendant(&d.path, p)) } else { still_there(p) };
+        let recent: Vec<String> = load_recent_folders().into_iter().filter(|p| there(p)).collect();
+        let pinned: Vec<(String, String)> = self.settings.favorites.iter().filter(|p| there(p)).map(|p| (p.clone(), self.favorite_label(p))).collect();
         self.quick_go = Some((recent, pinned));
         set_cue(self.address, tr!("輸入名稱，前往最近去過或釘選的資料夾", "Type a name to go to a recent or pinned folder"));
         set_window_text(self.address, "");
@@ -113,7 +114,7 @@ impl App {
             let items: Vec<Item> = recentdirs::rank(text, recent, pinned, &here)
                 .into_iter()
                 .map(|t| Item {
-                    detail: paths::parent(&t.path).unwrap_or_default(),
+                    detail: paths::parent(&t.path).map(|p| paths::friendly(&p)).unwrap_or_default(),
                     glyph: if t.pinned { glyph::PIN } else { glyph::HISTORY },
                     name: t.name,
                     path: t.path,
@@ -165,7 +166,7 @@ impl App {
             }
             VK_TAB if !ctrl && !shift => {
                 if let Some(path) = list.path(list.selected().unwrap_or(0)) {
-                    let text = format!("{}\\", paths::trim_end_sep(&path));
+                    let text = paths::friendly(&format!("{}\\", paths::trim_end_sep(&path)));
                     set_window_text(self.address, &text);
                     let end = text.encode_utf16().count();
                     send(self.address, EM_SETSEL, end, end as LPARAM);

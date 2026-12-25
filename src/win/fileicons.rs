@@ -65,7 +65,7 @@ pub struct FileIcons {
 impl FileIcons {
     /// 清單裡這個項目的圖示索引：自己的圖示已經取到就用它；還沒有的話先給副檔名的圖示，並在背景取。
     pub fn index(&mut self, icons: &mut Icons, owner: HWND, e: &Entry) -> i32 {
-        if fileicons::wants(e) {
+        if fileicons::wants(e) && !feather_core::paths::is_device_path(&e.dir) {
             let key = fileicons::key(e);
             if let Some(i) = icons.file_icon(&key) {
                 return i;

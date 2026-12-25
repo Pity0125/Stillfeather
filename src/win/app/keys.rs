@@ -1,6 +1,7 @@
 //! 鍵盤：主視窗的按鍵處理。快速鍵查 `feather_core::keymap` 的表（說明的快速鍵一覽也從那張表產生）；
-//! 不在表裡的是要看按下／放開或輸入法狀態的按鍵：按住空白鍵預覽、輸入框裡的 Enter／Esc、Tab 換焦點、
-//! 清單的打字跳到項目，以及麵包屑選單、選擇器自己的按鍵。訊息迴圈在分派前先經過 `pretranslate`。
+//! 快速預覽的鍵（表裡的 `Cmd::Preview`）要分按住和輕點，雙擊空白鍵要看兩次按下的間隔，都在這裡處理；
+//! 不在表裡的是輸入框裡的 Enter／Esc、Tab 換焦點、清單的打字跳到項目，以及麵包屑選單、選擇器自己的按鍵。
+//! 訊息迴圈在分派前先經過 `pretranslate`。
 
 use super::*;
 
@@ -94,33 +95,55 @@ impl App {
         if !in_edit && focus != 0 && class_name(focus).eq_ignore_ascii_case("Edit") {
             return false; // 清單的就地重新命名
         }
-        // 按鍵（空白鍵與 Shift／Ctrl／Alt／Windows 鍵除外）關掉懸停的預覽，滑鼠移到別的項目前不再出現
         let modifier = matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
-        // 記下空白鍵按下的時間（放開時分辨輕點，見 space_tapped）
-        if vk == VK_SPACE && msg.lParam & (1 << 30) == 0 {
-            self.space_down_at = msg.time;
+        // 按住不放的自動重複
+        let repeat = msg.lParam & (1 << 30) != 0;
+        // 雙擊空白鍵（快速鍵表裡連按兩下的命令，預設回上一層）。第一下照常處理（例如開預覽），第二下才執行
+        if vk == VK_SPACE && !ctrl && !shift && !alt && !repeat {
+            if let Some(cmd) = self.double_space_command(focus) {
+                if self.space_tap.second(msg.time, unsafe { GetDoubleClickTime() }) {
+                    self.close_space_gate();
+                    self.cancel_hover();
+                    self.hide_preview();
+                    self.run_key_command(cmd, focus);
+                    return true;
+                }
+                // 第一下是拿來關掉開著的預覽：不算連按的開頭（關掉又馬上重開才不會跳到上一層）
+                if preview::mode(&self.preview) == Some(preview::Mode::Pinned) && self.is_preview_key(vk, false, false, false) {
+                    self.space_tap.reset();
+                } else {
+                    self.space_tap.start(msg.time);
+                }
+            }
+        } else if !modifier && !repeat {
+            self.space_tap.reset();
         }
-        if vk != VK_SPACE && !modifier {
+        // 快速預覽的鍵（預設空白鍵，可以在設定 › 快速鍵改）；在路徑框、搜尋框裡是打字
+        let preview_key = !in_edit && self.is_preview_key(vk, ctrl, shift, alt);
+        // 空白鍵在清單裡正在打字找檔案時是名稱的一部分
+        let typing_space = vk == VK_SPACE && !ctrl && !alt && self.side_of_list(focus).is_some() && self.typeahead.active(anim::now());
+        // 記下按下的時間（放開時分辨輕點，見 preview_tapped）
+        if preview_key && !repeat {
+            self.preview_down_at = msg.time;
+            self.preview_vk = vk;
+        }
+        // 其他按鍵（Shift／Ctrl／Alt／Windows 鍵除外）關掉懸停的預覽，滑鼠移到別的項目前不再出現
+        if !preview_key && !modifier {
             let hovering = preview::mode(&self.preview) == Some(preview::Mode::Hover);
             self.cancel_hover();
             if hovering && vk == VK_ESCAPE {
                 return true;
             }
         }
-        // 「空白鍵預覽」：按住空白鍵時滑鼠停在哪個項目就預覽哪個，放開就關閉（不看選取）。
-        // 置中的預覽（右鍵選單開啟）開著時照舊由下面處理；清單正在打字找檔案時空白是名稱的一部分。
+        // 「按鍵預覽」：按住預覽鍵時滑鼠停在哪個項目就預覽哪個，放開就關閉（不看選取）。
+        // 置中的預覽（右鍵選單開啟）開著時照舊由下面處理。
         if self.settings.preview
             && self.settings.space_preview
-            && vk == VK_SPACE
-            && !ctrl
-            && !alt
-            && !shift
-            && !in_edit
+            && preview_key
+            && !typing_space
             && !preview::mode(&self.preview).is_some_and(|m| m != preview::Mode::Hover)
-            && !(self.side_of_list(focus).is_some() && self.typeahead.active(anim::now()))
             && self.space_gate_applies(focus)
         {
-            let repeat = msg.lParam & (1 << 30) != 0;
             if !repeat && !self.space_gate_open() {
                 self.open_space_gate();
             }
@@ -149,8 +172,29 @@ impl App {
         if focus == self.address && self.suggest_key(vk, ctrl, shift, alt) {
             return true;
         }
+        // 清單上的預覽鍵：按住預覽、放開關閉。按住時的自動重複一律略過，否則預覽會一直開關閃爍。
+        // 關閉快速預覽時不開預覽（右鍵開的預覽開著時照樣用預覽鍵關閉）。
+        if let Some(side) = self.side_of_list(focus).filter(|_| preview_key && !typing_space) {
+            if self.settings.preview || preview::is_open(&self.preview) {
+                if !repeat {
+                    crate::win::crashlog::crumb("按鍵：預覽鍵按下");
+                    match preview::mode(&self.preview) {
+                        // 懸停中：放大懸停的項目，放開就關閉
+                        Some(preview::Mode::Hover) => self.enlarge_hover_preview(),
+                        // 從選單開啟、維持開著的預覽：預覽鍵關閉
+                        Some(_) => self.hide_preview(),
+                        None => {
+                            self.cancel_hover();
+                            self.open_quicklook(side, true);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
         // 快速鍵表（feather_core::keymap）：分頁、雙欄、檢視、導覽、剪貼簿、刪除等。說明的快速鍵一覽也從同一張表產生。
-        if let Some(cmd) = self.keymap.lookup(vk, ctrl, shift, alt, in_edit, self.side_of_list(focus).is_some()) {
+        // 快速預覽在上面處理過了（預覽關閉、正在打字時交給清單自己）
+        if let Some(cmd) = self.keymap.lookup(vk, ctrl, shift, alt, in_edit, self.side_of_list(focus).is_some()).filter(|c| *c != keymap::Cmd::Preview) {
             self.run_key_command(cmd, focus);
             return true;
         }
@@ -184,7 +228,7 @@ impl App {
                 VK_ESCAPE => {
                     if focus == self.address {
                         let path = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
-                        set_window_text(self.address, &path);
+                        set_window_text(self.address, &paths::friendly(&path));
                         self.end_address_edit();
                     } else if self.active_tab().is_some_and(|t| t.working()) {
                         self.clear_or_cancel();
@@ -203,33 +247,29 @@ impl App {
                 _ => return false,
             }
         }
-        if let Some(side) = self.side_of_list(focus) {
-            // 空白鍵：按住預覽、放開關閉（正在打字找檔案時，空白是名稱的一部分）。
-            // 按住時的自動重複一律略過，否則預覽會一直開關閃爍。
-            // 關閉快速預覽時空白鍵不開預覽（右鍵開的預覽開著時照樣用空白鍵關閉）。
-            if vk == VK_SPACE && !ctrl && !alt && !shift && !self.typeahead.active(anim::now()) && (self.settings.preview || preview::is_open(&self.preview)) {
-                let repeat = msg.lParam & (1 << 30) != 0;
-                if !repeat {
-                    crate::win::crashlog::crumb("按鍵：空白鍵按下");
-                    match preview::mode(&self.preview) {
-                        // 懸停中：放大懸停的項目，放開就關閉
-                        Some(preview::Mode::Hover) => self.enlarge_hover_preview(),
-                        // 從選單開啟、維持開著的預覽：空白鍵關閉
-                        Some(_) => self.hide_preview(),
-                        None => {
-                            self.cancel_hover();
-                            self.open_quicklook(side, true);
-                        }
-                    }
-                }
-                return true;
-            }
-        }
         if focus == self.tree && vk == VK_RETURN {
             self.tree_navigate_selected();
             return true;
         }
         false
+    }
+
+    /// 這組按鍵是不是快速預覽的鍵（快速鍵表的 `Cmd::Preview`）
+    fn is_preview_key(&self, vk: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
+        self.keymap.combos(keymap::Cmd::Preview).iter().any(|c| !c.double && c.key == vk && c.ctrl == ctrl && c.shift == shift && c.alt == alt)
+    }
+
+    /// 在這裡連按兩下空白鍵會執行哪個命令：只在瀏覽時（清單、側欄、「本機」頁、主視窗），不在輸入框或按鈕上
+    fn double_space_command(&self, focus: HWND) -> Option<keymap::Cmd> {
+        let in_list = self.side_of_list(focus).is_some();
+        if !(in_list || focus == self.tree || focus == 0 || focus == self.hwnd || self.drive_views.contains(&focus)) {
+            return None;
+        }
+        // 正在打字找檔案：空白是名稱的一部分
+        if in_list && self.typeahead.active(anim::now()) {
+            return None;
+        }
+        self.keymap.lookup_double(VK_SPACE, false, in_list)
     }
 
     /// 執行快速鍵表裡的命令（見 handle_key）。`focus` 是按鍵時有焦點的視窗。
@@ -241,10 +281,12 @@ impl App {
         if (focus == self.tree || pointed.is_some()) && matches!(cmd, Cmd::Copy | Cmd::Cut | Cmd::CopyPath) {
             if let Some(path) = pointed {
                 match cmd {
-                    Cmd::CopyPath => match crate::win::clipboard::set_text(self.hwnd, &path) {
+                    Cmd::CopyPath => match crate::win::clipboard::set_text(self.hwnd, &paths::friendly(&path)) {
                         Err(e) => self.show_error(&e),
                         Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied").into()),
                     },
+                    // 「網路」和網路上的電腦、裝置不是檔案
+                    _ if paths::is_virtual_list(&path) || paths::is_network_device(&path) => self.set_footer(tr!("網路上的電腦和裝置不能剪下、複製或刪除", "Computers and devices on your network can't be cut, copied or deleted").into()),
                     Cmd::Cut if paths::parent(&path).is_none() => self.set_footer(tr!("磁碟根目錄不能剪下", "A drive's root folder can't be cut").into()),
                     _ => self.clipboard_paths(vec![path], cmd == Cmd::Cut),
                 }
@@ -263,10 +305,10 @@ impl App {
                 self.move_tab(side, index, if cmd == Cmd::MoveTabLeft { -1 } else { 1 });
             }
             Cmd::ReopenTab => self.reopen_closed_tab(),
-            Cmd::ToggleDual => {
-                let v = !self.ws.dual;
-                self.set_dual(v);
-            }
+            Cmd::ToggleDual => self.toggle_dual(),
+            Cmd::ToggleToolbar => self.toggle_toolbar(),
+            // 按住和輕點在 handle_key 分辨
+            Cmd::Preview => {}
             // 舊的 Ctrl+Shift+D：保留一兩個版本，只提示新的按鍵（不會落到清單的 Ctrl+D 刪除）
             Cmd::OldDualShortcut => self.set_footer(tr!("切換雙欄改成 Ctrl+\\", "Single/dual pane is now Ctrl+\\").into()),
             Cmd::QuickGo => self.open_quick_go(),
@@ -384,6 +426,8 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
             if msg.message == WM_RBUTTONDOWN {
                 a.swallow_context_menu = false;
             }
+            // 中間按了滑鼠：兩下空白鍵不算連按
+            a.space_tap.reset();
         }
         return false;
     }
@@ -405,38 +449,33 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
         }
         return false;
     }
-    if msg.message == WM_KEYUP {
-        // 放開空白鍵：關閉按住開啟的快速預覽（輸入法開著時收到的是 VK_PROCESSKEY）
+    if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
+        // 放開預覽鍵：關閉按住開啟的快速預覽（輸入法開著時收到的是 VK_PROCESSKEY）
         let Some(a) = app_opt() else { return false };
-        if a.space_gate_open() {
-            let mut vk = msg.wParam as u32;
-            if vk == VK_PROCESSKEY {
-                vk = unsafe { ImmGetVirtualKey(msg.hwnd) };
-            }
-            if vk == VK_SPACE {
-                // 輕點：滑鼠停著的項目的預覽留著
-                if a.space_tapped(msg.time) && preview::mode(&a.preview) == Some(preview::Mode::Hover) {
-                    a.pin_preview();
-                }
-                a.close_space_gate();
-                return true;
-            }
+        let mut vk = msg.wParam as u32;
+        if vk == VK_PROCESSKEY {
+            vk = unsafe { ImmGetVirtualKey(msg.hwnd) };
         }
-        if preview::is_holding(&a.preview) {
-            let mut vk = msg.wParam as u32;
-            if vk == VK_PROCESSKEY {
-                vk = unsafe { ImmGetVirtualKey(msg.hwnd) };
+        if vk == VK_SPACE {
+            a.space_tap.release(msg.time, crate::win::pane::SPACE_TAP_MS);
+        }
+        if a.space_gate_open() && vk == a.preview_vk {
+            // 輕點：滑鼠停著的項目的預覽留著
+            if a.preview_tapped(msg.time) && preview::mode(&a.preview) == Some(preview::Mode::Hover) {
+                a.pin_preview();
             }
-            if vk == VK_SPACE {
-                crate::win::crashlog::crumb("按鍵：空白鍵放開");
-                // 輕點就留著（同右鍵選單開的預覽），按住的放開就關
-                if a.space_tapped(msg.time) {
-                    a.pin_preview();
-                } else {
-                    a.hide_preview();
-                }
-                return true;
+            a.close_space_gate();
+            return true;
+        }
+        if preview::is_holding(&a.preview) && vk == a.preview_vk {
+            crate::win::crashlog::crumb("按鍵：預覽鍵放開");
+            // 輕點就留著（同右鍵選單開的預覽），按住的放開就關
+            if a.preview_tapped(msg.time) {
+                a.pin_preview();
+            } else {
+                a.hide_preview();
             }
+            return true;
         }
         return false;
     }

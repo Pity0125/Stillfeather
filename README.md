@@ -11,11 +11,11 @@
 
 <table align="center">
   <tr>
-    <td align="center"><b>0.13 s</b><br><sub>to open the window</sub></td>
-    <td align="center"><b>0.06 s</b><br><sub>to open 32,000 items</sub></td>
+    <td align="center"><b>0.12 s</b><br><sub>to open the window</sub></td>
+    <td align="center"><b>0.05 s</b><br><sub>to open 32,000 items</sub></td>
     <td align="center"><b>0 %</b><br><sub>CPU when idle</sub></td>
-    <td align="center"><b>26 MB</b><br><sub>memory at launch</sub></td>
-    <td align="center"><b>3.1 MB</b><br><sub>main program</sub></td>
+    <td align="center"><b>28 MB</b><br><sub>memory at launch</sub></td>
+    <td align="center"><b>3.4 MB</b><br><sub>main program</sub></td>
   </tr>
 </table>
 <p align="center"><sub>All measured on a real PC. Conditions and full numbers under <a href="#performance">Performance</a></sub></p>
@@ -27,14 +27,16 @@
 <table>
   <tr><td align="center">01</td><td><a href="#takeover"><b>Take over File Explorer</b></a></td><td>Win+E, folders and upload dialogs open here</td></tr>
   <tr><td align="center">02</td><td><a href="#in-use"><b>See who has your file open</b></a></td><td>Named at a glance, closed with a tick</td></tr>
-  <tr><td align="center">03</td><td><a href="#dual-pane"><b>Two panes</b></a></td><td>Two folders, one window</td></tr>
-  <tr><td align="center">04</td><td><a href="#preview"><b>Look without opening</b></a></td><td>Even Office files, without Office</td></tr>
-  <tr><td align="center">05</td><td><a href="#rename"><b>Batch rename</b></a></td><td>Find, replace, number, and check before you commit</td></tr>
-  <tr><td align="center">06</td><td><a href="#jump"><b>Type and you're there</b></a></td><td>Filter as you type, jump with Ctrl+P</td></tr>
-  <tr><td align="center">07</td><td><a href="#paste"><b>Paste the clipboard as a file</b></a></td><td>Pictures, text and links, with Ctrl+V</td></tr>
-  <tr><td align="center">08</td><td><a href="#more"><b>Small time-savers</b></a></td><td>Folder sizes, the full right-click menu, filter chips…</td></tr>
-  <tr><td align="center">09</td><td><a href="#personalize"><b>Make it yours</b></a></td><td>Your logo, colors, sizes and shortcuts</td></tr>
-  <tr><td align="center">10</td><td><a href="#performance"><b>Performance</b></a></td><td>How fast, how light</td></tr>
+  <tr><td align="center">03</td><td><a href="#tabs"><b>Tabs, panes and windows</b></a></td><td>Drag a tab out into a window, and back in</td></tr>
+  <tr><td align="center">04</td><td><a href="#sidebar"><b>Sidebar</b></a></td><td>Pins, your own sections, drive space, or just icons</td></tr>
+  <tr><td align="center">05</td><td><a href="#navigate"><b>Get around fast</b></a></td><td>The path bar, Ctrl+P, and commands too</td></tr>
+  <tr><td align="center">06</td><td><a href="#search"><b>Search and filter</b></a></td><td>Filter as you type, then by type, date and size</td></tr>
+  <tr><td align="center">07</td><td><a href="#list"><b>The list and views</b></a></td><td>A Notes column, folder sizes, eight views</td></tr>
+  <tr><td align="center">08</td><td><a href="#preview"><b>Quick preview</b></a></td><td>Look without opening, even without Office</td></tr>
+  <tr><td align="center">09</td><td><a href="#clipboard"><b>Drag, copy and clipboard</b></a></td><td>Right-drag to extract; paste as a file</td></tr>
+  <tr><td align="center">10</td><td><a href="#files"><b>Create, rename, delete, undo</b></a></td><td>Batch rename, Recycle Bin, Ctrl+Z</td></tr>
+  <tr><td align="center">11</td><td><a href="#personalize"><b>Make it yours</b></a></td><td>Your logo, colors, sizes, keys and language</td></tr>
+  <tr><td align="center">12</td><td><a href="#performance"><b>Performance</b></a></td><td>How fast, how light</td></tr>
 </table>
 
 <p align="center"><a href="#install">Install</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#update">Updates &amp; uninstall</a> · <a href="#privacy">Privacy &amp; feedback</a> · <a href="#build">Building &amp; license</a></p>
@@ -49,12 +51,19 @@
 - Double-clicking a folder or drive on the desktop, or in other programs, opens it here too
 - "Show in folder" in your browser and "Open containing folder" in other programs open it with the file selected
 - If it's already open, you get a new tab (or the tab that already shows that folder), not a pile of windows
+- Folders and drives get **Open with Stillfeather** in their right-click menu
 
 ![Pressing Win+E opens Stillfeather; double-clicking a folder on the desktop opens it as a tab in the same window](docs/win-e-en.gif)
 
 To go back to File Explorer, untick it in Settings and it takes effect right away; uninstalling restores it too. If you later switch to another file manager, Stillfeather won't take over again.
 
-Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off by default) and uploading files on the web, **Open** and **Save As** use a compact Stillfeather window, with previews, drag and drop and the right-click menu.
+### Open and Save dialogs too (optional)
+
+Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off by default), and uploading files on the web, **Open**, **Save As** and choosing a folder use a compact Stillfeather window:
+
+- Previews, drag and drop, the right-click menu, search and New folder all work there
+- It remembers the last folder for each program
+- **Use Windows dialog** in the top-right corner switches back at any time
 
 <p align="center"><img src="docs/takeover-en.png" width="80%" alt="The Windows integration page in Settings: set as default file manager, intercept Win+E, and use Stillfeather for other programs' file dialogs"></p>
 
@@ -63,7 +72,7 @@ Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off
 
 - These settings only affect the current user, and you can turn any of them off in Stillfeather's Settings (F12).
 - Windows 11 updates rolling out since October 2026 make Win+E open File Explorer directly (double-clicking folders isn't affected). So there's also **Intercept Win+E and open Stillfeather** (on by default): a small windowless background helper catches Win+E. It only checks whether E is pressed together with the Windows key and never records or sends any keystrokes. When a window running as administrator is in front, Win+E still opens File Explorer. Some antivirus software may treat the interception as suspicious; untick it if you'd rather not.
-- Open and Save dialogs: programs running as administrator, 32-bit programs, and dialogs with their own extra options (an encoding drop-down, say) get the standard Windows dialog, and **Use Windows dialog** in the top-right corner switches back at any time. This feature loads a Stillfeather component into other programs; if one misbehaves when opening files, untick it.
+- Open and Save dialogs: programs running as administrator, 32-bit programs, and dialogs with their own extra options (an encoding drop-down, say) get the standard Windows dialog. This feature loads a Stillfeather component into other programs; if one misbehaves when opening files, untick it.
 - Safety nets: if Stillfeather fails to start three times within a minute, it hands folders back to File Explorer and still opens what you asked for. If it's open but not responding, File Explorer opens the location instead.
 - If it won't open at all, or its folder was deleted without uninstalling: download `RestoreExplorer.cmd` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) and double-click it. It only puts the current user's settings back; your files are never touched.
 
@@ -75,11 +84,14 @@ Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off
 
 ## 02　See who has your file open
 
-When a delete, move or rename hits a file that's in use, File Explorer often just says it's "open in another program" and leaves you to guess. Stillfeather tells you **which program**, checking every file inside a folder too:
+When a delete, move or rename hits a file that's in use, File Explorer often just says it's "open in another program" and leaves you to guess. Stillfeather tells you **which program**, checking the files inside a folder too:
 
-- One program: **Switch to** takes you there; close the file and press **Try again**
-- Several programs: tick the ones to close, or press **Skip** to leave those files and handle the rest
-- As your default file manager, it also names the program on top of Windows' own "File In Use" box when you delete from the desktop
+| Situation | What you can do |
+|---|---|
+| One program has it | **Switch to** takes you there; close the file and press **Try again** |
+| Several programs | Tick the ones to close and press **Close ticked programs**; you're asked again first, and each program is asked to close, never forced |
+| Many items at once | **Skip** or **Skip all** leaves the busy ones and handles the rest |
+| Deleting or moving on the desktop | As your default file manager, it also names the program in Windows' own "File In Use" box |
 
 ![Deleting an estimate that's open in Excel: the dialog names Microsoft Excel; switching there, closing the file and pressing Try again deletes it, and Ctrl+Z brings it back](docs/inuse-en.gif)
 
@@ -87,56 +99,187 @@ When a delete, move or rename hits a file that's in use, File Explorer often jus
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
+<a name="tabs"></a>
 <a name="dual-pane"></a>
 
-## 03　Two panes
+## 03　Tabs, panes and windows
 
-Press **Ctrl+\\** to split the window. Each pane has its own tabs and back/forward history. Drag files straight across, or use **Copy to the other pane** on the toolbar; if you move the wrong thing, **Ctrl+Z** puts it back.
+Keep several tabs in one window, split it in two when you want to compare, and drag a tab out into its own window, or back again.
 
 ![Two panes with different folders: dragging a photo from the right pane to the left, then pressing Ctrl+Z to move it back](docs/dual-en.gif)
 
-<p align="right"><a href="#toc">↑ Back to contents</a></p>
+### Tabs
 
-<a name="preview"></a>
-
-## 04　Look without opening
-
-Rest the pointer on a file and a preview appears beside it. **Hold Space** to enlarge it, release to close (use the arrow keys to move to the next item while holding). Tap Space and it stays open.
-
-![Hovering over a Word document, a slide deck, a PDF and photos to preview them, then holding Space to enlarge a photo](docs/preview-en.gif)
-
-| Type | What you see |
+| Do this | What happens |
 |---|---|
-| Word, Excel, PowerPoint, OpenDocument | Paragraphs, tables and slides, **without Office installed** |
-| PDF | The first page and the page count |
-| Text and code | Line numbers, syntax highlighting for 20+ languages (UTF-8, UTF-16, Big5) |
-| Images and video | A large picture; videos show resolution and length |
+| Ctrl+T, Ctrl+N, the **+** button, or double-click an empty part of the tab bar | New tab |
+| Ctrl+W, middle-click a tab, or its **×** | Close tab |
+| Ctrl+Tab, Ctrl+PgUp / PgDn, or scroll the wheel on the tab bar | Switch tabs |
+| Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
+| Ctrl+Shift+T | Reopen the tab you just closed (up to 20, with its place, history and selection) |
+| Right-click a tab | New, duplicate, move left, move right, close |
+| Middle-click a folder (list, sidebar or path bar) | Open it in a background tab (hold Shift to switch to it) |
+| Select several items and press Enter | Files open in their default apps, each folder in its own tab (asks first above 15) |
 
-Office documents are read for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, set them to Space only in Settings, or turn them off.
+### Dragging tabs
+
+| Drag it to | When you let go |
+|---|---|
+| Elsewhere on the same tab bar | Reorders; a line shows where it will land |
+| The other pane | Moves it there |
+| Another Stillfeather window's tab bar | Joins that window |
+| Outside the window | Opens a new window |
+
+A small card next to the pointer says what will happen when you let go, and Esc cancels. A moved tab keeps its history, selection, sorting, filters and search results.
+
+### Two panes
+
+| Do this | What happens |
+|---|---|
+| Ctrl+\\ or the button at the top right | One or two panes, each with its own tabs and back/forward history |
+| Drag files to the other pane, or **Copy to the other pane** | Moves or copies them there; Ctrl+Z if it was a mistake |
+| Drag the divider | Resizes the panes, and stays that way |
+| **Settings › Browsing › Second pane in dual-pane mode** | Where the second pane opens: where it was last (default), the same folder as the left pane, the start folder, This PC or a folder you pick |
+
+### Back where you left off
+
+- Your tabs, both panes and the selected tab come back next time (the default)
+- The window's size, position and maximized state are remembered
+- Or choose **Settings › On startup** to open the same set of folders every time, like a browser's startup pages: up to 20, one tab each, reorder or replace them with “⋮”, or grab them all with “Use open tabs”; folders that are gone are skipped and reported
+- Or open just one start folder: your user folder, This PC, or any folder (Win+E opens it too)
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-<a name="rename"></a>
+<a name="sidebar"></a>
 
-## 05　Batch rename
+## 04　Sidebar
 
-Select several files and press **F2**: find and replace, add numbers (before or after the name, with your own start, digits and separator), and see every name before and after, with duplicates flagged. One **Ctrl+Z** undoes the whole batch.
+Your folders, drives and recently used files on the left, grouped the way you like.
 
-![Selecting ten photos, pressing F2, giving them a new numbered name, checking the list, renaming them all, then undoing with Ctrl+Z](docs/rename-en.gif)
+![Right-clicking the sidebar to add a section called "Work", dragging folders into it, then collapsing the sidebar to icons](docs/sidebar-en.gif)
+
+### Pinned folders
+
+| Do this | What happens |
+|---|---|
+| Right-click a folder › **Pin to Favorites**, or right-click the empty list › **Pin this folder to Favorites** | Adds it to the sidebar (up to 100) |
+| Drag a folder or drive onto a section heading, or between two pins | Pins it there; a line shows the spot |
+| Drag pins up and down in the sidebar | Reorders them or moves them to another section (only the pins change, never the folders) |
+| Right-click a pin › **Move to another section…** | Moves it |
+| Drag a sidebar folder to the list, File Explorer, the desktop or another program | Copies or moves the actual folder |
+
+User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to start with, and you can reorder, move or unpin them like your own.
+
+### Your own sections (say "Work" or "Photos")
+
+| Do this | What happens |
+|---|---|
+| Right-click empty space or any heading › **New section…** | Adds a heading on the same level as Favorites and Drives (up to 50, names up to 40 characters) |
+| Right-click a heading › **Rename section…** | Renames it |
+| Right-click a heading › **Delete section (folders go back to Favorites)** | Removes the heading; its pins move back to Favorites and the folders stay put |
+| Drag a heading, or right-click › **Move up** / **Move down** | Reorders sections (Favorites and Drives too) |
+| Click a heading | Collapses or expands it; a "›" marks a closed one, and it stays that way |
+
+### The folder tree
+
+- Pinned folders and drives expand to show subfolders, and the highlight follows the folder you're in
+- Right-click a folder: Open, Open in new tab, PowerShell here, Cut, Copy, Delete, pin or unpin, Move to another section, Copy path, items added by other programs, Properties
+- Just start typing to jump to the first name that matches
+
+### Special entries
+
+| Entry | What it is |
+|---|---|
+| Recent files | Files any program opened lately, as Windows records them, newest first, up to 150 |
+| Recycle Bin | Browse and restore deleted items; right-click to empty it (see [section 10](#files)) |
+| Drives | Named as in File Explorer ("Windows (C:)"), with a usage bar and free space that turns red under 10%; updated every 3 seconds while the window is in front. In a narrow sidebar the name comes first and the free space is shortened or left out; turn off **Show drive space in the sidebar** in **Settings › Browsing** to list just the names |
+| This PC | Sidebar drives and phones sit under it, and its arrow tucks them away. Click it for one page with every drive and its usage; going up from a drive's root or typing "This PC" in the path bar gets there too, and it can be your start folder |
+| Phones and cameras | Plugged in with USB (set to "File transfer"), they show up under Drives and on This PC: browse, drag and drop, copy and paste, rename, delete and make folders; opening a file copies it to your PC first. No subfolder search, previews or notes |
+| Network | The same list as Network in File Explorer: computers and devices on your local network, with the computers also listed when you expand Network in the sidebar. Double-click a computer for its shared folders (Windows asks you to sign in if needed); other devices are opened by Windows. Computers can be opened in a new tab, pinned, or have their path copied; right-click empty space or the sidebar entry to map or disconnect a network drive or open advanced sharing settings. With network discovery off the page is empty and offers a button to turn it on |
+
+<p align="center"><img src="docs/drives-en.png" width="80%" alt="The This PC page lists every drive with its usage bar and free space"></p>
+
+### Just icons
+
+- Click the small arrow on the sidebar's right edge, or press **Ctrl+B**, to shrink it to icons; drives and your pinned folders show a letter in the corner, and hovering shows the full name and free space
+- Clicking, right-clicking, middle-clicking and dragging work as before; icon size is adjustable (100–175%), and it stays collapsed next time
+- When expanded, drag its right edge to change the width
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
+<a name="navigate"></a>
 <a name="jump"></a>
 
-## 06　Type and you're there
+## 05　Get around fast
 
-- **Filter as you type**: the list shrinks to the matching names as you type in the search box. Press Enter to search the chosen scope (this folder, its subfolders, or the whole PC); results appear as they're found.
-- **Quick go, Ctrl+P**: type a few letters to jump to a folder you visited recently or pinned (Ctrl+Enter opens it in a new tab).
+A few letters take you to the folders you use, and the path bar takes commands as well as paths.
 
 ![Filtering the list by typing in the search box, then pressing Ctrl+P and typing a few letters to jump to another folder](docs/quick-en.gif)
 
+### Back, forward and the path bar
+
+| Do this | What happens |
+|---|---|
+| Alt+← / → / ↑, Backspace, mouse side buttons | Back, forward, up |
+| Press Space twice quickly | Up one level |
+| Right-click Back or Forward | The folders you've been to (up to 15); click one to jump there |
+| Go back to a folder | Scroll position and selection come back too |
+| Click a part of the path, or the arrow after it | Go there, or list its subfolders (type to pick; ← → move to the neighboring level) |
+| Ctrl+E, Alt+D, or click the last part | Type a path, with suggestions; Tab completes |
+
+### What the path bar understands
+
+| Type | What happens |
+|---|---|
+| A folder path (full or relative), `~` | Opens that folder |
+| The path of an ordinary file | Opens its folder with the file selected |
+| `\\computer\share` | Opens the network location, asking you to sign in if needed |
+| `Network` | Opens the Network page; going up from `\\computer` gets there too |
+| Programs, batch files, shortcuts, or `cmd`, `notepad`, `cmd /k dir` | Runs them, with the current folder as the working directory |
+| A web address, or places like `shell:startup` | Opens them |
+| Shift+Enter after typing | Only shows the location; nothing runs |
+
+### Quick go and more
+
+| Do this | What happens |
+|---|---|
+| **Ctrl+P**, then a few letters | Jump to a recent (up to 50) or pinned folder; Ctrl+Enter opens it in a new tab, Shift+Enter goes to its parent with it selected |
+| Type in the list or sidebar | Jump to the first item whose name starts with what you typed |
+| Double-click a shortcut to a folder | Opens it in the same tab |
+| F5 | Refresh; the list also updates by itself when a folder changes |
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="search"></a>
+
+## 06　Search and filter
+
+Typing narrows the list right away; press Enter to search deeper.
+
+<p align="center"><img src="docs/search-filters-en.png" width="90%" alt="Search results with the type chips and date and size filters above, and each file's location in the list"></p>
+
+### How to search
+
+| Do this | What happens |
+|---|---|
+| Ctrl+F or the magnifier, then type | The list shows only matches (Recent files and the Recycle Bin too) |
+| Press Enter | Searches the chosen scope; results appear as they're found |
+| The scope button in the search box | This folder only, Include subfolders (default), or Whole PC |
+| ↓ in the search box | Your last 10 searches, with their filters and scope; you can clear them |
+| Esc, **×**, or clear the box and press Enter | Stops searching and returns to the list |
+
+### Filters
+
+| Filter | Choices |
+|---|---|
+| Type (chips above the list) | All, Folders, Images, Documents, Media, Archives, Other, each with a count |
+| Date | Today, yesterday, this week, this month, this year, or a range of your own |
+| Size | Under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB, or your own (folders are left out) |
+
+Filters apply as soon as you change them, work with an empty search box, and **Clear filters** removes them all. Results are sorted by relevance, with a **Location** column; right-click › **Open file location**.
+
 <details>
-<summary><b>Search syntax</b> (full-width colons work too)</summary>
+<summary><b>Search syntax</b> (full-width colons work too; press F1 during a search to see it)</summary>
 
 | Syntax | Meaning |
 |---|---|
@@ -150,15 +293,134 @@ Select several files and press **F2**: find and replace, add numbers (before or 
 | `taken:2024-07`, `taken:thisyear` | By the date photos and videos were taken |
 | `folder:`, `file:` | Folders only / files only |
 
-Switch the scope with the button inside the search box. Results are sorted by relevance; press ↓ in the box for your last 10 searches.
+</details>
+
+<details>
+<summary><b>What search covers, and its limits</b></summary>
+
+- It searches file names, without an index: folders are scanned each time
+- Up to 50,000 results are shown; past that it says the search is incomplete
+- It doesn't follow junctions or symbolic links
+- A whole-PC search skips the Recycle Bin, System Volume Information and Windows\WinSxS
 
 </details>
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
+<a name="list"></a>
+
+## 07　The list and views
+
+Show the list your way; each folder remembers its own.
+
+![Right-clicking a file, adding a note, and seeing it appear in the Notes column](docs/notes-en.gif)
+
+### Notes
+
+| Do this | What happens |
+|---|---|
+| Right-click a file or folder › **Add note…** | Write yourself a line about it (say, what a file with an English-only path really is) |
+| Select several, then add | They all get the same note |
+| **Edit note…** and clear the text | Removes the note |
+
+Notes show in the **Notes** column (which you can sort by), under the name in Tiles and Content views, in the status bar and in the tooltip. They live only in Stillfeather's own data, so **your files aren't changed**; renaming, moving, copying, or deleting and undoing in Stillfeather takes the note along.
+
+### Views and sorting
+
+| Do this | What happens |
+|---|---|
+| Ctrl+Shift+1–8, or the **View** button | Extra large, Large, Medium or Small icons, List, Details, Tiles, Content |
+| Buttons at the right of the status bar | Switch views in one click (Large, List and Details by default; up to 4, or none) |
+| Each folder | Remembers its own view and sorting; Downloads starts with the newest on top |
+| **View › Apply to all folders** | Makes them all use the current view |
+| Sort button or column headings | Name, date modified, size, type, date taken, dimensions, length or notes; either direction, folders always first |
+| **Settings › List columns** | Choose the columns in Details view (Name always shows) |
+| Drag the right edge of the Name or Notes column | Resize and remember; the View menu can reset the widths |
+
+### Folder sizes and more
+
+| Feature | Details |
+|---|---|
+| Folder size column | **View › Show › Folder sizes** (off by default): sizes are worked out in the background, top to bottom; very large ones show "> what's counted so far", links, network places and discs show "—"; cloud files aren't downloaded |
+| Selected folder | The status bar shows its size and file count |
+| Status bar | Item count, selection count and size, and free space on the drive |
+| Photo folders | Add Date taken, Dimensions and Length columns, use large icons by default (you can turn that off), and folder icons show the photos inside |
+| Thumbnails | Images and videos, plus PDF and PSD when a handler is installed |
+| Archives | Without an archive program they get Stillfeather’s own icon, so they don’t look like folders; with Bandizip, 7-Zip and the like installed, theirs is shown |
+
+### Display and selection
+
+| Do this | What happens |
+|---|---|
+| **View › Show** | Hidden items, file name extensions, compact view (apply everywhere) |
+| The small arrow under the row above the list | Hides the filters and buttons to give the list more room; press it again to bring them back (remembered) |
+| Cut or hidden items | Faded |
+| Scroll bars | Thin lines that appear when you scroll or point at the edge (always visible if Windows is set that way) |
+| Compressed files | Without an archive program, Windows draws .zip like a folder and unknown formats as blank pages, so Stillfeather shows its own zipped-page icon instead; your archive program's icons are left as they are |
+| Ctrl / Shift+click, Ctrl+A | Add to the selection, select a range, select all |
+| Drag over empty space | Box select (Ctrl inverts, Shift adds) |
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="preview"></a>
+
+## 08　Quick preview
+
+Rest the pointer on a file and a preview appears beside it, without opening anything.
+
+![Hovering over a Word document, a slide deck, a PDF and photos to preview them, then holding Space to enlarge a photo](docs/preview-en.gif)
+
+| Do this | What happens |
+|---|---|
+| Rest the pointer on an item for half a second | A preview appears beside it and closes when you move away |
+| **Hold Space** | Enlarges it in the middle; release to close; ↑ ↓ change items while holding |
+| Tap Space, or right-click › **Quick preview** | Stays open; ↑ ↓ change items, Enter opens, Space or Esc closes |
+| Press Space twice quickly | The first press previews as usual, the second closes it and goes up a level (not while renaming or searching) |
+| Scroll the wheel while enlarged | Scrolls text and documents (hold Shift to move sideways in spreadsheets) |
+
+| Type | What you see |
+|---|---|
+| Word, Excel, PowerPoint, OpenDocument | Paragraphs, tables and slides, **without Office installed** |
+| PDF | The first page and the page count |
+| Text and code | Line numbers, syntax highlighting for 20+ languages (UTF-8, UTF-16, Big5) |
+| Images and video | A large picture (WebP and HEIC need a codec); videos show resolution and length |
+
+Office documents are read for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, choose **Preview with a key** under **Settings › Preview** (only while the key is held), or turn them off. The preview key is Space by default; change it under **Settings › Keyboard shortcuts**.
+
+<p align="right"><a href="#toc">↑ Back to contents</a></p>
+
+<a name="clipboard"></a>
 <a name="paste"></a>
 
-## 07　Paste the clipboard as a file
+## 09　Drag, copy and clipboard
+
+Drop files wherever you want them, and turn what's on the clipboard into a file.
+
+### Drag and drop
+
+| Drop onto | What happens |
+|---|---|
+| A folder, the other pane, the sidebar, or a part of the path bar | Goes there |
+| A tab (hover to switch to it) | Goes into that tab's folder |
+| A shortcut to a folder | Goes into the folder it points to |
+| Between Stillfeather and other programs | Works both ways |
+
+On the same drive files are moved, across drives copied; hold Ctrl to copy, Shift to move, Alt to make a shortcut.
+
+### Right-drag
+
+Let go and choose: copy here, move here, create shortcuts here, or cancel; for archives, 7-Zip, WinRAR and Bandizip extract options appear too (dropping on empty space in the same folder works as well).
+
+### Copy and paste
+
+| Do this | What happens |
+|---|---|
+| Ctrl+C / X / V | Copy, cut, paste; pasted items are selected and scrolled into view |
+| Ctrl+Shift+C | Copy the path of the selected items |
+| Right-click empty space › **Copy current folder path** | Copies the folder's path |
+| Lots of files | Windows' own progress and conflict windows, and you can keep browsing |
+
+### Paste the clipboard as a file
 
 A fresh screenshot, a picture copied from a web page, a bit of text or a link: press **Ctrl+V** in a folder and it's saved as a file, ready to rename. No need to open Paint or Notepad first.
 
@@ -172,23 +434,63 @@ A fresh screenshot, a picture copied from a web page, a bit of text or a link: p
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
-<a name="more"></a>
+<a name="files"></a>
+<a name="rename"></a>
 
-## 08　Small time-savers
+## 10　Create, rename, delete, undo
 
-- **Folder sizes**: select a folder and the status bar shows its size and file count, or turn on View › Show › Folder sizes to list every folder's size in the Size column
-- **The full right-click menu**: 7-Zip, Git, Send to… are right there, without "Show more options"
-- **Move to new folder**: select some files, right-click, and they're moved into a new folder you name right away
-- **Filter chips**: show only folders, images, documents, media or archives in one click, with a count for each
-- **Back where you left off**: both panes, their tabs and the selected tab come back next time
+Renamed, deleted or created the wrong thing? One **Ctrl+Z** usually takes it back.
+
+![Selecting ten photos, pressing F2, giving them a new numbered name, checking the list, renaming them all, then undoing with Ctrl+Z](docs/rename-en.gif)
+
+### Create
+
+| Do this | What happens |
+|---|---|
+| The **New folder** button, Ctrl+Shift+N, or right-click › New folder | Creates it and starts renaming |
+| Right-click › **New ▸** (text file, Office documents and so on) | Creates it and starts renaming too |
+| Select some items, right-click › **Move to new folder…** | Makes a folder, moves them in and lets you name it; one Ctrl+Z moves everything back |
+
+### Rename
+
+| Do this | What happens |
+|---|---|
+| F2 | Rename in place; Tab / Shift+Tab move to the next / previous; an invalid name stays in the box; click elsewhere to give up |
+| Select several and press F2, or right-click › **Rename all…** | Find and replace (match case, include extensions), or add numbers before or after names (start, digits, separator) |
+
+Batch rename shows every name before and after as you type, flags duplicates and invalid names in orange and leaves them alone, and one Ctrl+Z restores all the old names.
+
+### Delete and undo
+
+| Do this | What happens |
+|---|---|
+| Delete, Ctrl+D | To the Recycle Bin (asks first if Windows is set to) |
+| Shift+Delete | Deletes permanently, always asking first (Cancel is the default) |
+| Ctrl+Z | Undoes the last 30 operations: renames, moves, deletes and new items (removed only if untouched); never overwrites a file of the same name |
+
+### Recycle Bin
+
+**Recycle Bin** in the sidebar lists deleted items (name, size, type, deletion date and original location, newest first); type to filter and preview them, and the list updates when something new is deleted.
+
+| Do this | What happens |
+|---|---|
+| Right-click › **Restore** | Puts it back (recreating the folder if needed, never overwriting) |
+| Right-click › **Open original location** | Goes to where it was |
+| Delete permanently, or **Empty bin** | Always asks first |
+
+### Right-click menu
+
+- Windows' items and ones added by other programs (7-Zip, Git, Send to…) sit in the same menu, with no "Show more options"
+- **Open PowerShell window here** (PowerShell 7 if you have it)
+- Alt+Enter opens Properties; Shift+F10 opens the menu from the keyboard
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
 <a name="personalize"></a>
 
-## 09　Make it yours
+## 11　Make it yours
 
-Put your own logo in the corner, pick the colors you like, and size text and buttons to suit your eyes.
+Make it look the way you like. Changes show in the main window right away (**Cancel** undoes them), and every page can be reset to defaults.
 
 ### Your own sidebar logo
 
@@ -197,28 +499,41 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 ![In Settings › Sidebar logo, choosing a picture, hiding the "Stillfeather" name, then adjusting size and position](docs/logo-en.gif)
 
 - PNG, JPG, BMP, GIF, ICO and other common pictures work; a PNG with a transparent background looks best
-- Hide the name to give the picture the full width; nudge its size and position and watch the main window change
+- Hide the name to give the picture the full width; nudge its size (50–300%) and position with the buttons
 - A resized copy is stored, so moving the original is fine, and the owl is one click away
 - Don't want that corner at all? Turn it off and the folder tree moves up
 
 ### Eight themes, or your own colors
 
-An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows. Mix your own with **Custom colors**; a note tells you whether text stays readable. Sidebar, tab and drive icons are drawn to match, or switch them to the Windows icons.
+An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows.
 
 ![The eight themes, each tile split into light on the left and dark on the right: Clay, Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite](docs/themes-en.png)
 
-### Sizes, keys and language
+- **Custom colors** replaces the accent or background: pick from the color picker or type hex, RGB or HSV values (arrow keys step by 1, with Shift by 10); a note says whether text stays readable
+- Sidebar, tab and This PC icons are drawn to match the theme, or switch them to the Windows icons
 
-- Text, toolbar icons and right-click menus each have their own size setting
-- Every command can have the keys you like
-- Add sidebar sections such as "Current" or "Done" and drop folders into them
-- The interface comes in English, Traditional Chinese and Simplified Chinese
+### Sizes, layout and language
+
+| Setting | Range |
+|---|---|
+| Text size (file names, sidebar, tabs, menus, dialogs) | 100–150%, also from the View menu |
+| Toolbar icon size | 100–175% |
+| Right-click menu size | 100–150% |
+| Collapsed sidebar icon size | 100–175% |
+| Compact list | Shorter rows, more on screen |
+| Language | English, 繁體中文, 简体中文 (mainland wording), or follow the system |
+
+### Keys and help
+
+- **Settings › Keyboard shortcuts**: click a command and press the keys you want; clashes are pointed out, and you can turn keys off or reset them. The quick preview key is there too, and pressing Space twice assigns “Space ×2” to a command
+- F1 opens help (including What's new); three tips greet new users, and after an update you're told what changed
+- Custom-drawn buttons have names, so screen readers can read them
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
 <a name="performance"></a>
 
-## 10　Performance
+## 12　Performance
 
 Written in Rust straight on the Windows API, with no third-party libraries, and no .NET or other runtime to install. When there's nothing to do, it does nothing.
 
@@ -226,10 +541,10 @@ Written in Rust straight on the Windows API, with no third-party libraries, and 
 
 | What | Measured |
 |---|---|
-| Launch to window on screen | 0.13 s |
+| Launch to window on screen | 0.12 s |
 | Launch to start folder listed | 0.2 s |
-| Open System32 (4,725 items) | 0.03 s |
-| Open WinSxS (32,087 items) | 0.06 s |
+| Open System32 (4,725 items) | 0.04 s |
+| Open WinSxS (32,087 items) | 0.05 s |
 | Read a folder of 100,000 files | 0.16 s |
 | Sort 100,000 items by name | 0.06 s |
 
@@ -237,30 +552,30 @@ Written in Rust straight on the Windows API, with no third-party libraries, and 
 
 | Where | First time | After that |
 |---|---|---|
-| User folder (about 160,000 items) | 1.2 s | 0.2 s |
-| Windows folder (about 280,000 items) | 3.7 s | 0.7 s |
+| User folder (about 140,000 items) | 1.6 s | 0.2 s |
+| Windows folder (about 280,000 items) | 5.5 s | 0.7 s |
 
-The first results show up within 0.1–0.16 s, more arrive as they're found, and you can cancel at any time.
+The first results show up within 0.1–0.3 s, more arrive as they're found, and you can cancel at any time.
 
 **Quick preview**
 
 | File | First time | Again |
 |---|---|---|
-| 1 MB of code | 0.07 s | 0.001 s |
-| 1920×1080 image | 0.16 s | 0.001 s |
-| First page of a PDF | 0.8 s | 0.001 s |
+| 1 MB of code | 0.06 s | 0.001 s |
+| 1920×1080 image | 0.14 s | 0.001 s |
+| First page of a PDF | 0.9 s | 0.002 s |
 
 **Resources**
 
 | What | Measured |
 |---|---|
-| CPU over 30 s idle | 0–0.05 % |
-| Memory right after launch | 26 MB, of which 6 MB private |
-| Memory after opening big folders | 40 MB, of which 14 MB private |
-| Closing the window to process exit | 0.07 s |
-| Main program size | 3.1 MB |
+| CPU over 30 s idle | 0 % |
+| Memory right after launch | 28 MB, of which 6 MB private |
+| Memory after opening big folders | 41 MB, of which 15 MB private |
+| Closing the window to process exit | 0.05 s |
+| Main program size | 3.4 MB |
 
-<sub>Measured on an Intel Core Ultra 5 245KF, 32 GB RAM, NVMe SSD, Windows 11 Home (build 26200), 2026-12-23. Other hardware, disk caching, antivirus and file contents will change the numbers. Most of them can be measured again on your PC with `perf.ps1` from this repository.</sub>
+<sub>Measured on an Intel Core Ultra 5 245KF, 32 GB RAM, NVMe SSD, Windows 11 Home (build 26200), 2026-12-25 (the two 100,000-item figures on 2026-12-23). Other hardware, disk caching, antivirus and file contents will change the numbers. Most of them can be measured again on your PC with `perf.ps1` from this repository.</sub>
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
@@ -268,7 +583,7 @@ The first results show up within 0.1–0.16 s, more arrive as they're found, and
 
 ## Install
 
-**Requirements**: Windows 11, 64-bit (x64). No .NET, Office or other runtime needed.
+**Requirements**: Windows 11, 64-bit (x64). No .NET, Office, Visual C++ Redistributable or other runtime needed.
 
 1. Download `StillfeatherSetup.exe` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest). It's a single file and needs no network to install.
 2. Run it and choose a location. The default is `%LOCALAPPDATA%\Programs\Stillfeather`, for the current user only, with no administrator rights needed.
@@ -304,10 +619,12 @@ Silent uninstall: `"…\Stillfeather\Uninstall.exe" /S`. See [DEVELOPMENT.md](DE
 
 ## Keyboard shortcuts
 
-Press `F1` or click `?` at the top right to see your current keys (during a search, `F1` opens the syntax guide). These are the defaults; you can change them in Settings.
+Press `F1` to see your current keys (during a search, `F1` opens the syntax guide). These are the defaults; you can change them under Settings › Keyboard shortcuts.
 
 <details>
 <summary><b>Show all shortcuts</b></summary>
+
+**Tabs and window**
 
 | Keys | Action |
 |---|---|
@@ -316,32 +633,50 @@ Press `F1` or click `?` at the top right to see your current keys (during a sear
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PgUp / PgDn | Switch tabs |
 | Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+T | Reopen the tab you just closed |
-| Ctrl+Shift+PgUp / PgDn, drag a tab | Reorder tabs |
+| Ctrl+Shift+PgUp / PgDn | Reorder tabs |
 | Ctrl+\\ | Toggle single/dual pane |
+| Ctrl+B | Collapse / expand the sidebar |
+
+**Browsing and search**
+
+| Keys | Action |
+|---|---|
+| Alt+← / → / ↑, Backspace, mouse side buttons | Back / forward / up |
+| Press Space twice | Up one level |
 | Ctrl+E, Alt+D | Edit path |
 | Ctrl+P | Quick go to a recent or pinned folder |
 | Ctrl+F | Search |
-| Typing / Enter in the search box | Filter the list / search |
-| ↓ in the search box | Recent searches |
+| Typing / Enter / ↓ in the search box | Filter the list / search / recent searches |
 | Middle-click a folder | Open in a new tab |
-| Alt+← / → / ↑, Backspace | Back / forward / up |
+| Type in the list or sidebar | Jump to the first matching name |
+| Ctrl+Shift+1–8 | Switch view (remembered for the current folder) |
 | F5 | Refresh |
+
+**Files**
+
+| Keys | Action |
+|---|---|
+| Enter | Open |
 | F2 | Rename (batch rename when several are selected) |
 | Tab / Shift+Tab while renaming | Rename the next / previous item |
 | Delete, Ctrl+D | Delete to Recycle Bin |
 | Shift+Delete | Delete permanently (asks first) |
 | Ctrl+C / X / V | Copy / cut / paste |
 | Ctrl+Z | Undo |
+| Ctrl+A | Select all |
 | Ctrl+Shift+C | Copy path |
 | Ctrl+Shift+N | New folder |
 | Alt+Enter | Properties |
+| Shift+F10, Menu key | Right-click menu |
+
+**Preview and more**
+
+| Keys | Action |
+|---|---|
 | Hold Space | Enlarged preview, release to close (arrow keys change items while held) |
 | Tap Space | Enlarged preview that stays open; press again or Esc to close |
-| Ctrl+Shift+1–8 | Switch view (remembered for the current folder) |
 | F12, Ctrl+, | Settings |
 | F1 | Help |
-| Right-click Back / Forward | Folders you've been to |
-| Type in the list or sidebar | Jump to the first item whose name starts with what you typed |
 
 </details>
 
@@ -364,7 +699,7 @@ Stillfeather checks for new versions in the background (at most once every 20 ho
 
 - No usage data is collected or uploaded. The only regular connection is the update check against GitHub, which you can turn off.
 - Only when you press **Send** under Settings › Feedback is your note sent to the developer through the FormSubmit service, with the Stillfeather version, Windows version and interface language. Your email address isn't needed or sent, nor are your account, computer name, files or folder names.
-- Settings and logs stay on your PC in `%LOCALAPPDATA%\Stillfeather`.
+- Settings, notes and logs stay on your PC in `%LOCALAPPDATA%\Stillfeather`.
 
 The easiest way to report a problem or ask for a feature is Settings › Feedback: write it and press **Send** (or Ctrl+Enter). If you're worried it didn't arrive, **Report on GitHub** on the same page opens [Issues](https://github.com/Pity0125/Stillfeather/issues) and copies what you wrote first.
 

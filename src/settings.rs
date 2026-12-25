@@ -79,6 +79,96 @@ impl Language {
     }
 }
 
+/// 開啟 Stillfeather 時要開什麼（Rust 版專用；設定 › 起始畫面）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Startup {
+    /// 起始資料夾（`Settings::start_folder`）一個分頁
+    Home,
+    /// 上次關閉時的分頁（見 session.rs）
+    #[default]
+    Restore,
+    /// `Settings::startup_folders` 的每個資料夾各開一個分頁
+    Folders,
+}
+
+impl Startup {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Startup::Home => "Home",
+            Startup::Restore => "Restore",
+            Startup::Folders => "Folders",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Startup> {
+        match s {
+            "Home" => Some(Startup::Home),
+            "Restore" => Some(Startup::Restore),
+            "Folders" => Some(Startup::Folders),
+            _ => None,
+        }
+    }
+}
+
+/// 開啟雙欄時第二欄的位置（Rust 版專用；設定 › 檔案瀏覽）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SecondPane {
+    /// 沿用收起雙欄時的位置（第一次打開時和左欄相同）
+    #[default]
+    Last,
+    /// 和左欄相同
+    Same,
+    /// 起始資料夾（`Settings::start_folder`）
+    Start,
+    /// `Settings::second_pane_folder`（「本機」是 [`paths::DRIVES_PAGE`]）
+    Folder,
+}
+
+impl SecondPane {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SecondPane::Last => "Last",
+            SecondPane::Same => "Same",
+            SecondPane::Start => "Start",
+            SecondPane::Folder => "Folder",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<SecondPane> {
+        match s {
+            "Last" => Some(SecondPane::Last),
+            "Same" => Some(SecondPane::Same),
+            "Start" => Some(SecondPane::Start),
+            "Folder" => Some(SecondPane::Folder),
+            _ => None,
+        }
+    }
+}
+
+/// 起始畫面最多指定幾個資料夾
+pub const MAX_STARTUP_FOLDERS: usize = 20;
+
+/// 起始畫面指定的資料夾：去掉看不懂的與重複的（不分大小寫），最多 [`MAX_STARTUP_FOLDERS`] 個。
+/// 一般資料夾、網路上的電腦（`\\nas`）、「本機」、「網路」與手機裡的資料夾都可以
+pub fn clean_startup_folders(folders: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for f in folders {
+        let f = f.trim();
+        if out.len() >= MAX_STARTUP_FOLDERS {
+            break;
+        }
+        let usable = f == paths::DRIVES_PAGE
+            || f == paths::NETWORK_PAGE
+            || paths::is_device_path(f)
+            || paths::unc_server(f).is_some()
+            || paths::is_fully_qualified(f);
+        if usable && !out.iter().any(|o| paths::same_path(o, f)) {
+            out.push(f.to_string());
+        }
+    }
+    out
+}
+
 pub const SIDEBAR_MIN: i32 = 130;
 pub const SIDEBAR_MAX: i32 = 500;
 pub const SPLIT_MIN: i32 = 25;
@@ -173,12 +263,24 @@ pub struct Settings {
     pub view_mode: ViewMode,
     /// 有新版本時提醒（Rust 版專用）；設定裡的「不要啟用更新提醒」就是把它關掉
     pub update_reminders: bool,
-    /// 啟動時還原上次的分頁（Rust 版專用，見 session.rs）
-    pub restore_tabs: bool,
-    /// 起始資料夾（開啟時、Win+E 的首頁；Rust 版專用）。None 是使用者資料夾；[`paths::DRIVES_PAGE`] 是「本機」
+    /// 開啟 Stillfeather 時要開什麼（Rust 版專用；舊版的「RestoreTabs」開著就是上次的分頁）
+    pub startup: Startup,
+    /// `Startup::Folders` 時要開的資料夾，依分頁順序（見 [`clean_startup_folders`]）
+    pub startup_folders: Vec<String>,
+    /// 起始資料夾（`Startup::Home`、Win+E 的首頁；Rust 版專用）。None 是使用者資料夾；[`paths::DRIVES_PAGE`] 是「本機」
     pub start_folder: Option<String>,
     /// 側欄收合成只剩圖示（Rust 版專用；工具列左邊的按鈕或 Ctrl+B 切換）
     pub sidebar_collapsed: bool,
+    /// 側欄的磁碟名稱下面畫用量條、寫剩餘空間（Rust 版專用）
+    pub sidebar_drive_space: bool,
+    /// 側欄「本機」底下的磁碟和手機收起來（Rust 版專用；按「本機」前面的箭頭切換）
+    pub drives_collapsed: bool,
+    /// 上方功能列（篩選籤與動作按鈕）收合起來（Rust 版專用；功能列下緣的箭頭切換）
+    pub toolbar_collapsed: bool,
+    /// 開啟雙欄時第二欄的位置（Rust 版專用）
+    pub second_pane: SecondPane,
+    /// `SecondPane::Folder` 時的資料夾
+    pub second_pane_folder: Option<String>,
     /// 收合側欄的圖示大小（百分比，Rust 版專用；見 [`RAIL_SIZES`]）。只是外觀：看不懂就用預設值
     pub rail_icon_size: u32,
     /// 側欄、分頁與「本機」頁的位置圖示改用 Windows 的圖示（Rust 版專用；關著是 Stillfeather 自己畫的簡約圖示）。
@@ -256,9 +358,15 @@ impl Default for Settings {
             personalize_collapsed: false,
             view_mode: ViewMode::Details,
             update_reminders: true,
-            restore_tabs: true,
+            startup: Startup::Restore,
+            startup_folders: Vec::new(),
             start_folder: None,
             sidebar_collapsed: false,
+            sidebar_drive_space: true,
+            drives_collapsed: false,
+            toolbar_collapsed: false,
+            second_pane: SecondPane::Last,
+            second_pane_folder: None,
             rail_icon_size: 100,
             windows_icons: false,
             status_views: STATUS_VIEWS_DEFAULT.to_vec(),
@@ -451,7 +559,8 @@ impl Settings {
         if self.favorites.len() > MAX_FAVORITES {
             return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed."));
         }
-        if self.favorites.iter().any(|p| p.trim().is_empty() || !paths::is_fully_qualified(p)) {
+        // 網路上的電腦（`\\nas`，列出它分享的資料夾）也能釘選
+        if self.favorites.iter().any(|p| p.trim().is_empty() || !(paths::is_fully_qualified(p) || paths::unc_server(p).is_some())) {
             return Err(tr!("常用位置必須是完整資料夾路徑。", "Favorites must be full folder paths.").to_string());
         }
         let mut unique: Vec<String> = Vec::with_capacity(self.favorites.len());
@@ -461,6 +570,7 @@ impl Settings {
             }
         }
         self.favorites = unique;
+        self.startup_folders = clean_startup_folders(std::mem::take(&mut self.startup_folders));
         Ok(())
     }
 
@@ -500,6 +610,7 @@ impl Settings {
         if let Some(n) = opt_int(&root, "TextSize")? {
             s.text_size = n.max(0) as u32;
         }
+        let mut restore_tabs = true;
         for (key, slot) in [
             ("CompactRows", &mut s.compact_rows),
             ("ShowExtensions", &mut s.show_extensions),
@@ -510,7 +621,7 @@ impl Settings {
             ("SpacePreview", &mut s.space_preview),
             ("PersonalizeCollapsed", &mut s.personalize_collapsed),
             ("UpdateReminders", &mut s.update_reminders),
-            ("RestoreTabs", &mut s.restore_tabs),
+            ("RestoreTabs", &mut restore_tabs),
             ("MediaFolderIcons", &mut s.media_folder_icons),
             ("ShowFolderSizes", &mut s.show_folder_sizes),
             ("FoldersOnTop", &mut s.folders_on_top),
@@ -606,6 +717,18 @@ impl Settings {
         if let Some(n) = int("LogoOffsetY") {
             s.logo_offset_y = n.clamp(crate::brand::OFFSET_Y_MIN as i64, crate::brand::OFFSET_Y_MAX as i64) as i32;
         }
+        // 起始畫面：舊的設定檔只有 RestoreTabs（開著是上次的分頁，關著是起始資料夾）
+        s.startup = match root.get("Startup") {
+            Some(Value::Str(v)) => Startup::parse(v),
+            _ => None,
+        }
+        .unwrap_or(if restore_tabs { Startup::Restore } else { Startup::Home });
+        if let Some(Value::Arr(items)) = root.get("StartupFolders") {
+            s.startup_folders = clean_startup_folders(items.iter().filter_map(|v| match v {
+                Value::Str(p) => Some(p.clone()),
+                _ => None,
+            }));
+        }
         // 起始資料夾：看不懂就當成沒有指定（使用者資料夾），不讓整個設定檔讀不進來
         if let Some(Value::Str(v)) = root.get("StartFolder") {
             if !v.trim().is_empty() {
@@ -614,6 +737,18 @@ impl Settings {
         }
         // 收合側欄與狀態列的檢視按鈕只是外觀：看不懂就用預設值
         s.sidebar_collapsed = matches!(root.get("SidebarCollapsed"), Some(Value::Bool(true)));
+        s.sidebar_drive_space = !matches!(root.get("SidebarDriveSpace"), Some(Value::Bool(false)));
+        s.drives_collapsed = matches!(root.get("DrivesCollapsed"), Some(Value::Bool(true)));
+        s.toolbar_collapsed = matches!(root.get("ToolbarCollapsed"), Some(Value::Bool(true)));
+        // 第二欄的位置：看不懂就沿用上次
+        if let Some(Value::Str(v)) = root.get("SecondPane") {
+            s.second_pane = SecondPane::parse(v).unwrap_or_default();
+        }
+        if let Some(Value::Str(v)) = root.get("SecondPaneFolder") {
+            if !v.trim().is_empty() {
+                s.second_pane_folder = Some(v.clone());
+            }
+        }
         s.windows_icons = matches!(root.get("WindowsIcons"), Some(Value::Bool(true)));
         if let Some(n) = int("SidebarIconSize") {
             s.rail_icon_size = n.clamp(RAIL_SIZE_MIN as i64, RAIL_SIZE_MAX as i64) as u32;
@@ -636,6 +771,7 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> String {
+        let startup_folders = format!("[{}]", self.startup_folders.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(", "));
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let views = format!("[{}]", self.status_views.iter().map(|m| json::quote(m.as_str())).collect::<Vec<_>>().join(", "));
@@ -648,7 +784,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -665,9 +801,17 @@ impl Settings {
             self.personalize_collapsed,
             json::quote(self.view_mode.as_str()),
             self.update_reminders,
-            self.restore_tabs,
+            // 舊版只看得懂這一項
+            self.startup == Startup::Restore,
+            json::quote(self.startup.as_str()),
+            startup_folders,
             opt(&self.start_folder),
             self.sidebar_collapsed,
+            self.sidebar_drive_space,
+            self.drives_collapsed,
+            self.toolbar_collapsed,
+            json::quote(self.second_pane.as_str()),
+            opt(&self.second_pane_folder),
             self.rail_icon_size,
             self.windows_icons,
             views,
@@ -708,6 +852,30 @@ fn opt_string(root: &Value, key: &str) -> Result<Option<String>, String> {
         Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
         Some(Value::Str(s)) => Ok(Some(s.clone())),
         Some(_) => Err(trf!("{key} 必須是字串或 null。", "{key} must be a string or null.")),
+    }
+}
+
+impl Settings {
+    /// 另一個程序（選擇器）存設定：只把那個程序改過的項目（`next` 和它上次讀到的 `base` 不一樣的）套到
+    /// `current`（檔案目前的內容）上，主視窗在這段時間改的其他項目保留
+    pub fn merge_changes(base: &Settings, next: &Settings, current: &Settings) -> Result<Settings, String> {
+        let items = |s: &Settings| {
+            json::parse(&s.to_json()).map(|v| match v {
+                Value::Obj(items) => items,
+                _ => Vec::new(),
+            })
+        };
+        let (base, next, mut merged) = (items(base)?, items(next)?, items(current)?);
+        for (key, value) in next {
+            if base.iter().any(|(k, v)| *k == key && *v == value) {
+                continue;
+            }
+            match merged.iter_mut().find(|(k, _)| *k == key) {
+                Some(slot) => slot.1 = value,
+                None => merged.push((key, value)),
+            }
+        }
+        Settings::from_json(&json::write(&Value::Obj(merged)))
     }
 }
 
@@ -762,9 +930,15 @@ mod tests {
             personalize_collapsed: true,
             view_mode: ViewMode::Tiles,
             update_reminders: false,
-            restore_tabs: false,
+            startup: Startup::Folders,
+            startup_folders: vec![r"D:\工作".into(), paths::DRIVES_PAGE.into()],
             start_folder: Some(r"D:\工作".into()),
             sidebar_collapsed: true,
+            sidebar_drive_space: false,
+            drives_collapsed: true,
+            toolbar_collapsed: true,
+            second_pane: SecondPane::Folder,
+            second_pane_folder: Some(paths::DRIVES_PAGE.into()),
             rail_icon_size: 150,
             windows_icons: true,
             status_views: vec![ViewMode::Medium, ViewMode::Tiles],
@@ -813,6 +987,37 @@ mod tests {
     }
 
     #[test]
+    fn startup_follows_old_restore_tabs() {
+        // 舊版只有 RestoreTabs：開著是上次的分頁，關著是起始資料夾
+        assert_eq!(Settings::from_json("{}").unwrap().startup, Startup::Restore);
+        assert_eq!(Settings::from_json("{\"RestoreTabs\": true}").unwrap().startup, Startup::Restore);
+        assert_eq!(Settings::from_json("{\"RestoreTabs\": false}").unwrap().startup, Startup::Home);
+        // 有 Startup 就照 Startup；看不懂時照 RestoreTabs
+        assert_eq!(Settings::from_json("{\"RestoreTabs\": true, \"Startup\": \"Folders\"}").unwrap().startup, Startup::Folders);
+        assert_eq!(Settings::from_json("{\"RestoreTabs\": false, \"Startup\": 3}").unwrap().startup, Startup::Home);
+        // 存檔時仍寫 RestoreTabs 給舊版看
+        for startup in [Startup::Home, Startup::Restore, Startup::Folders] {
+            let s = Settings { startup, ..Default::default() };
+            let text = s.to_json();
+            assert!(text.contains(&format!("\"RestoreTabs\": {}", startup == Startup::Restore)), "{text}");
+            assert_eq!(Settings::from_json(&text).unwrap().startup, startup);
+        }
+    }
+
+    #[test]
+    fn startup_folders_drop_unusable_and_repeated() {
+        let phone = paths::join(paths::DRIVES_PAGE, "Pixel\\DCIM");
+        let list = [r"D:\工作", "", "relative", r"d:\工作", r"\\nas", r"\\nas\share", paths::DRIVES_PAGE, paths::NETWORK_PAGE, phone.as_str()];
+        let kept = clean_startup_folders(list.map(String::from));
+        assert_eq!(kept, [r"D:\工作", r"\\nas", r"\\nas\share", paths::DRIVES_PAGE, paths::NETWORK_PAGE, phone.as_str()]);
+        let many = (0..MAX_STARTUP_FOLDERS + 5).map(|i| format!("C:\\f{i}"));
+        assert_eq!(clean_startup_folders(many).len(), MAX_STARTUP_FOLDERS);
+        let s = Settings::from_json("{\"Startup\": \"Folders\", \"StartupFolders\": [\"C:\\\\a\", 5, \"x\", \"C:\\\\a\"]}").unwrap();
+        assert_eq!(s.startup_folders, [r"C:\a"]);
+        assert!(Settings::from_json("{\"StartupFolders\": \"C:\\\\a\"}").unwrap().startup_folders.is_empty());
+    }
+
+    #[test]
     fn rail_and_status_views_are_lenient() {
         let d = Settings::default();
         assert!(!d.sidebar_collapsed);
@@ -836,6 +1041,20 @@ mod tests {
         let all = clean_status_views(crate::view::ALL);
         assert_eq!(all.len(), STATUS_VIEWS_MAX);
         assert_eq!(all, crate::view::ALL[..STATUS_VIEWS_MAX]);
+    }
+
+    #[test]
+    fn drives_toolbar_and_second_pane_are_lenient() {
+        let d = Settings::default();
+        assert!(d.sidebar_drive_space && !d.drives_collapsed && !d.toolbar_collapsed);
+        assert_eq!(d.second_pane, SecondPane::Last);
+        let s = Settings::from_json(r#"{"SidebarDriveSpace": false, "DrivesCollapsed": true, "ToolbarCollapsed": true, "SecondPane": "Folder", "SecondPaneFolder": "D:\\工作"}"#).unwrap();
+        assert!(!s.sidebar_drive_space && s.drives_collapsed && s.toolbar_collapsed);
+        assert_eq!((s.second_pane, s.second_pane_folder.as_deref()), (SecondPane::Folder, Some(r"D:\工作")));
+        // 看不懂的值用預設
+        let s = Settings::from_json(r#"{"SidebarDriveSpace": 0, "DrivesCollapsed": "yes", "ToolbarCollapsed": "yes", "SecondPane": "Nope", "SecondPaneFolder": "  "}"#).unwrap();
+        assert!(s.sidebar_drive_space && !s.drives_collapsed && !s.toolbar_collapsed);
+        assert_eq!((s.second_pane, s.second_pane_folder), (SecondPane::Last, None));
     }
 
     #[test]
@@ -867,7 +1086,7 @@ mod tests {
         assert_eq!(s.theme_mode, ThemeMode::Light);
         assert_eq!(s.favorites, vec!["C:\\Users\\pity0\\Desktop\\win11".to_string(), "C:\\資料".to_string()]);
         // 舊的設定檔沒有這兩個欄位：用預設值（還原分頁、相片資料夾用大圖示都開著）
-        assert!(s.restore_tabs && s.media_folder_icons);
+        assert!(s.startup == Startup::Restore && s.startup_folders.is_empty() && s.media_folder_icons);
         // 舊的設定檔沒有 ShowFolderSizes：清單不顯示資料夾大小
         assert!(!s.show_folder_sizes && !Settings::default().show_folder_sizes);
         // 舊的設定檔沒有 WindowsIcons：用自己畫的簡約圖示
@@ -1028,5 +1247,21 @@ mod tests {
         assert_eq!(parse_color("00ff7F"), None);
         assert_eq!(parse_color("#00ff7"), None);
         assert_eq!(color_to_hex(0, 95, 184), "#005FB8");
+    }
+
+    #[test]
+    fn picker_changes_keep_what_the_main_window_changed() {
+        let base = Settings::default();
+        // 選擇器裡改了「資料夾一律排在最前面」和隱藏項目
+        let picker = Settings { folders_on_top: !base.folders_on_top, show_hidden: true, ..base.clone() };
+        // 同一段時間主視窗改了文字大小、釘了一個資料夾
+        let main = Settings { text_size: 125, favorites: vec!["D:\\專案".into()], ..base.clone() };
+        let merged = Settings::merge_changes(&base, &picker, &main).unwrap();
+        assert_eq!(merged.folders_on_top, picker.folders_on_top);
+        assert!(merged.show_hidden);
+        assert_eq!(merged.text_size, 125);
+        assert_eq!(merged.favorites, main.favorites);
+        // 什麼都沒改：照檔案目前的內容
+        assert_eq!(Settings::merge_changes(&base, &base, &main).unwrap(), main);
     }
 }

@@ -1,11 +1,10 @@
-Notes, a “This PC” page, a collapsible sidebar and folder sizes:
-• A new Notes column: right-click › Add note… to describe files and folders without renaming them; choose which columns show in Settings › List columns
-• New “This PC” under Drives in the sidebar: all your drives and their free space on one page, and it can be your start folder
-• Collapse the sidebar to icons with the small arrow on its right edge or Ctrl+B
-• Switch between Large icons, List and Details from the bottom right corner
-• Turn on View › Show › Folder sizes to see how big folders are in Details view
-• Ctrl+Z removes a folder or file you just created, and you can drop files onto a folder shortcut
-• Sidebar and tab icons can be Windows’ own: Settings › Theme & colors › Icon style (Minimal stays the default)
-• Thin scroll bars that fade in and out, and smooth edges on buttons and tabs
-• The Visual C++ Redistributable is no longer needed, so Stillfeather opens even on a fresh Windows install; menus on Windows 10 get a thin border
-• Fixed items made with right-click › New not going straight to renaming, renaming or deleting a folder being refused while the status bar was still sizing it, and streaks while dragging the sidebar wider or narrower
+Network, phones and startup folders:
+• New “Network” in the sidebar: computers and devices on your network, like File Explorer; open shared folders and map network drives
+• Phones connected with USB (choose “File transfer”) appear under Drives, so you can browse and copy their files
+• Settings › On startup: always open a set of folders (like Chrome's startup pages), or continue where you left off
+• Change the quick preview key in Settings › Shortcuts (Space by default); press Space twice quickly to go up a level (Alt+↑ still works)
+• Hide the filters and buttons above the file list with the small arrow under them
+• This PC in the sidebar has an arrow that tucks away the drives and phones under it
+• Settings › Browsing: choose where the second pane opens, or hide the free space under sidebar drives
+• Without an archive program, archives get their own icon instead of looking like folders
+• Fixed sorting and view changes made in another app's file dialog (LINE, for example) being lost the next time, and drive free space covering the icon and name in a narrow sidebar

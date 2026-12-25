@@ -3,6 +3,7 @@
 //! 真正的檔案操作（IFileOperation）在 `fileops.rs`。
 
 use super::*;
+use crate::win::device;
 
 /// 檔案有沒有被其他程式開著（見 resolve_in_use）
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +42,10 @@ impl App {
         let Some(tab) = self.tabs.get(&id) else { return };
         let items: Vec<Item> = sel.iter().filter_map(|i| tab.row(*i)).map(|e| Item { dir: e.dir.to_string(), name: e.name.clone(), is_dir: e.is_dir }).collect();
         if items.len() < 2 {
+            return;
+        }
+        if items.iter().any(|i| paths::is_device_path(&i.dir)) {
+            self.set_footer(tr!("手機上的項目請一個一個重新命名", "Rename items on the device one at a time").into());
             return;
         }
         // 清單上看得到的名稱（依資料夾）：新名稱和不在這批裡的項目同名時標出來
@@ -126,6 +131,18 @@ impl App {
             return;
         }
         crate::win::crashlog::crumb("新增資料夾：建立");
+        if paths::is_device_path(&dir) {
+            match device::create_new_folder(&dir) {
+                Ok(path) => {
+                    if let Some(t) = self.tabs.get_mut(&id) {
+                        t.pending_rename = true;
+                    }
+                    self.navigate(id, &dir, NavKind::NoHistory, vec![path]);
+                }
+                Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}")),
+            }
+            return;
+        }
         match fileops::create_new_folder(&dir) {
             Ok(path) if self.tabs.get(&id).is_some_and(|t| t.search_mode) => {
                 // 正在看搜尋結果：回到資料夾清單，讀好時選取並改名（同以前）
@@ -160,7 +177,7 @@ impl App {
         let side = self.active_side();
         let id = self.active_tab_id();
         let Some(tab) = self.tabs.get(&id) else { return };
-        if tab.path.is_empty() || tab.working() || tab.search_mode {
+        if tab.path.is_empty() || tab.working() || tab.search_mode || paths::is_device_path(&tab.path) {
             return;
         }
         let dir = tab.path.clone();
@@ -318,6 +335,10 @@ impl App {
 
     /// 目前的位置是共用資料夾清單（`\\nas`）：這一層不能新增、貼上、搜尋。顯示原因並回傳 true。
     pub(in crate::win) fn refuse_share_list(&mut self, dir: &str) -> bool {
+        if dir == paths::NETWORK_PAGE {
+            self.set_footer(tr!("「網路」列出的是電腦和裝置，這裡不能新增、貼上或搜尋。請先開啟一台電腦的共用資料夾。", "Network lists computers and devices; you can't create, paste or search here. Open a shared folder on a computer first.").into());
+            return true;
+        }
         let Some(server) = paths::unc_server(dir) else { return false };
         self.set_footer(trf!(
             "這裡列出 {server} 分享的資料夾，這一層不能新增、貼上或搜尋。請先開啟其中一個共用資料夾。",
@@ -327,7 +348,7 @@ impl App {
     }
 
     pub(super) fn clipboard_files(&mut self, cut: bool) {
-        if self.refuse_in_recycle() {
+        if self.refuse_in_recycle() || self.refuse_in_network() {
             return;
         }
         let side = self.active_side();
@@ -340,7 +361,12 @@ impl App {
         if files.is_empty() {
             return;
         }
-        match crate::win::clipboard::set_files(self.hwnd, &files, cut) {
+        let set = if files.iter().any(|f| paths::is_device_path(f)) {
+            crate::win::clipboard::set_shell_items(self.hwnd, &files, cut)
+        } else {
+            crate::win::clipboard::set_files(self.hwnd, &files, cut)
+        };
+        match set {
             Ok(()) => {
                 self.update_chrome();
                 self.set_footer(trn!(files.len(); "已{} {} 個項目，請至目的地貼上", "{} {} item. Go to the destination and paste it.", "{} {} items. Go to the destination and paste them.", if cut { tr!("剪下", "Cut") } else { tr!("複製", "Copied") }, files.len()));
@@ -364,8 +390,16 @@ impl App {
                     self.paste_cut = cut;
                 }
             }
-            // 沒有檔案：圖片或文字直接存成檔案
-            Ok(_) => self.paste_content(&dest),
+            Ok(_) => match crate::win::clipboard::shell_items() {
+                // 在手機等虛擬資料夾裡複製的項目
+                Some((items, moving)) => {
+                    let kind = if moving { OpKind::Move } else { OpKind::Copy };
+                    self.run_device_operation(kind, items.into_iter().map(device::Source::Pidl).collect(), Some(dest));
+                }
+                None if paths::is_device_path(&dest) => self.set_footer(tr!("手機上只能貼上檔案和資料夾", "Only files and folders can be pasted onto the device").into()),
+                // 沒有檔案：圖片或文字直接存成檔案
+                None => self.paste_content(&dest),
+            },
             Err(e) => self.show_error(&e),
         }
     }
@@ -463,7 +497,7 @@ impl App {
     }
 
     pub(super) fn copy_across(&mut self) {
-        if self.refuse_in_recycle() || self.refuse_while_busy() {
+        if self.refuse_in_recycle() || self.refuse_in_network() || self.refuse_while_busy() {
             return;
         }
         let side = self.active_side();
@@ -473,7 +507,7 @@ impl App {
             return;
         }
         if !self.ws.dual {
-            self.set_dual(true);
+            self.open_dual();
             self.set_footer(tr!("已開啟雙欄；右欄讀取完成後請再按一次「複製到另一欄」", "Dual pane is on. Once the right pane finishes loading, click “Copy to the other pane” again").into());
             return;
         }
@@ -497,7 +531,7 @@ impl App {
             self.purge_selected();
             return;
         }
-        if self.refuse_while_busy() {
+        if self.refuse_in_network() || self.refuse_while_busy() {
             return;
         }
         let side = self.active_side();
@@ -521,6 +555,8 @@ impl App {
         if self.refuse_while_busy() || files.is_empty() {
             return false;
         }
+        // 手機上的檔案沒有資源回收筒：一律永久刪除並確認
+        let permanent = permanent || files.iter().any(|f| paths::is_device_path(f));
         let names: Vec<String> = files.iter().take(5).map(|f| paths::file_name(f).to_string()).collect();
         let more = if files.len() > 5 { trf!("\n…等 {} 個項目", "\n…and {} more", files.len()) } else { String::new() };
         if permanent {
@@ -618,6 +654,14 @@ impl App {
         if dest.as_deref().is_some_and(|d| self.refuse_share_list(d)) {
             return false;
         }
+        // 手機等裝置：走殼層（win/device.rs）
+        if sources.iter().any(|s| paths::is_device_path(s)) || dest.as_deref().is_some_and(paths::is_device_path) {
+            if kind != OpKind::Copy && sources.iter().any(|s| paths::is_device_root(s)) {
+                self.set_footer(tr!("手機本身不能刪除或移動；可以開啟它，管理裡面的檔案。", "The device itself can't be deleted or moved; open it to manage the files inside.").into());
+                return false;
+            }
+            return self.run_device_operation(kind, sources.into_iter().map(device::Source::Path).collect(), dest);
+        }
         // 共用資料夾本身（共用資料夾清單裡的一列）：要在那台電腦上管理
         if kind != OpKind::Copy && sources.iter().any(|s| paths::is_share_root(s)) {
             self.set_footer(tr!(
@@ -652,6 +696,22 @@ impl App {
         // 資料夾大小：來源裡不能開著（搬移、刪除），做完把改到的地方重算
         self.sizes_op_started(&sources, transfer_changes(&sources, dest.as_deref()));
         fileops::start(kind, sources, dest, self.hwnd);
+        true
+    }
+
+    /// 手機等裝置的檔案作業（走 win/device.rs，Windows 的進度視窗）：不記復原、備註，也不算資料夾大小
+    fn run_device_operation(&mut self, kind: OpKind, sources: Vec<device::Source>, dest: Option<String>) -> bool {
+        if self.refuse_while_busy() || sources.is_empty() {
+            return false;
+        }
+        self.op_busy = true;
+        self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", kind.verb(), sources.len()));
+        if kind != OpKind::Copy {
+            self.op_sources = sources.iter().filter_map(|s| if let device::Source::Path(p) = s { Some(p.clone()) } else { None }).collect();
+        }
+        self.op_dest = if kind == OpKind::Move { dest.clone() } else { None };
+        self.paste_guard = dest.as_deref().map(|d| self.selections_showing(d)).unwrap_or_default();
+        device::start(kind, sources, dest, self.hwnd);
         true
     }
 
@@ -899,7 +959,7 @@ impl App {
         let target = pointed
             .or_else(|| self.selected_paths(side).into_iter().next())
             .or_else(|| self.active_tab().map(|t| t.path.clone()).filter(|p| !p.is_empty()));
-        if let Some(p) = target {
+        if let Some(p) = target.filter(|p| p != paths::NETWORK_PAGE) {
             fileops::show_properties(self.hwnd, &p);
         }
     }
@@ -918,7 +978,8 @@ impl App {
         if files.is_empty() {
             return;
         }
-        match crate::win::clipboard::set_text(self.hwnd, &files.join("\r\n")) {
+        let text: Vec<String> = files.iter().map(|f| paths::friendly(f)).collect();
+        match crate::win::clipboard::set_text(self.hwnd, &text.join("\r\n")) {
             Ok(()) => {
                 self.update_chrome();
                 self.set_footer(tr!("已複製路徑", "Path copied").into());
@@ -934,6 +995,10 @@ impl App {
         let side = self.active_side();
         let Some(entry) = self.selected_entries(side).into_iter().next() else { return };
         let path = if entry.is_dir { entry.full_path() } else { entry.dir.to_string() };
+        if paths::is_network_device(&path) {
+            self.open_network_device(&path);
+            return;
+        }
         self.open_tab(side, &path);
     }
 
@@ -948,7 +1013,7 @@ impl App {
             [e] if e.is_dir => Some(e.full_path()),
             _ => self.active_tab().filter(|t| !t.search_mode && !t.path.is_empty()).map(|t| t.path.clone()),
         };
-        if let Some(folder) = folder {
+        if let Some(folder) = folder.filter(|f| !paths::is_device_path(f)) {
             self.open_powershell(&folder);
         }
     }
@@ -998,6 +1063,8 @@ impl App {
         if let Some(folder) = folder {
             let id = self.ws.current(side).unwrap_or(0);
             self.navigate(id, &folder, NavKind::Normal, vec![]);
+        } else if paths::is_device_path(&entry.full_path()) {
+            self.copy_from_device(vec![entry.full_path()], false);
         } else if let Err(e) = fileops::shell_open(self.hwnd, &entry.full_path()) {
             if let Some(t) = self.ws.current(side).and_then(|id| self.tabs.get_mut(&id)) {
                 t.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
@@ -1019,7 +1086,12 @@ impl App {
         }
         let mut failed: Vec<String> = Vec::new();
         let mut folders: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
-        for e in entries.iter().filter(|e| !e.is_dir) {
+        // 手機上的檔案一次複製到電腦再開
+        let (device_files, local): (Vec<&Entry>, Vec<&Entry>) = entries.iter().filter(|e| !e.is_dir).partition(|e| paths::is_device_path(&e.dir));
+        if !device_files.is_empty() {
+            self.copy_from_device(device_files.iter().map(|e| e.full_path()).collect(), false);
+        }
+        for e in local {
             if let Some(folder) = crate::win::recent::folder_target(&e.full_path()) {
                 folders.push(folder);
             } else if let Err(err) = fileops::shell_open(self.hwnd, &e.full_path()) {
@@ -1027,7 +1099,11 @@ impl App {
             }
         }
         for folder in folders {
-            self.open_tab(side, &folder);
+            if paths::is_network_device(&folder) {
+                self.open_network_device(&folder);
+            } else {
+                self.open_tab(side, &folder);
+            }
         }
         if !failed.is_empty() {
             let mut text: Vec<String> = failed.iter().take(8).cloned().collect();
@@ -1039,17 +1115,53 @@ impl App {
         self.update_chrome();
     }
 
+    /// 手機上的檔案要先複製到電腦：開啟（`pick` 為 false），或當成選取視窗選好的檔案
+    pub(in crate::win) fn copy_from_device(&mut self, files: Vec<String>, pick: bool) {
+        self.set_footer(tr!("正在從手機複製…", "Copying from the device…").into());
+        let owner = self.hwnd;
+        std::thread::spawn(move || {
+            let result = device::copy_to_computer(&files, owner);
+            crate::win::app::post(WorkerMsg::DeviceCopied { result, pick });
+        });
+    }
+
+    /// 複製好了（見 copy_from_device）。取消時 `result` 是空的錯誤訊息
+    pub(in crate::win) fn on_device_copied(&mut self, result: Result<Vec<String>, String>, pick: bool) {
+        if let Some(p) = self.picker.as_mut() {
+            p.copying = false;
+        }
+        match result {
+            Ok(files) if pick => self.picker_accept(files),
+            Ok(files) => {
+                self.set_footer(tr!("開啟的是複製到電腦暫存區的檔案，改了要自己複製回手機", "A temporary copy on this PC was opened; copy it back to the device if you change it").into());
+                for f in &files {
+                    if let Err(e) = fileops::shell_open(self.hwnd, f) {
+                        self.show_error(&e);
+                        break;
+                    }
+                }
+            }
+            Err(e) if e.is_empty() => self.set_footer(tr!("已取消", "Cancelled").into()),
+            Err(e) => self.show_error(&e),
+        }
+    }
+
     pub(in crate::win) fn add_favorites(&mut self, candidates: Vec<String>) {
         self.pin_to_group(candidates, None);
     }
 
     pub(in crate::win) fn pin_to_group(&mut self, candidates: Vec<String>, group: Option<&str>) {
+        if candidates.iter().any(|p| paths::is_device_path(p)) {
+            self.set_footer(tr!("手機裡的資料夾不能釘選到側欄", "Folders on a device can't be pinned to the sidebar").into());
+            return;
+        }
         let mut settings = self.settings.clone();
         let mut added = 0;
         let mut ignored = 0;
         for p in candidates {
             let p = paths::trim_end_sep(&p).to_string();
-            if !fs::is_dir(&p) || !paths::is_fully_qualified(&p) {
+            // 網路上的電腦（`\\nas`）不是檔案系統裡的資料夾，照樣可以釘選（點一下列出它分享的資料夾）
+            if paths::unc_server(&p).is_none() && (!fs::is_dir(&p) || !paths::is_fully_qualified(&p)) {
                 ignored += 1;
                 continue;
             }

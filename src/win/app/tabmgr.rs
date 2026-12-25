@@ -69,6 +69,10 @@ impl App {
     /// 中鍵點資料夾：在新分頁開啟。和瀏覽器一樣插在目前分頁的後面、不切過去（按著 Shift 時切過去），
     /// 可以一口氣開好幾個；分頁切過去時才讀取。選擇器沒有分頁：在原地開啟。已經有分頁開著同一個資料夾就切過去。
     pub(in crate::win) fn open_in_background_tab(&mut self, side: Side, path: &str) {
+        // 網路上的裝置不是資料夾（開啟時交給 Windows），沒辦法開成分頁
+        if paths::is_network_device(path) {
+            return;
+        }
         if !self.picker_mode() && self.tab_with_folder(path).is_some() {
             self.open_tab(side, path);
             return;
@@ -229,7 +233,38 @@ impl App {
         }
     }
 
+    /// 使用者開關雙欄（按鈕、快速鍵）：打開時第二欄照設定的位置
+    pub(in crate::win) fn toggle_dual(&mut self) {
+        if self.ws.dual {
+            self.set_dual(false);
+        } else {
+            self.open_dual();
+        }
+    }
+
+    /// 打開雙欄，第二欄照設定的位置（設定 › 檔案瀏覽；「沿用上次」就是收起時的樣子）
+    pub(in crate::win) fn open_dual(&mut self) {
+        let target = self.second_pane_target();
+        self.set_dual_at(true, target);
+    }
+
+    /// 開雙欄時第二欄要開哪裡；None 是沿用上次（第一次打開時和左欄相同）。指定的資料夾不見了就和左欄相同
+    fn second_pane_target(&self) -> Option<String> {
+        let left = || self.ws.current(Side::Left).and_then(|id| self.tabs.get(&id)).map(|t| t.display_path()).filter(|p| !p.is_empty());
+        match self.settings.second_pane {
+            SecondPane::Last => None,
+            SecondPane::Same => left(),
+            SecondPane::Start => Some(self.start_folder()),
+            SecondPane::Folder => self.settings.second_pane_folder.clone().filter(|f| self.can_open_folder(f)).or_else(left),
+        }
+    }
+
     pub(in crate::win) fn set_dual(&mut self, enabled: bool) {
+        self.set_dual_at(enabled, None);
+    }
+
+    /// `target`：打開雙欄時右欄要開的位置（None 不換；第一次打開時和左欄相同）
+    fn set_dual_at(&mut self, enabled: bool, target: Option<String>) {
         if self.picker_mode() {
             return;
         }
@@ -240,15 +275,20 @@ impl App {
             DualChange::Shown { new_right_tab } => {
                 if let Some(id) = new_right_tab {
                     self.tabs.insert(id, Tab::new());
-                    let path = self.tabs.get(&self.ws.current(Side::Left).unwrap_or(0)).map(|t| t.display_path()).unwrap_or_default();
-                    let path = if path.is_empty() { self.start_folder() } else { path };
+                    let path = target.clone().or_else(|| self.ws.current(Side::Left).and_then(|l| self.tabs.get(&l)).map(|t| t.display_path()).filter(|p| !p.is_empty()));
+                    let path = path.unwrap_or_else(|| self.start_folder());
                     self.navigate(id, &path, NavKind::NoHistory, vec![]);
                 }
                 self.relayout();
                 self.bind(Side::Right);
-                // 右欄收起期間沒有監看：補讀一次
                 if let Some(id) = self.ws.current(Side::Right) {
-                    self.watch_catch_up(id);
+                    // 收起雙欄時停在別的位置：換到設定的位置（上一頁可以回去）
+                    let moved = target.filter(|p| new_right_tab.is_none() && self.tabs.get(&id).is_some_and(|t| !paths::same_path(&t.display_path(), p)));
+                    match moved {
+                        Some(path) => self.navigate(id, &path, NavKind::Normal, vec![]),
+                        // 右欄收起期間沒有監看：補讀一次
+                        None => self.watch_catch_up(id),
+                    }
                 }
             }
             DualChange::Hidden => {
@@ -368,6 +408,10 @@ impl App {
         let home = requested.iter().any(|p| p == feather_core::install::HOME_MARKER);
         let requested: Vec<String> = requested.into_iter().filter(|p| p != feather_core::install::HOME_MARKER).collect();
         if home && requested.is_empty() && (!startup || restored) {
+            // 起始畫面是「開啟指定的資料夾」：用 Win+E 啟動就照起始畫面開，不再多開首頁分頁
+            if startup && self.settings.startup == Startup::Folders {
+                return;
+            }
             let path = self.start_folder();
             // 已經有分頁開著首頁：切過去就好，不再多開一個
             if let Some(id) = self.tab_with_folder(&path) {
@@ -431,14 +475,72 @@ impl App {
         self.navigate(id, &path, NavKind::NoHistory, vec![]);
     }
 
-    /// 啟動時（設定「還原上次的分頁」開著）照上次關閉時的樣子開回分頁。只有顯示中的分頁馬上讀取，其他的切過去時才讀。
-    /// 回傳是否還原了。
-    pub(super) fn restore_session(&mut self) -> bool {
-        if !self.settings.restore_tabs {
-            // 沒開「還原上次的分頁」：獨立視窗留下的記錄也不要了
-            take_window_sessions(false);
+    /// 兩欄分頁現在開著的資料夾（設定「起始畫面 › 使用目前開啟的分頁」）：最近使用與資源回收筒不算
+    pub(in crate::win) fn open_tab_folders(&self) -> Vec<String> {
+        let sides: &[Side] = if self.ws.dual { &[Side::Left, Side::Right] } else { &[Side::Left] };
+        let open = sides.iter().flat_map(|side| &self.ws.group(*side).tabs).filter_map(|id| self.tabs.get(id));
+        clean_startup_folders(open.filter(|t| !t.recent && t.recycle.is_none()).map(Tab::display_path))
+    }
+
+    /// 啟動時照「起始畫面」的設定開分頁：上次的分頁，或指定的資料夾。
+    /// 回傳是否開了分頁（沒開的話呼叫的人開起始資料夾）。
+    pub(super) fn open_startup_tabs(&mut self) -> bool {
+        if self.settings.startup == Startup::Restore {
+            return self.restore_session();
+        }
+        // 不是「繼續上次的分頁」：獨立視窗留下的記錄也不要了
+        take_window_sessions(false);
+        self.settings.startup == Startup::Folders && self.open_startup_folders()
+    }
+
+    /// 把分頁 `id` 設成還沒讀取的 `path`：第一次顯示時才讀（見 [`Self::load_restored`]）
+    fn set_unloaded(&mut self, id: TabId, path: &str) {
+        if let Some(t) = self.tabs.get_mut(&id) {
+            t.requested = path.to_string();
+            t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
+            t.restored = true;
+        }
+    }
+
+    /// 指定的資料夾一個開一個分頁（左欄），第一個馬上讀取，其他的切過去時才讀。本機硬碟上已經不在的
+    /// 資料夾略過並在狀態列說明；一個都開不了時回傳 false。
+    fn open_startup_folders(&mut self) -> bool {
+        let all = self.settings.startup_folders.clone();
+        let total = all.len();
+        // 和還原分頁一樣：網路與抽取式磁碟不檢查，避免啟動時等它們回應
+        let folders: Vec<String> = all.into_iter().filter(|p| !on_fixed_drive(p) || fs::is_dir(p)).collect();
+        let missing = total - folders.len();
+        if missing > 0 {
+            self.set_footer(trn!(
+                missing;
+                "起始畫面有 {missing} 個資料夾找不到，沒有開啟",
+                "Couldn't find {missing} of your startup folders",
+                "Couldn't find {missing} of your startup folders"
+            ));
+        }
+        if folders.is_empty() {
             return false;
         }
+        // 第一個分頁沿用啟動時建立的那一個
+        let first = self.ws.current(Side::Left).unwrap_or(0);
+        for (i, path) in folders.iter().enumerate() {
+            let id = if i == 0 {
+                first
+            } else {
+                let id = self.ws.add_tab(Side::Left);
+                self.tabs.insert(id, Tab::new());
+                id
+            };
+            self.set_unloaded(id, path);
+        }
+        self.ws.select(Side::Left, 0);
+        self.bind(Side::Left);
+        self.load_restored(first);
+        true
+    }
+
+    /// 照上次關閉時的樣子開回分頁。只有顯示中的分頁馬上讀取，其他的切過去時才讀。回傳是否還原了。
+    fn restore_session(&mut self) -> bool {
         let main = take_session();
         // 獨立視窗留下的分頁：併到左欄最後面，當成額外的分頁
         let windows = take_window_sessions(true);
@@ -458,11 +560,7 @@ impl App {
                 a.tabs.insert(id, Tab::new());
                 id
             };
-            if let Some(t) = a.tabs.get_mut(&id) {
-                t.requested = path.to_string();
-                t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
-                t.restored = true;
-            }
+            a.set_unloaded(id, path);
         };
         for (side, saved) in [(Side::Left, &session.left), (Side::Right, &session.right)] {
             for path in &saved.tabs {
@@ -514,14 +612,14 @@ impl App {
         true
     }
 
-    /// 主視窗關閉、Windows 登出或關機時：設定開著就記下分頁；關著就刪掉舊的記錄。選擇器不記。
-    /// 記下現在的分頁（「還原上次的分頁」）。主視窗寫 session.json；獨立視窗寫自己的一份，下次併回主視窗。
+    /// 主視窗關閉、Windows 登出或關機時：起始畫面是「繼續上次的分頁」就記下分頁，不是就刪掉舊的記錄。選擇器不記。
+    /// 主視窗寫 session.json；獨立視窗寫自己的一份，下次併回主視窗。
     pub(in crate::win) fn save_session(&self) {
         if self.picker_mode() {
             return;
         }
         let Ok(path) = (if self.detached { window_session_path() } else { session_path() }) else { return };
-        if !self.settings.restore_tabs {
+        if self.settings.startup != Startup::Restore {
             let _ = std::fs::remove_file(&path);
             return;
         }

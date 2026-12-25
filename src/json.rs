@@ -230,6 +230,20 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// 把解析好的值寫回 JSON 文字（不排版；給合併兩份設定用，寫檔前還會照 [`crate::settings::Settings::to_json`] 排版一次）
+pub fn write(v: &Value) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        // 整數不寫小數點
+        Value::Num(n) if n.fract() == 0.0 && n.abs() < 9e15 => (*n as i64).to_string(),
+        Value::Num(n) => n.to_string(),
+        Value::Str(s) => quote(s),
+        Value::Arr(items) => format!("[{}]", items.iter().map(write).collect::<Vec<_>>().join(",")),
+        Value::Obj(items) => format!("{{{}}}", items.iter().map(|(k, v)| format!("{}:{}", quote(k), write(v))).collect::<Vec<_>>().join(",")),
+    }
+}
+
 /// 輸出 JSON 字串常值；非 ASCII 字元直接以 UTF-8 保留。
 pub fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);

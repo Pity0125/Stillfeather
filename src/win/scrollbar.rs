@@ -495,6 +495,12 @@ impl Thin {
         Thin { always: always_shown(), ..Thin::default() }
     }
 
+    /// 放不下時一直看得到（高度固定的小清單：不捲也要看得出下面還有）
+    pub(super) fn keep_visible(mut self) -> Thin {
+        self.always = true;
+        self
+    }
+
     /// 版面決定軌道：右緣 `right`，從 `top` 到 `bottom`
     pub(super) fn place(&mut self, right: i32, top: i32, bottom: i32) {
         let wide = app::theme().s(core::WIDTH_HOT);

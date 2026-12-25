@@ -81,6 +81,17 @@ pub(super) struct Pidl(pub *mut c_void);
 
 impl Pidl {
     pub(super) fn parse(path: &str) -> Option<Pidl> {
+        // 手機等裝置上的項目沒有 Windows 認得的路徑，從「本機」一層層找
+        if paths::is_device_path(path) {
+            return unsafe { super::device::pidl(path) }.map(Pidl);
+        }
+        // 「網路」列出過的電腦和裝置：用記著的 PIDL，不必再連到它
+        if let Some(pidl) = unsafe { super::network::pidl(path) } {
+            return Some(Pidl(pidl));
+        }
+        if paths::is_network_device(path) {
+            return None;
+        }
         let w = wide(path);
         let mut pidl: *mut c_void = std::ptr::null_mut();
         let hr = unsafe { SHParseDisplayName(w.as_ptr(), std::ptr::null_mut(), &mut pidl, 0, std::ptr::null_mut()) };
@@ -234,7 +245,7 @@ impl ShellMenu {
         // MAKEINTRESOURCE：以「相對於第一個命令的位移」指定命令
         info.lpVerb = offset as *const u8;
         info.lpVerbW = offset as *const u16;
-        if !directory.is_empty() {
+        if !directory.is_empty() && !paths::is_device_path(directory) {
             info.lpDirectoryW = dir.as_ptr();
         }
         info.nShow = SW_SHOWNORMAL;

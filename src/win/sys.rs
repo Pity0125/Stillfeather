@@ -898,6 +898,8 @@ pub const DT_EXPANDTABS: u32 = 0x40;
 pub const DT_EDITCONTROL: u32 = 0x2000;
 pub const DT_NOPREFIX: u32 = 0x800;
 pub const DT_END_ELLIPSIS: u32 = 0x8000;
+/// 太長的路徑中間換成「…」
+pub const DT_PATH_ELLIPSIS: u32 = 0x4000;
 
 pub const VK_TAB: u32 = 0x09;
 pub const VK_RETURN: u32 = 0x0D;
@@ -920,6 +922,7 @@ pub const ASFW_ANY: u32 = u32::MAX;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 pub const VK_ESCAPE: u32 = 0x1B;
 pub const VK_SPACE: u32 = 0x20;
+pub const VK_DELETE: u32 = 0x2E;
 /// 輸入法（例如注音）先處理了這個按鍵；原本的按鍵用 ImmGetVirtualKey 取回
 pub const VK_PROCESSKEY: u32 = 0xE5;
 pub const GCS_COMPSTR: u32 = 0x0008;
@@ -1096,11 +1099,15 @@ pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x0010;
 pub const SHGFI_ICON: u32 = 0x0100;
 pub const SHGFI_SYSICONINDEX: u32 = 0x4000;
 pub const SHGFI_PIDL: u32 = 0x0008;
+/// AssocQueryStringW：檔案類型登錄的圖示來源
+pub const ASSOCSTR_DEFAULTICON: i32 = 15;
 /// SHGetStockIconInfo：只要系統影像清單的索引
 pub const SHGSI_SYSICONINDEX: u32 = 0x4000;
 pub const SIID_DRIVEREMOVE: i32 = 7;
 pub const SIID_DRIVENET: i32 = 9;
 pub const SIID_DRIVECD: i32 = 11;
+pub const SIID_DESKTOPPC: i32 = 94;
+pub const SIID_DEVICECELLPHONE: i32 = 99;
 /// 搭配 SHGFI_ICON：圖示加上捷徑箭頭
 pub const SHGFI_LINKOVERLAY: u32 = 0x8000;
 pub const SHCNE_UPDATEDIR: i32 = 0x0000_1000;
@@ -1681,6 +1688,7 @@ extern "system" {
     pub fn GetClipboardData(format: u32) -> HANDLE;
     pub fn IsClipboardFormatAvailable(format: u32) -> BOOL;
     pub fn RegisterClipboardFormatW(name: *const u16) -> u32;
+    pub fn GetDoubleClickTime() -> u32;
     pub fn GetKeyState(vk: i32) -> i16;
     pub fn GetAsyncKeyState(vk: i32) -> i16;
     pub fn GetNextDlgTabItem(dlg: HWND, ctl: HWND, previous: BOOL) -> HWND;
@@ -1759,9 +1767,13 @@ extern "system" {
     pub fn SHGetFileInfoW(path: *const u16, attrs: u32, info: *mut SHFILEINFOW, size: u32, flags: u32) -> usize;
     pub fn SHGetKnownFolderPath(id: *const GUID, flags: u32, token: HANDLE, path: *mut *mut u16) -> HRESULT;
     pub fn SHCreateItemFromParsingName(path: *const u16, bc: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub fn SHCreateItemFromIDList(pidl: *const c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub fn SHGetIDListFromObject(obj: *mut c_void, pidl: *mut *mut c_void) -> HRESULT;
+    pub fn SHCreateShellItemArrayFromDataObject(data: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHParseDisplayName(name: *const u16, bc: *mut c_void, pidl: *mut *mut c_void, sfgao_in: u32, sfgao_out: *mut u32) -> HRESULT;
     pub fn IsUserAnAdmin() -> BOOL;
     pub fn SHBindToParent(pidl: *const c_void, riid: *const GUID, out: *mut *mut c_void, last: *mut *const c_void) -> HRESULT;
+    pub fn ILClone(pidl: *const c_void) -> *mut c_void;
     pub fn SHGetDesktopFolder(out: *mut *mut c_void) -> HRESULT;
     pub fn SHBindToObject(folder: *mut c_void, pidl: *const c_void, bc: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHChangeNotify(event: i32, flags: u32, item1: *const c_void, item2: *const c_void);
@@ -1770,6 +1782,11 @@ extern "system" {
     pub fn SHGetStockIconInfo(id: i32, flags: u32, info: *mut SHSTOCKICONINFO) -> HRESULT;
     pub fn SHCreateDataObject(folder: *const c_void, count: u32, items: *const *const c_void, inner: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn DragQueryFileW(drop: HANDLE, index: u32, buf: *mut u16, len: u32) -> u32;
+}
+
+#[cfg_attr(windows, link(name = "shlwapi", kind = "raw-dylib"))]
+extern "system" {
+    pub fn AssocQueryStringW(flags: u32, str: i32, assoc: *const u16, extra: *const u16, out: *mut u16, len: *mut u32) -> HRESULT;
 }
 
 #[cfg_attr(windows, link(name = "oleaut32", kind = "raw-dylib"))]
@@ -1790,6 +1807,8 @@ extern "system" {
     pub fn CoGetCallerTID(tid: *mut u32) -> HRESULT;
     pub fn CoCreateInstance(clsid: *const GUID, outer: *mut c_void, ctx: u32, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn OleInitialize(reserved: *mut c_void) -> HRESULT;
+    pub fn OleSetClipboard(data: *mut c_void) -> HRESULT;
+    pub fn OleGetClipboard(data: *mut *mut c_void) -> HRESULT;
     pub fn RegisterDragDrop(hwnd: HWND, target: *mut c_void) -> HRESULT;
     pub fn RevokeDragDrop(hwnd: HWND) -> HRESULT;
     pub fn ReleaseStgMedium(medium: *mut STGMEDIUM);
@@ -1845,6 +1864,9 @@ pub const CONNECT_PROMPT: u32 = 0x0000_0010;
 #[cfg_attr(windows, link(name = "mpr", kind = "raw-dylib"))]
 extern "system" {
     pub fn WNetAddConnection3W(owner: HWND, resource: *const NETRESOURCEW, password: *const u16, user: *const u16, flags: u32) -> u32;
+    /// Windows 的「連線網路磁碟機」「中斷網路磁碟機」視窗（使用者按取消回傳 -1）
+    pub fn WNetConnectionDialog(owner: HWND, kind: u32) -> u32;
+    pub fn WNetDisconnectDialog(owner: HWND, kind: u32) -> u32;
 }
 
 #[cfg_attr(windows, link(name = "advapi32", kind = "raw-dylib"))]

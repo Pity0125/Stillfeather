@@ -56,6 +56,7 @@ impl Drive {
             DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
             DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
             DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
+            DriveKind::Device => tr!("行動裝置", "Portable Device"),
         }
     }
 

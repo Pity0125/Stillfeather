@@ -15,6 +15,47 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.5",
+        items: &[
+            (
+                "快速預覽的按鍵可以改（設定 › 快速鍵，預設空白鍵）；快速連按兩下空白鍵回上一層。",
+                "Change the quick preview key in Settings › Shortcuts (Space by default); press Space twice quickly to go up a level.",
+            ),
+            (
+                "檔案清單上方那一排可以收起來：按它下緣中間的小箭頭。",
+                "Hide the row above the file list with the small arrow under it.",
+            ),
+            (
+                "設定 › 檔案瀏覽：選雙欄打開時第二欄開在哪裡，也可以讓側欄的磁碟不顯示容量。",
+                "Settings › Browsing: choose where the second pane opens, or hide the free space under sidebar drives.",
+            ),
+            (
+                "設定 › 起始畫面：開啟時可以固定開某幾個資料夾（像 Chrome 的起始畫面），或繼續上次的分頁。",
+                "Settings › On startup: always open a set of folders (like Chrome's startup pages), or pick up where you left off.",
+            ),
+            (
+                "側欄「磁碟」下面多了「網路」：和檔案總管一樣列出網路上的電腦和裝置，點兩下看分享的資料夾。",
+                "New “Network” under Drives in the sidebar: the computers and devices on your network, like File Explorer; open a computer to see its shared folders.",
+            ),
+            (
+                "手機接上電腦（USB 選「傳輸檔案」）後出現在側欄「磁碟」和「本機」頁，可以直接瀏覽、複製和刪除裡面的檔案。",
+                "Phones connected with USB (choose “File transfer”) now appear under Drives and on This PC, so you can browse, copy and delete their files.",
+            ),
+            (
+                "側欄的「本機」前面多了箭頭，可以把底下的磁碟和手機收起來。",
+                "This PC in the sidebar now has an arrow that tucks away the drives and phones under it.",
+            ),
+            (
+                "沒裝壓縮軟體時，壓縮檔改用自己的圖示，不再長得像資料夾。",
+                "Without an archive program, archives get their own icon instead of looking like folders.",
+            ),
+            (
+                "在其他程式（例如 LINE）的選檔視窗裡改的排序和檢視，下次打開還在。",
+                "Sorting and view changes made in another app's file dialog (LINE, for example) are now remembered.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.4",
         items: &[
             (
@@ -92,8 +133,8 @@ pub const RELEASES: &[Release] = &[
                 "Press Tab while renaming to go on to the next item; tap Space to keep the preview open.",
             ),
             (
-                "設定 › 檔案瀏覽 可以自訂起始資料夾。",
-                "Choose your own start folder in Settings › Browsing.",
+                "起始資料夾可以自訂（設定 › 起始畫面）。",
+                "Choose your own start folder (Settings › On startup).",
             ),
         ],
     },

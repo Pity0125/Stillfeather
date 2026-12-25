@@ -81,10 +81,16 @@ pub fn attributes(path: &str) -> Option<u32> {
 }
 
 pub fn is_dir(path: &str) -> bool {
+    if paths::is_device_path(path) {
+        return super::device::is_dir(path);
+    }
     attributes(path).is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
 pub fn is_file(path: &str) -> bool {
+    if paths::is_device_path(path) {
+        return super::device::is_file(path);
+    }
     attributes(path).is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY == 0)
 }
 
@@ -338,6 +344,12 @@ pub fn entry_of(path: &str) -> Option<Entry> {
 }
 
 pub fn read_dir(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_on_top: bool, cancel: &AtomicBool) -> Result<Listing, FsError> {
+    if path == paths::NETWORK_PAGE {
+        return super::network::list(sort_col, desc, folders_on_top, cancel);
+    }
+    if paths::is_device_path(path) {
+        return super::device::list(path, show_hidden, sort_col, desc, folders_on_top, cancel);
+    }
     require_dir(path, false)?;
     list_dir(path, show_hidden, sort_col, desc, folders_on_top, cancel)
 }
@@ -345,6 +357,15 @@ pub fn read_dir(path: &str, show_hidden: bool, sort_col: usize, desc: bool, fold
 /// 同 [`read_dir`]，但 `path` 其實是檔案時回傳 `Ok(None)`，讓呼叫端改開它所在的資料夾並選取它。
 /// 給還不知道是檔案還是資料夾的網路位置用：只碰一次那個位置就同時知道是哪一種，離線時也只等一次逾時。
 pub fn read_dir_or_file(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_on_top: bool, cancel: &AtomicBool) -> Result<Option<Listing>, FsError> {
+    if path == paths::NETWORK_PAGE {
+        return super::network::list(sort_col, desc, folders_on_top, cancel).map(Some);
+    }
+    if paths::is_device_path(path) {
+        return match super::device::list(path, show_hidden, sort_col, desc, folders_on_top, cancel) {
+            Err(FsError::Message(_)) if super::device::is_file(path) => Ok(None),
+            r => r.map(Some),
+        };
+    }
     let attrs = attributes(path);
     if attrs.is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY == 0) {
         return Ok(None);
@@ -701,6 +722,18 @@ pub struct FolderListing {
 
 /// 樹狀側欄展開時才讀取子資料夾，每次最多 2,000 個。
 pub fn child_folders(path: &str, show_hidden: bool, cancel: &AtomicBool) -> Result<FolderListing, FsError> {
+    if paths::is_device_path(path) {
+        return super::device::child_folders(path, show_hidden, cancel);
+    }
+    if path == paths::NETWORK_PAGE {
+        return super::network::computers(cancel);
+    }
+    // 側欄展開一台電腦（`\\nas`）：它分享的資料夾
+    if let Some(server) = paths::unc_server(path) {
+        let shares = list_shares(server, show_hidden, sorting::COL_NAME, false, true)?.entries;
+        let folders = shares.into_iter().take(TREE_MAX_CHILDREN).map(|e| ChildFolder { path: e.full_path(), name: e.name, is_link: false }).collect();
+        return Ok(FolderListing { folders, truncated: false });
+    }
     require_dir(path, false)?;
     let mut folders = Vec::new();
     let mut truncated = false;
@@ -746,6 +779,15 @@ pub struct MenuFolders {
 /// 麵包屑的子資料夾選單：`path` 底下的資料夾（不含檔案）。隱藏項目依清單的顯示設定，
 /// 順序與清單相同（`sort_col`、`desc` 是分頁目前的排序）。在背景執行緒呼叫。
 pub fn menu_folders(path: &str, show_hidden: bool, sort_col: usize, desc: bool, cancel: &AtomicBool) -> Result<MenuFolders, FsError> {
+    if paths::is_device_path(path) {
+        return super::device::menu_folders(path, show_hidden, sort_col, desc, cancel);
+    }
+    // 麵包屑的「網路」那一段：列出找到的電腦
+    if path == paths::NETWORK_PAGE {
+        let folders = super::network::computers(cancel)?.folders.into_iter().take(MENU_MAX_FOLDERS);
+        let entries = folders.map(|f| Entry { name: f.name, dir: Arc::from("\\\\"), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None });
+        return Ok(MenuFolders { folders: entries.collect(), truncated: false });
+    }
     // 麵包屑的電腦那一段（`\\nas`）：列出它分享的資料夾
     if let Some(server) = paths::unc_server(path) {
         let mut folders = list_shares(server, show_hidden, sort_col, desc, true)?.entries;

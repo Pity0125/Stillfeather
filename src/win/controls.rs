@@ -26,6 +26,8 @@ pub enum Kind {
     Menu(char),
     /// 勾選方塊：字形 + 文字。
     Toggle,
+    /// 單選項目：圓圈 + 文字（同一組只有一個是選取的，由父視窗負責）。
+    Radio,
     /// 分段選項：選取時以淡重點色底與重點色框顯示。
     Segment,
     /// 側邊導覽的項目（設定視窗的分類）：圖示字形＋靠左的文字，選取時以側欄的選取膠囊顯示。
@@ -117,7 +119,7 @@ pub fn create(parent: HWND, id: u16, kind: Kind, text: &str, surface: Surface, f
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(data) as isize);
         // 螢幕閱讀器：系統只把這個類別當成一般的窗格，補上角色（名稱就是視窗文字）
         match kind {
-            Kind::Toggle | Kind::Segment | Kind::Nav(_) | Kind::Swatch => {
+            Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch => {
                 access::set_role(hwnd, if kind == Kind::Toggle { access::ROLE_CHECKBUTTON } else { access::ROLE_RADIOBUTTON });
                 access::set_check_state(hwnd, false, false);
             }
@@ -147,9 +149,9 @@ pub fn set_edge_glyph(hwnd: HWND, glyph: char) {
     }
 }
 
-/// 有勾選狀態的按鈕（核取方塊、分段選項）
+/// 有勾選狀態的按鈕（核取方塊、單選項目、分段選項）
 fn checkable(d: &Data) -> bool {
-    matches!(d.kind, Kind::Toggle | Kind::Segment | Kind::Nav(_) | Kind::Swatch)
+    matches!(d.kind, Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch)
 }
 
 /// 主題選項要畫的顏色：底色、側欄、卡片、重點色（見 `theme::preset_swatch`）
@@ -411,7 +413,8 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
             Kind::Edge(g) => {
                 let fill = hover_on(base);
                 if fill != base {
-                    theme::round_rect(dc, &inner, inner.width(), Some(fill), None);
+                    // 直的（側欄）和橫的（功能列）都是膠囊
+                    theme::round_rect(dc, &inner, inner.width().min(inner.height()), Some(fill), None);
                 }
                 let ink = anim::mix(theme::blend(normal_ink, base, 0.55), normal_ink, h);
                 theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon_small, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -499,6 +502,29 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                 let tr = RECT { left: gr.right + t.s(4), top: rect.top, right: rect.right - t.s(4), bottom: rect.bottom };
                 theme::draw_text(dc, &text, &tr, font_ui, normal_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
+            Kind::Radio => {
+                let hover_fill = hover_on(base);
+                if hover_fill != base {
+                    theme::round_rect(dc, &inner, pill, Some(hover_fill), None);
+                }
+                // 圓圈和勾選方塊放在同一個位置，文字對齊
+                let box_w = t.s(24);
+                let d_out = t.s(17);
+                let cx = rect.left + t.s(6) + (box_w - d_out) / 2;
+                let cy = rect.top + (rect.height() - d_out) / 2;
+                let ring = RECT::new(cx, cy, d_out, d_out);
+                let on = if enabled { p.accent } else { normal_ink };
+                let off = theme::blend(normal_ink, base, 0.6);
+                // 沒選：細圓框；選取：重點色實心圓中間一個白點（跟著動畫淡入）
+                theme::circle(dc, &ring, Some(anim::mix(base, on, ck)), Some(anim::mix(off, on, ck)));
+                if ck > 0.0 {
+                    let d_in = t.s(7);
+                    let dot = RECT::new(cx + (d_out - d_in) / 2, cy + (d_out - d_in) / 2, d_in, d_in);
+                    theme::circle(dc, &dot, Some(anim::mix(on, base, ck)), None);
+                }
+                let tr = RECT { left: rect.left + t.s(6) + box_w + t.s(4), top: rect.top, right: rect.right - t.s(4), bottom: rect.bottom };
+                theme::draw_text(dc, &text, &tr, font_ui, normal_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
             Kind::Swatch => {
                 // 外框：選取時是重點色粗框，懸停時加深
                 let [bg, side, card, accent] = d.swatch;
@@ -555,7 +581,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         if focused {
             match d.kind {
                 Kind::Icon(_) | Kind::Round(_) => theme::circle(dc, &inner, None, Some(p.accent)),
-                Kind::Edge(_) => theme::round_rect(dc, &inner, inner.width(), None, Some(p.accent)),
+                Kind::Edge(_) => theme::round_rect(dc, &inner, inner.width().min(inner.height()), None, Some(p.accent)),
                 Kind::Nav(_) => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
                 Kind::Swatch => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
                 _ => theme::round_rect(dc, &inner, pill, None, Some(p.accent)),

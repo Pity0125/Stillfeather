@@ -760,7 +760,17 @@ pub fn show_properties(owner: HWND, path: &str) {
     info.lpVerb = verb.as_ptr();
     info.lpFile = file.as_ptr();
     info.nShow = SW_SHOW;
+    // 手機和網路上的項目沒有路徑，用 PIDL
+    let pidl = feather_core::paths::is_device_path(path).then(|| unsafe { super::device::pidl(path) }).flatten().or_else(|| unsafe { super::network::pidl(path) });
+    if let Some(p) = pidl {
+        info.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_IDLIST;
+        info.lpIDList = p;
+        info.lpFile = std::ptr::null();
+    }
     unsafe {
         ShellExecuteExW(&mut info);
+        if let Some(p) = pidl {
+            CoTaskMemFree(p);
+        }
     }
 }

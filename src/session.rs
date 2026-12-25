@@ -53,7 +53,7 @@ impl Session {
     /// 整理成可以直接還原的樣子：去掉不是完整路徑的、超過上限的；左欄空了就把右欄移過去；選取與作用中的欄落在範圍內。
     pub fn sanitize(mut self) -> Session {
         for side in [&mut self.left, &mut self.right] {
-            side.tabs.retain(|p| !p.trim().is_empty() && (paths::is_fully_qualified(p) || p == paths::DRIVES_PAGE));
+            side.tabs.retain(|p| !p.trim().is_empty() && (paths::is_fully_qualified(p) || paths::unc_server(p).is_some() || p == paths::DRIVES_PAGE || p == paths::NETWORK_PAGE));
             side.tabs.truncate(MAX_TABS);
             side.selected = side.selected.min(side.tabs.len().saturating_sub(1));
         }
@@ -174,6 +174,9 @@ mod tests {
         // 「本機」頁的分頁留著
         let s = Session { dual: false, active: 0, left: side(&[paths::DRIVES_PAGE], 0), right: SideTabs::default() }.sanitize();
         assert_eq!(s.left, side(&[paths::DRIVES_PAGE], 0));
+        // 「網路」頁和一台電腦的共用資料夾清單也還原
+        let s = Session { dual: false, active: 0, left: side(&[paths::NETWORK_PAGE, r"\\nas"], 1), right: SideTabs::default() }.sanitize();
+        assert_eq!(s.left, side(&[paths::NETWORK_PAGE, r"\\nas"], 1));
         // 左欄空了：右欄移到左欄、回到單欄
         let s = Session { dual: true, active: 1, left: side(&[], 0), right: side(&[r"C:\r1", r"C:\r2"], 1) }.sanitize();
         assert_eq!(s.left, side(&[r"C:\r1", r"C:\r2"], 1));

@@ -18,10 +18,12 @@ use super::anim;
 use super::crashlog::{crumb, mark};
 use super::app::{self, WorkerMsg};
 use super::fs::{self, FsError};
+use super::icons::{archive_icon, own_archive_icon};
 use super::popup::work_area;
 use super::sys::*;
 use super::theme::{self, Buffered};
 use super::util::*;
+use feather_core::keymap::Combo;
 use feather_core::lru::ByteLru;
 use feather_core::office::{self, Block, Document, Format, Office, Table, Workbook};
 use feather_core::paths;
@@ -85,8 +87,10 @@ pub enum Mode {
 pub struct Opts {
     pub images: bool,
     pub pdf: bool,
-    /// 「按空白鍵預覽」：懸停的預覽是按住空白鍵才出現的
+    /// 「按鍵預覽」：懸停的預覽是按住預覽鍵才出現的
     pub space: bool,
+    /// 快速預覽的快速鍵（沒有設定時是 None）
+    pub key: Option<Combo>,
 }
 
 /// 背景載入的結果
@@ -168,7 +172,7 @@ impl State {
             popup: 0,
             target: None,
             pending: None,
-            opts: Opts { images: true, pdf: true, space: false },
+            opts: Opts { images: true, pdf: true, space: false, key: None },
             area: RECT::default(),
             generation: 0,
             cancel: None,
@@ -239,9 +243,9 @@ pub fn target(state: &State) -> Option<&Target> {
     state.target.as_ref()
 }
 
-/// 空白鍵實際上是否還按著。
-pub fn space_held() -> bool {
-    unsafe { GetAsyncKeyState(VK_SPACE as i32) < 0 }
+/// 預覽鍵實際上是否還按著。
+pub fn key_held(vk: u32) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) < 0 }
 }
 
 /// 開啟（或換成另一個項目、換成另一種開法）。`area` 是 Stillfeather 視窗的螢幕範圍，置中時顯示在其中；
@@ -458,7 +462,7 @@ pub fn on_result(state: &mut State, generation: u64, path: &str, result: Result<
     set_content(state, content);
     if matches!(state.content, Content::Message(_)) {
         mark("預覽：取得圖示");
-        state.icon = file_icon(path);
+        state.icon = file_icon(path, state.target.as_ref().is_some_and(|t| t.is_dir));
     }
     if visible {
         place(state);
@@ -813,15 +817,19 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
         Content::Sheet { .. } => Some(tr!("滾輪捲動（按住 Shift 左右）", "Scroll with the mouse wheel (hold Shift for left/right)")),
         _ => None,
     };
+    // 預覽鍵照目前的快速鍵寫（沒有設快速鍵時不提）；`k` 放在句子裡（中文和英數之間空一格）
+    let k = state.opts.key.map(|c| c.inline_label()).unwrap_or_default();
+    let close = state.opts.key.map_or_else(|| "Esc".to_string(), |c| trf!("{}或 Esc", "{} or Esc", c.inline_label().trim_start()));
     let hint = match (state.mode, scroll_hint) {
-        (Mode::Hover, _) if state.opts.space => tr!("放開空白鍵關閉 · 按住時移到別的項目就換", "Release Space to close · move to another item while holding to switch").to_string(),
-        (Mode::Hover, _) => tr!("移開滑鼠就關閉 · 按住空白鍵放大，輕點留著", "Move the mouse away to close · hold Space to enlarge, tap to keep open").to_string(),
-        (Mode::Hold, Some(h)) => trf!("放開空白鍵關閉 · 按住時 ↑↓ 換項目 · {h}", "Release Space to close · ↑↓ to switch items while holding · {h}"),
-        (Mode::Hold, None) => tr!("放開空白鍵關閉 · 按住時 ↑↓ 換項目", "Release Space to close · ↑↓ to switch items while holding").to_string(),
-        (Mode::Pinned, Some(h)) if target.restore => trf!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · {h}", "Space or Esc to close · ↑↓ to switch items · {h}"),
-        (Mode::Pinned, None) if target.restore => tr!("空白鍵或 Esc 關閉 · ↑↓ 換項目", "Space or Esc to close · ↑↓ to switch items").to_string(),
-        (Mode::Pinned, Some(h)) => trf!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · {h} · Enter 開啟", "Space or Esc to close · ↑↓ to switch items · {h} · Enter to open"),
-        (Mode::Pinned, None) => tr!("空白鍵或 Esc 關閉 · ↑↓ 換項目 · Enter 開啟", "Space or Esc to close · ↑↓ to switch items · Enter to open").to_string(),
+        (Mode::Hover, _) if state.opts.key.is_none() => tr!("移開滑鼠就關閉", "Move the mouse away to close").to_string(),
+        (Mode::Hover, _) if state.opts.space => trf!("放開{k}關閉 · 按住時移到別的項目就換", "Release {k} to close · move to another item while holding to switch"),
+        (Mode::Hover, _) => trf!("移開滑鼠就關閉 · 按住{k}放大，輕點留著", "Move the mouse away to close · hold {k} to enlarge, tap to keep open"),
+        (Mode::Hold, Some(h)) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目 · {h}", "Release {k} to close · ↑↓ to switch items while holding · {h}"),
+        (Mode::Hold, None) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目", "Release {k} to close · ↑↓ to switch items while holding"),
+        (Mode::Pinned, Some(h)) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目 · {h}", "{close} to close · ↑↓ to switch items · {h}"),
+        (Mode::Pinned, None) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目", "{close} to close · ↑↓ to switch items"),
+        (Mode::Pinned, Some(h)) => trf!("{close} 關閉 · ↑↓ 換項目 · {h} · Enter 開啟", "{close} to close · ↑↓ to switch items · {h} · Enter to open"),
+        (Mode::Pinned, None) => trf!("{close} 關閉 · ↑↓ 換項目 · Enter 開啟", "{close} to close · ↑↓ to switch items · Enter to open"),
     };
     // 說明靠右（最多占一半多一點），操作提示在左邊剩下的空間，兩者不重疊
     let cap_w = if caption.is_empty() { 0 } else { (theme::text_width(dc, &caption, f.small) + s(2)).min(foot.width() * 55 / 100) };
@@ -1011,9 +1019,12 @@ fn make_bitmap(img: &Image, bg: COLORREF) -> HBITMAP {
     }
 }
 
-/// 資訊卡用的 48 像素系統圖示。
-fn file_icon(path: &str) -> HICON {
+/// 資訊卡用的 48 像素圖示：系統的，壓縮檔則和清單一樣（見 [`own_archive_icon`]）。
+fn file_icon(path: &str, is_dir: bool) -> HICON {
     unsafe {
+        if !is_dir && own_archive_icon(&paths::extension_lower(path)) {
+            return archive_icon(app::theme().s(48));
+        }
         let w = wide(path);
         let mut info: SHFILEINFOW = std::mem::zeroed();
         if SHGetFileInfoW(w.as_ptr(), 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX) == 0 {
@@ -1510,6 +1521,10 @@ fn cache_cost(loaded: &Loaded) -> Option<usize> {
 
 fn load(target: &Target, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     let path = target.path.as_str();
+    // 手機裡的內容不在背景讀（不是檔案系統的路徑，而且手機可能很慢）
+    if paths::is_device_path(path) {
+        return msg(if target.is_dir { tr!("手機裡的資料夾。按 Enter 開啟。", "A folder on the device. Press Enter to open it.") } else { tr!("手機裡的檔案不在這裡預覽。按 Enter 開啟（會先複製到電腦）。", "Files on a device aren't previewed here. Press Enter to open it (it's copied to this PC first).") });
+    }
     mark("背景：讀取屬性");
     let Some((attrs, size, modified)) = fs::attributes_size_modified(path) else {
         return Err(FsError::msg(trf!("無法讀取：{}", "Couldn't read: {}", last_error_text())));
@@ -1551,7 +1566,7 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
     let target = Target { path: path.to_string(), name: paths::file_name(path).to_string(), is_dir: false, meta: String::new(), restore: false };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
-    let result = load(&target, edge, Opts { images: true, pdf: true, space: false }, &cancel);
+    let result = load(&target, edge, Opts { images: true, pdf: true, space: false, key: None }, &cancel);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let what = match result {
         Ok(Loaded::Image(img)) => trf!("影像 {}×{}（{}）", "Image {}×{} ({})", img.width, img.height, img.caption),

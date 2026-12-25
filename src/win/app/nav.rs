@@ -19,12 +19,17 @@ impl App {
     pub(super) fn address_enter(&mut self, input: &str) {
         // `~` 是使用者資料夾
         let expanded = feather_core::recentdirs::expand_home(input.trim(), &fs::profile_dir());
+        let expanded = paths::device_alias(&expanded).unwrap_or(expanded);
         let text = expanded.as_str();
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
         let here_dir = (!here.is_empty() && paths::is_fully_qualified(&here) && paths::unc_server(&here).is_none()).then(|| here.clone());
         if self.wants_drives_page(text, &here) {
             self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, vec![]);
+            return;
+        }
+        if self.wants_network_page(text, &here) {
+            self.navigate(id, paths::NETWORK_PAGE, NavKind::Normal, vec![]);
             return;
         }
         if runline::is_shell_location(text) {
@@ -37,6 +42,7 @@ impl App {
         }
         // 網路上的位置不在這裡檢查是不是資料夾（離線時要等 SMB 逾時、視窗凍住），交給背景讀取時再判斷（見 navigate_or_reveal）
         match full_path_in(text, Some(&here)) {
+            Ok(full) if paths::is_device_path(&full) => self.navigate_or_reveal(id, &full, NavKind::Normal),
             Ok(full) if runline::is_runnable(&full) && (!fs::on_local_drive(&full) || fs::is_file(&full)) => {
                 let dir = paths::parent(&full);
                 self.run_program(&full, "", dir);
@@ -70,11 +76,16 @@ impl App {
     /// 指令列（程式＋參數）選取程式本身；磁碟根目錄直接開啟。
     pub(super) fn address_reveal(&mut self, input: &str) {
         let expanded = feather_core::recentdirs::expand_home(input.trim(), &fs::profile_dir());
+        let expanded = paths::device_alias(&expanded).unwrap_or(expanded);
         let text = expanded.as_str();
         let id = self.active_tab_id();
         let here = self.active_tab().map(|t| t.path.clone()).unwrap_or_default();
         if self.wants_drives_page(text, &here) {
             self.navigate(id, paths::DRIVES_PAGE, NavKind::Normal, vec![]);
+            return;
+        }
+        if self.wants_network_page(text, &here) {
+            self.navigate(id, paths::NETWORK_PAGE, NavKind::Normal, vec![]);
             return;
         }
         if runline::is_shell_location(text) {
@@ -160,6 +171,11 @@ impl App {
             self.show_drives(tab_id, kind, select);
             return;
         }
+        // 網路上電腦以外的裝置不是資料夾：交給 Windows 開，分頁留在原處
+        if paths::is_network_device(input) {
+            self.open_network_device(input);
+            return;
+        }
         let show_hidden = self.show_hidden;
         let path = match full_path(input) {
             // 只有電腦名稱（`\\nas`、`//nas\`）：統一寫成 `\\nas`，麵包屑、上一頁才對得上
@@ -188,7 +204,7 @@ impl App {
         if tab.path.is_empty() {
             tab.requested = path.clone();
         }
-        tab.status = tr!("正在讀取資料夾…", "Reading folder…").into();
+        tab.status = if path == paths::NETWORK_PAGE { tr!("正在尋找網路上的電腦和裝置…", "Looking for computers and devices…") } else { tr!("正在讀取資料夾…", "Reading folder…") }.into();
         // 換到另一個資料夾：用那個資料夾記住的排序；重新讀取同一個資料夾時保持分頁目前的排序
         let same = !tab.path.is_empty() && paths::same_path(&tab.path, &path);
         let (sort_col, desc) = tab.preset_sort.take().unwrap_or_else(|| if same { tab.folder_sort() } else { remembered });
@@ -227,7 +243,10 @@ impl App {
             };
             // 讀不到時順便確認資料夾還在不在（同自動重新整理）：網路位置斷線時這要等很久，不能在介面執行緒上做
             let gone_to = match &result {
-                Err(FsError::Message(_)) if paths::unc_server(&p).is_none() && !fs::is_dir(&p) => feather_core::watch::nearest_existing(&p, fs::is_dir),
+                Err(FsError::Message(_)) if paths::is_device_path(&p) => {
+                    (!crate::win::device::is_dir(&p)).then(|| feather_core::watch::nearest_existing(&p, crate::win::device::is_dir).unwrap_or_else(|| paths::DRIVES_PAGE.into()))
+                }
+                Err(FsError::Message(_)) if !paths::is_virtual_list(&p) && !fs::is_dir(&p) => feather_core::watch::nearest_existing(&p, fs::is_dir),
                 _ => None,
             };
             post(WorkerMsg::Dir { tab: tab_id, generation, path: p, kind, result, gone_to });
@@ -338,7 +357,9 @@ impl App {
                 }
                 if folder_changed {
                     tab.media = feather_core::thumbs::media_folder(&tab.entries);
-                    suggest::record_visit(&tab.path);
+                    if tab.path != paths::NETWORK_PAGE {
+                        suggest::record_visit(&tab.path);
+                    }
                 }
                 tab.refilter();
                 tab.resummarize();
@@ -346,7 +367,10 @@ impl App {
                 tab.view = ViewState::default();
                 tab.status = folder_status(tab.entries.len(), listing.skipped);
                 tab.skipped = listing.skipped;
-                if !folder_changed {
+                if tab.path == paths::NETWORK_PAGE {
+                    // 側欄「網路」下面的電腦跟著這次找到的
+                    tree_sync = Some(network::computer_names(&tab.entries));
+                } else if !folder_changed {
                     tree_sync = Some(tab.entries.iter().filter(|e| e.is_dir).map(|e| (e.name.clone(), e.is_link)).collect());
                 }
             }
@@ -383,7 +407,7 @@ impl App {
             }
         }
         if tab_id == self.active_tab_id() {
-            set_window_text(self.address, &self.tabs[&tab_id].path.clone());
+            set_window_text(self.address, &paths::friendly(&self.tabs[&tab_id].path));
         }
         if let Some(folders) = tree_sync {
             let path = self.tabs[&tab_id].path.clone();
@@ -402,6 +426,10 @@ impl App {
             }
         }
         self.finish_incoming_tab(tab_id, loaded_ok);
+        // 網路上的裝置陸續才找得到：接下來幾秒再讀幾次
+        if loaded_ok && self.tabs.get(&tab_id).is_some_and(|t| t.path == paths::NETWORK_PAGE) {
+            self.start_network_discovery();
+        }
         if let Some((path, target)) = gone {
             self.folder_gone(tab_id, &path, &target);
         }
@@ -465,7 +493,7 @@ impl App {
             .map(|((path, _), label)| {
                 let ambiguous = entries.iter().zip(&labels).any(|((other, _), l)| l == label && !paths::same_path(other, path));
                 match paths::parent(path).filter(|_| ambiguous) {
-                    Some(parent) => format!("{label}\t{parent}"),
+                    Some(parent) => format!("{label}\t{}", paths::friendly(&parent)),
                     None => label.clone(),
                 }
             })
@@ -507,9 +535,9 @@ impl App {
         }
     }
 
-    /// `path` 是磁碟根目錄時，「上一層」到「本機」頁（選擇器沒有這一頁）
+    /// `path` 是磁碟根目錄或手機等裝置本身時，「上一層」到「本機」頁（選擇器沒有這一頁）
     pub(super) fn up_to_drives(&self, path: &str) -> bool {
-        paths::is_drive_root(path) && !self.picker_mode()
+        (paths::is_drive_root(path) || paths::is_device_root(path)) && !self.picker_mode()
     }
 
     /// 重新整理：回到目前資料夾清單，保留選取。
@@ -525,6 +553,7 @@ impl App {
             return;
         }
         if tab.drives {
+            self.scan_devices();
             self.refresh_drives();
             self.refresh_drive_space(true);
             self.drives_changed();

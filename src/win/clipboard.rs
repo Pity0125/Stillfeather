@@ -113,6 +113,48 @@ pub fn cut_files(owner: HWND) -> Vec<String> {
     }
 }
 
+/// 手機上的項目沒有檔案路徑：放殼層的資料物件（檔案總管也貼得上）
+pub fn set_shell_items(owner: HWND, paths: &[String], cut: bool) -> Result<(), String> {
+    let failed = || tr!("無法把手機上的項目放到剪貼簿。", "Couldn't put the items from the device on the clipboard.").to_string();
+    let data = super::dragdrop::data_object(owner, paths).ok_or_else(failed)?;
+    unsafe {
+        super::dragdrop::set_dword(data, drop_effect_format(), if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY });
+        let hr = OleSetClipboard(data);
+        super::shellmenu::release(data);
+        if hr < 0 {
+            return Err(failed());
+        }
+    }
+    Ok(())
+}
+
+fn shell_items_format() -> u32 {
+    let name = wide("Shell IDList Array");
+    unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+}
+
+/// 剪貼簿裡沒有檔案路徑、但有殼層項目（在手機等虛擬資料夾裡複製的）
+pub fn has_shell_items() -> bool {
+    !has_files() && unsafe { IsClipboardFormatAvailable(shell_items_format()) } != 0
+}
+
+/// 剪貼簿裡的殼層項目（PIDL）和是不是「剪下」
+pub fn shell_items() -> Option<(Vec<Vec<u8>>, bool)> {
+    if !has_shell_items() {
+        return None;
+    }
+    unsafe {
+        let mut data: *mut c_void = std::ptr::null_mut();
+        if OleGetClipboard(&mut data) < 0 || data.is_null() {
+            return None;
+        }
+        let items = super::device::items_from_data(data);
+        let moving = super::dragdrop::get_dword(data, drop_effect_format()).is_some_and(|e| e & DROPEFFECT_MOVE != 0);
+        super::shellmenu::release(data);
+        (!items.is_empty()).then_some((items, moving))
+    }
+}
+
 pub fn has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP) != 0 }
 }

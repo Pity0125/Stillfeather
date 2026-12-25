@@ -33,6 +33,11 @@ const MEDIA: &[&str] = &[
 ];
 const ARCHIVE: &[&str] = &["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "cab", "lz", "lzma"];
 
+/// 壓縮檔與光碟映像的副檔名（小寫、不含點），就是「壓縮檔」分類裡的那些
+pub fn is_archive_ext(ext: &str) -> bool {
+    ARCHIVE.contains(&ext)
+}
+
 impl Category {
     pub fn label(self) -> &'static str {
         match self {

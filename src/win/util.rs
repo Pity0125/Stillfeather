@@ -363,6 +363,14 @@ pub fn full_path_in(input: &str, base: Option<&str>) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err(tr!("路徑為空白。", "The path is blank.").into());
     }
+    // 「網路」頁和網路上的裝置是記號，不是路徑
+    if trimmed == feather_core::paths::NETWORK_PAGE || feather_core::paths::is_network_device(trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    // 手機等裝置的路徑不是 Windows 的路徑：不展開環境變數、不交給 GetFullPathNameW
+    if feather_core::paths::is_device_path(trimmed) {
+        return Ok(feather_core::paths::normalize_device(trimmed));
+    }
     // 只輸入「C:」時前往磁碟根目錄，而不是該磁碟的目前工作目錄。
     let drive_only;
     let trimmed = if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' && trimmed.as_bytes()[0].is_ascii_alphabetic() {
@@ -390,6 +398,9 @@ pub fn full_path_in(input: &str, base: Option<&str>) -> Result<String, String> {
         Some(joined) => joined,
         None => expanded,
     };
+    if feather_core::paths::is_device_path(&expanded) {
+        return Ok(feather_core::paths::normalize_device(&expanded));
+    }
     unsafe {
         let w = wide(&expanded);
         let n = GetFullPathNameW(w.as_ptr(), 0, std::ptr::null_mut(), std::ptr::null_mut());

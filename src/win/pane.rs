@@ -5,6 +5,9 @@ use super::shellmenu::{self, Cmd, Part, Pick};
 
 /// 選取項目的 Windows 右鍵選單中，Stillfeather 已經有同樣命令的項目（藏起來，避免重複）。
 pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "powershell"];
+/// 「網路」上的電腦和裝置的 Windows 右鍵選單中不需要的項目：開啟由 Stillfeather 處理，檔案的動作用不上；
+/// 「內容」留 Windows 自己的。
+pub(super) const NETWORK_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "copyaspath", "powershell", "pintohome"];
 /// 資料夾空白處的 Windows 右鍵選單中，Stillfeather 已經有的項目。
 pub(super) const BACKGROUND_HIDDEN_VERBS: &[&str] = &["paste", "properties", "refresh", "powershell"];
 use super::app::{self, id, App, NavKind, TIMER_SELECTION, WM_APP_RENAME, WM_APP_SELECTION};
@@ -15,6 +18,7 @@ use super::util::*;
 use feather_core::entry::Entry;
 use feather_core::folderviews;
 use feather_core::format::format_size;
+use feather_core::keymap;
 use feather_core::paths;
 use feather_core::sorting;
 use feather_core::recyclebin;
@@ -47,31 +51,43 @@ fn location_text(tab: &app::Tab, e: &Entry) -> String {
     }
 }
 
-/// 清單空著時在中間顯示的說明，與要不要附上「清除篩選」按鈕。讀取中、搜尋中、還沒讀取的還原分頁不顯示
+/// 清單空著時說明下面的按鈕
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum EmptyButton {
+    ClearFilters,
+    /// 「網路」頁什麼都沒找到：開 Windows 的進階共用設定（網路探索）
+    Sharing,
+}
+
+/// 清單空著時在中間顯示的說明，與下面要不要附上按鈕。讀取中、搜尋中、還沒讀取的還原分頁不顯示
 /// （狀態列已經說明）。
-fn empty_message(tab: &app::Tab) -> Option<(String, bool)> {
+fn empty_message(tab: &app::Tab) -> Option<(String, Option<EmptyButton>)> {
     if tab.row_count() > 0 || tab.loading || tab.searching || tab.restored || (tab.path.is_empty() && !tab.search_mode) {
         return None;
     }
     // 讀不到（存取被拒、離線…）或取消了：原因直接寫在清單上
     if tab.status.starts_with(tr!("無法", "Couldn't")) || tab.status.starts_with(tr!("已取消", "Cancelled")) {
-        return Some((tab.status.clone(), false));
+        return Some((tab.status.clone(), None));
     }
     if (tab.has_chip_conditions() || tab.live.is_some()) && (tab.search_mode || !tab.entries.is_empty()) {
-        return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", tab.condition_text()), true));
+        return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", tab.condition_text()), Some(EmptyButton::ClearFilters)));
     }
     if tab.recent {
-        return Some((tab.status.clone(), false));
+        return Some((tab.status.clone(), None));
     }
     if tab.search_mode {
         let q = tab.query.trim();
-        return Some((if q.is_empty() { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trf!("找不到符合「{}」的項目", "Nothing matches “{}”", q) }, false));
+        return Some((if q.is_empty() { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trf!("找不到符合「{}」的項目", "Nothing matches “{}”", q) }, None));
     }
     if tab.entries.is_empty() {
-        return Some((tr!("這個資料夾是空的", "This folder is empty").to_string(), false));
+        if tab.path == paths::NETWORK_PAGE {
+            let text = tr!("沒有找到網路上的電腦或裝置。\n請確認 Windows 的「網路探索」已經開啟。", "No computers or devices were found on your network.\nMake sure network discovery is turned on in Windows.");
+            return Some((text.to_string(), Some(EmptyButton::Sharing)));
+        }
+        return Some((tr!("這個資料夾是空的", "This folder is empty").to_string(), None));
     }
     // 選擇器的檔案類型藏起了全部的檔案
-    Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type").to_string(), false))
+    Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type").to_string(), None))
 }
 
 /// 重新讀取前後認得同一列的鍵（小寫）：一般是完整路徑；資源回收筒的路徑帶著每次讀取都可能改變的編號，
@@ -829,7 +845,16 @@ impl App {
             0
         };
         // 資源回收筒沒有備註，其他欄照原樣（原始位置、刪除日期是它的重點）
-        let hidden: &[usize] = if tab.is_some_and(|t| t.recycle.is_some()) { &[sorting::COL_NOTE] } else { &self.settings.hidden_columns };
+        // 「網路」上的電腦和裝置沒有大小、日期和備註
+        let network: Vec<usize>;
+        let hidden: &[usize] = if tab.is_some_and(|t| t.recycle.is_some()) {
+            &[sorting::COL_NOTE]
+        } else if tab.is_some_and(|t| t.path == paths::NETWORK_PAGE && !t.search_mode) {
+            network = self.settings.hidden_columns.iter().copied().chain([sorting::COL_SIZE, sorting::COL_MODIFIED, sorting::COL_NOTE]).collect();
+            &network
+        } else {
+            &self.settings.hidden_columns
+        };
         let mut widths = column_widths(avail, search, media, hidden, size_min, |v| self.s(v), |v| self.theme.st(v));
         let user = self.user_name_width();
         if user > 0 {
@@ -1051,6 +1076,10 @@ impl App {
             self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it."));
             return;
         }
+        if self.active_in_network() {
+            self.show_footer(tr!("電腦和裝置的名稱要在那台裝置上修改。", "Rename a computer or device on the device itself."));
+            return;
+        }
         // 選了多個：批次重新命名（尋找取代、加編號）
         if sel.len() > 1 {
             self.batch_rename(side, sel);
@@ -1150,6 +1179,21 @@ impl App {
         };
         let Some(dir) = paths::parent(old) else { return };
         let target = paths::join(&dir, &new_name);
+        // 手機上的項目用殼層改名；不記復原（手機不一定能改回來）
+        if paths::is_device_path(old) {
+            match super::device::rename(old, &new_name) {
+                Ok(()) => {
+                    if self.tabs.get(&tab).is_some_and(|t| !t.search_mode && paths::same_path(&t.path, &dir)) {
+                        self.navigate(tab, &dir, NavKind::NoHistory, vec![target]);
+                    }
+                    if let Some(next) = next {
+                        self.edit_row(tab, &next, None);
+                    }
+                }
+                Err(e) => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}")),
+            }
+            return;
+        }
         // 還在算它的大小（裡面的資料夾開著）時 Windows 會拒絕改名：先停下來
         self.sizes_stop(&[old]);
         match super::fileops::rename(old, &target) {
@@ -1257,7 +1301,7 @@ impl App {
                             // 資料夾大小（選項打開時的詳細資料檢視，見 app/sizecol.rs）
                             Some(sorting::COL_SIZE) if e.is_dir && sizes_shown => self.sizes.cell(tab, e),
                             Some(sorting::COL_SIZE) => format_size(e.size()),
-                            Some(sorting::COL_TYPE) => e.type_label(),
+                            Some(sorting::COL_TYPE) => super::network::listed(e).map_or_else(|| e.type_label(), |i| i.kind.to_string()),
                             Some(sorting::COL_MODIFIED) => format_filetime(e.modified),
                             Some(sorting::COL_TAKEN) => e.media.as_ref().and_then(|m| m.taken()).map(format_filetime).unwrap_or_default(),
                             Some(sorting::COL_DIMENSIONS) => e.media.as_ref().map(|m| feather_core::media::format_dimensions(m)).unwrap_or_default(),
@@ -1276,7 +1320,13 @@ impl App {
                         // 已經有縮圖：圖示用透明的那一格，縮圖在自繪的最後畫上去
                         let thumb = self.thumb_edge(side).is_some_and(|edge| self.thumbs.has(e, edge));
                         // 捷徑、程式等每個檔案各自的圖示：取到前先顯示副檔名的圖示，背景取到後重畫（見 fileicons.rs）
-                        info.item.iImage = if thumb { self.icons.blank_index() } else { self.file_icons.index(&mut self.icons, self.hwnd, e) };
+                        info.item.iImage = if thumb {
+                            self.icons.blank_index()
+                        } else if let Some(sys) = super::network::listed(e).map(|i| i.icon).filter(|i| *i >= 0) {
+                            self.icons.system_index(sys)
+                        } else {
+                            self.file_icons.index(&mut self.icons, self.hwnd, e)
+                        };
                     }
                     if info.item.mask & LVIF_COLUMNS != 0 && !info.item.puColumns.is_null() {
                         // 並排／內容檢視：名稱下方顯示的欄位（資料夾不顯示大小），有備註的多一行
@@ -1589,11 +1639,12 @@ impl App {
     }
 
     /// 清單空著時在中間（欄位標題下面、略偏上）畫說明：「這個資料夾是空的」、「沒有符合『圖片』的項目」
-    /// 加上「清除篩選」按鈕（按鈕的位置記在 `empty_clear`，點擊在 list_subclass 處理）。
+    /// 加上「清除篩選」等按鈕（按鈕的位置記在 `empty_clear`，點擊在 list_subclass 處理）。
     unsafe fn paint_empty_message(&mut self, side: Side, hdc: HDC) {
         let si = side.index();
         self.empty_clear[si] = None;
-        let Some((text, clear)) = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(empty_message) else { return };
+        let Some((text, button)) = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(empty_message) else { return };
+        let clear = button.is_some();
         let area = self.list_body_rect(self.lists[si]);
         let p = self.theme.pal;
         let font = self.theme.fonts.body;
@@ -1605,20 +1656,24 @@ impl App {
         let top = area.top + ((area.height() - total) * 2 / 5).max(self.s(24));
         let r = RECT { left: area.left + (area.width() - width) / 2, top, right: area.left + (area.width() - width) / 2 + width, bottom: top + text_h };
         theme::draw_text(hdc, &text, &r, font, p.muted, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-        if clear {
-            let label = tr!("清除篩選", "Clear filters");
+        if let Some(button) = button {
+            let label = match button {
+                EmptyButton::ClearFilters => tr!("清除篩選", "Clear filters"),
+                EmptyButton::Sharing => tr!("開啟進階共用設定", "Open sharing settings"),
+            };
             let w = theme::text_width(hdc, label, font) + self.s(36);
             let b = RECT { left: area.left + (area.width() - w) / 2, top: r.bottom + self.s(14), right: area.left + (area.width() - w) / 2 + w, bottom: r.bottom + self.s(14) + button_h };
             theme::round_rect(hdc, &b, button_h, Some(p.surface), Some(p.line));
             theme::draw_text(hdc, label, &b, font, p.accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            self.empty_clear[si] = Some(b);
+            self.empty_clear[si] = Some((b, button));
         }
     }
 
-    /// 點在清單空著時的「清除篩選」按鈕上
-    pub(super) fn empty_clear_hit(&self, side: Side, lparam: LPARAM) -> bool {
+    /// 點在清單空著時的按鈕上：回傳是哪一個
+    pub(super) fn empty_clear_hit(&self, side: Side, lparam: LPARAM) -> Option<EmptyButton> {
         let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
-        self.empty_clear[side.index()].is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        let (r, button) = self.empty_clear[side.index()]?;
+        (x >= r.left && x < r.right && y >= r.top && y < r.bottom).then_some(button)
     }
 
     /// 選取改了：狀態列、快速預覽、選擇器的檔名跟著更新。
@@ -1708,11 +1763,18 @@ impl App {
             self.recycle_menu(side, pt);
             return;
         }
+        // 「網路」：開啟、釘選和網路磁碟機
+        if self.active_in_network() {
+            self.network_list_menu(side, pt);
+            return;
+        }
         let entries = self.selected_entries(side);
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
         let tab_search = tab.is_some_and(|t| t.search_mode);
         let folder = tab.map(|t| t.path.clone()).unwrap_or_default();
-        let can_paste = super::clipboard::has_files() || super::clipboard::has_content();
+        let can_paste = super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content();
+        // 手機等裝置上的資料夾：不能開 PowerShell、釘選、加備註、移到新資料夾、批次改名
+        let device = paths::is_device_path(&folder) || entries.iter().any(|e| paths::is_device_path(&e.full_path()));
         // 選取的資料夾中，哪些已釘選在常用位置、哪些還沒有
         let dirs: Vec<String> = entries.iter().filter(|e| e.is_dir).map(Entry::full_path).collect();
         let (pinned, unpinned): (Vec<String>, Vec<String>) = if entries.is_empty() {
@@ -1729,7 +1791,7 @@ impl App {
         } else {
             (tr!("釘選到常用位置", "Pin to Favorites"), tr!("從常用位置取消釘選", "Unpin from Favorites"))
         };
-        if !unpinned.is_empty() {
+        if !unpinned.is_empty() && !device {
             organize.push(Cmd::new(id::ADD_FAVORITE, pin_text, glyph::PIN));
         }
         if !pinned.is_empty() {
@@ -1738,12 +1800,12 @@ impl App {
         // 版面：Stillfeather 的命令分成「開啟／編輯／整理」三段放在上面，
         // 接著是 Windows 與已安裝程式的項目，最後是「內容」。
         let (parts, shell, hide): ([Part; 5], _, &[&str]) = if !entries.is_empty() {
-            let mut open = vec![Cmd::new(id::OPEN, tr!("開啟\tEnter", "Open\tEnter"), glyph::OPEN), Cmd::new(id::QUICKLOOK, tr!("快速預覽\t空白鍵", "Quick preview\tSpace"), glyph::PREVIEW)];
+            let mut open = vec![Cmd::new(id::OPEN, tr!("開啟\tEnter", "Open\tEnter"), glyph::OPEN), Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview"), glyph::PREVIEW)];
             if !dirs.is_empty() {
                 open.push(Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB));
             }
             // 只選了一個資料夾：在它裡面開 PowerShell（同檔案總管）
-            if entries.len() == 1 && entries[0].is_dir {
+            if entries.len() == 1 && entries[0].is_dir && !device {
                 open.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
             if tab_search {
@@ -1755,7 +1817,7 @@ impl App {
                 Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V"), glyph::PASTE).enabled(can_paste),
                 // 選了多個：批次重新命名（尋找取代、加編號）
                 if entries.len() > 1 {
-                    Cmd::new(id::RENAME, tr!("批次重新命名…\tF2", "Rename all…\tF2"), glyph::RENAME)
+                    Cmd::new(id::RENAME, tr!("批次重新命名…\tF2", "Rename all…\tF2"), glyph::RENAME).enabled(!device)
                 } else {
                     Cmd::new(id::RENAME, tr!("重新命名\tF2", "Rename\tF2"), glyph::RENAME).enabled(entries.len() == 1)
                 },
@@ -1763,9 +1825,11 @@ impl App {
             ];
             // 備註只記在 Stillfeather 裡（見 app/notes.rs）
             let note_text = if self.any_noted(&entries) { tr!("編輯備註…", "Edit note…") } else { tr!("新增備註…", "Add note…") };
-            organize.push(Cmd::new(id::EDIT_NOTE, note_text, glyph::NOTE));
+            if !device {
+                organize.push(Cmd::new(id::EDIT_NOTE, note_text, glyph::NOTE));
+            }
             // 建一個新資料夾、把選取的項目搬進去，接著幫資料夾取名（搜尋結果的項目不在同一個資料夾）
-            if !tab_search {
+            if !tab_search && !device {
                 organize.push(Cmd::new(id::MOVE_TO_NEW_FOLDER, tr!("移到新資料夾…", "Move to new folder…"), glyph::NEW_FOLDER));
             }
             organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C"), glyph::LINK));
@@ -1786,7 +1850,7 @@ impl App {
             ];
             organize.push(Cmd::new(id::COPY_PATH, tr!("複製目前資料夾路徑", "Copy current folder path"), glyph::LINK));
             // 在目前的資料夾開 PowerShell（搜尋結果、首頁沒有單一的資料夾）
-            if !tab_search && !folder.is_empty() {
+            if !tab_search && !folder.is_empty() && !device {
                 organize.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
             let shell = (!tab_search && !folder.is_empty()).then(|| shellmenu::ShellMenu::for_background(self.hwnd, &folder)).flatten();
@@ -1830,6 +1894,10 @@ impl App {
     fn target_at(&self, side: Side, index: i32) -> Option<preview::Target> {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
         let e = (index >= 0).then(|| tab.row(index as usize)).flatten()?;
+        // 「網路」上的電腦和裝置不預覽（要連到那台機器才看得到內容）
+        if paths::is_network_listing_dir(&e.dir) {
+            return None;
+        }
         // 資源回收筒：預覽實際的資料檔（$R…），按鈕是「還原」
         let bin = match tab.recycle.as_ref() {
             Some(items) => Some(recyclebin::parse_dir(&e.dir).and_then(|(_, i)| items.get(i))?),
@@ -1860,10 +1928,10 @@ impl App {
 
     fn preview_opts(&self) -> preview::Opts {
         // 圖片、影片與 PDF 一律預覽：設定只剩總開關與預覽方式（以前的個別開關 image_preview、pdf_preview 不再使用）
-        preview::Opts { images: true, pdf: true, space: self.settings.preview && self.settings.space_preview }
+        preview::Opts { images: true, pdf: true, space: self.settings.preview && self.settings.space_preview, key: self.preview_combo() }
     }
 
-    /// 開啟選取項目的快速預覽；`hold` 表示按住空白鍵開啟（放開就關閉），否則（右鍵選單）維持開著。
+    /// 開啟選取項目的快速預覽；`hold` 表示按住預覽鍵開啟（放開就關閉），否則（右鍵選單）維持開著。
     pub(super) fn open_quicklook(&mut self, side: Side, hold: bool) {
         let Some(target) = self.quicklook_target(side) else {
             self.set_footer(tr!("先選取一個項目，或把滑鼠停在項目上預覽", "Select an item first, or hover over an item to preview it").into());
@@ -1876,7 +1944,7 @@ impl App {
         preview::open(&mut self.preview, owner, target, area, POINT::default(), opts, mode);
     }
 
-    /// 懸停中按住空白鍵：把同一個項目放大成置中的預覽，放開就關閉。
+    /// 懸停中按住預覽鍵：把同一個項目放大成置中的預覽，放開就關閉。
     pub(super) fn enlarge_hover_preview(&mut self) {
         let Some(target) = preview::target(&self.preview).cloned() else { return };
         // 只停止計時；預覽不關，同一個項目已載入的內容直接沿用
@@ -1894,11 +1962,16 @@ impl App {
     }
 
     /// 這次放開離按下不久（輕點），不是按住看一下
-    pub(super) fn space_tapped(&self, released_at: u32) -> bool {
-        released_at.wrapping_sub(self.space_down_at) < SPACE_TAP_MS
+    pub(super) fn preview_tapped(&self, released_at: u32) -> bool {
+        released_at.wrapping_sub(self.preview_down_at) < SPACE_TAP_MS
     }
 
-    /// 目前的預覽改成置中、維持開著（同右鍵選單開的），直到按空白鍵、Esc 或 ×
+    /// 快速預覽的快速鍵（沒有設定時是 None）
+    pub(super) fn preview_combo(&self) -> Option<keymap::Combo> {
+        self.keymap.combos(keymap::Cmd::Preview).into_iter().next()
+    }
+
+    /// 目前的預覽改成置中、維持開著（同右鍵選單開的），直到按預覽鍵、Esc 或 ×
     pub(super) fn pin_preview(&mut self) {
         let Some(target) = preview::target(&self.preview).cloned() else { return };
         if self.hover.armed {
@@ -2228,17 +2301,17 @@ impl App {
         }
     }
 
-    /// 現在可以懸停預覽嗎：懸停預覽是隨時；空白鍵預覽只在空白鍵按著的時候；關閉快速預覽時永遠不行。
+    /// 現在可以懸停預覽嗎：懸停預覽是隨時；按鍵預覽只在預覽鍵按著的時候；關閉快速預覽時永遠不行。
     fn hover_allowed(&self) -> bool {
         self.settings.preview && (!self.settings.space_preview || self.hover.gate)
     }
 
-    /// 「按空白鍵預覽」的空白鍵是否正按著。
+    /// 「按鍵預覽」的預覽鍵是否正按著。
     pub(super) fn space_gate_open(&self) -> bool {
         self.hover.gate
     }
 
-    /// 「按空白鍵預覽」時這個空白鍵要不要拿來預覽：焦點在清單、資料夾樹或主視窗，或滑鼠在清單上。
+    /// 「按鍵預覽」時這次按下預覽鍵要不要拿來預覽：焦點在清單、資料夾樹或主視窗，或滑鼠在清單上。
     pub(super) fn space_gate_applies(&self, focus: HWND) -> bool {
         if self.side_of_list(focus).is_some() || focus == self.tree || focus == self.hwnd || focus == 0 {
             return true;
@@ -2267,9 +2340,9 @@ impl App {
         })
     }
 
-    /// 按下空白鍵（「按空白鍵預覽」）：按住期間滑鼠停在哪個項目就預覽哪個；滑鼠已經在項目上就馬上顯示。
+    /// 按下預覽鍵（「按鍵預覽」）：按住期間滑鼠停在哪個項目就預覽哪個；滑鼠已經在項目上就馬上顯示。
     pub(super) fn open_space_gate(&mut self) {
-        super::crashlog::crumb("按空白鍵預覽：按下");
+        super::crashlog::crumb("按鍵預覽：按下");
         self.hover.gate = true;
         self.hover.suppressed = false;
         // 先收起名稱提示，否則它蓋在滑鼠底下，預覽會以為滑鼠不在清單上
@@ -2282,7 +2355,7 @@ impl App {
             GetCursorPos(&mut pt);
         }
         let Some(side) = self.list_under_cursor(pt) else {
-            super::crashlog::crumb("按空白鍵預覽：滑鼠不在清單上");
+            super::crashlog::crumb("按鍵預覽：滑鼠不在清單上");
             return;
         };
         let list = self.lists[side.index()];
@@ -2295,16 +2368,16 @@ impl App {
             self.hover.item = Some((side, row));
             self.on_hover_timer();
         } else {
-            super::crashlog::crumb("按空白鍵預覽：滑鼠不在項目上");
+            super::crashlog::crumb("按鍵預覽：滑鼠不在項目上");
         }
     }
 
-    /// 放開空白鍵（「按空白鍵預覽」）：關閉預覽。
+    /// 放開預覽鍵（「按鍵預覽」）：關閉預覽。
     pub(super) fn close_space_gate(&mut self) {
         if !self.hover.gate {
             return;
         }
-        super::crashlog::crumb("按空白鍵預覽：放開");
+        super::crashlog::crumb("按鍵預覽：放開");
         self.hover.gate = false;
         unsafe {
             KillTimer(self.hwnd, GATE_TIMER);
@@ -2313,7 +2386,7 @@ impl App {
     }
 
     pub(super) fn on_gate_timer(&mut self) {
-        if !self.hover.gate || !preview::space_held() {
+        if !self.hover.gate || !preview::key_held(self.preview_vk) {
             self.close_space_gate();
             unsafe {
                 KillTimer(self.hwnd, GATE_TIMER);
@@ -2409,6 +2482,8 @@ impl App {
         if is_dir {
             let id = self.active_tab_id();
             self.navigate(id, path, NavKind::Normal, vec![]);
+        } else if paths::is_device_path(path) {
+            self.copy_from_device(vec![path.to_string()], false);
         } else if let Err(e) = super::fileops::shell_open(self.hwnd, path) {
             self.set_footer(trf!("無法開啟：{e}", "Couldn't open: {e}"));
         }
@@ -2490,11 +2565,11 @@ const SELECTION_EVERY_MS: f64 = 100.0;
 pub const HOVER_TIMER: usize = 8;
 const HOVER_DELAY_MS: u32 = 450;
 const HOVER_SWITCH_MS: u32 = 150;
-/// 「按空白鍵預覽」按住期間，定期確認空白鍵還按著（放開的訊息被輸入法吃掉時也能關閉）
+/// 「按鍵預覽」按住期間，定期確認預覽鍵還按著（放開的訊息被輸入法吃掉時也能關閉）
 pub const GATE_TIMER: usize = 9;
 const GATE_POLL_MS: u32 = 60;
-/// 空白鍵按下到放開不到這麼久算輕點：預覽留著
-const SPACE_TAP_MS: u32 = 300;
+/// 預覽鍵按下到放開不到這麼久算輕點：預覽留著
+pub(super) const SPACE_TAP_MS: u32 = 300;
 
 /// 自動重新整理前的清單狀態（見 keep_view／restore_view）
 pub(super) struct KeptView {
@@ -2556,8 +2631,11 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 a.cancel_hover();
                 a.activate(side);
                 // 清單空著時中間的「清除篩選」
-                if msg == WM_LBUTTONDOWN && a.empty_clear_hit(side, lparam) {
-                    a.clear_filters();
+                if let (WM_LBUTTONDOWN, Some(button)) = (msg, a.empty_clear_hit(side, lparam)) {
+                    match button {
+                        EmptyButton::ClearFilters => a.clear_filters(),
+                        EmptyButton::Sharing => a.open_sharing_settings(),
+                    }
                     return 0;
                 }
                 // 詳細資料檢視按在空白處（項目旁邊、最後一列下面）：框選、點一下取消選取、右鍵是空白處的選單（見 marquee.rs）
@@ -2614,7 +2692,7 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 GetCursorPos(&mut pt);
                 ScreenToClient(hwnd, &mut pt);
                 let at = ((pt.y as u32 & 0xFFFF) << 16 | (pt.x as u32 & 0xFFFF)) as LPARAM;
-                if a.empty_clear_hit(side, at) {
+                if a.empty_clear_hit(side, at).is_some() {
                     SetCursor(load_cursor(IDC_HAND));
                     return 1;
                 }

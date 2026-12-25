@@ -2,7 +2,7 @@
 //! 原本塞在一個對話方塊裡，快速鍵加上說明文字放不下，搜尋語法還要另外開一個。
 //!
 //! - 快速鍵：從快速鍵表（`feather_core::keymap::Keymap::help_sections`）產生，依分頁、檢視、移動與搜尋、檔案分段；
-//!   快速預覽的按鍵依目前的設定（懸停預覽或空白鍵預覽）；另有滑鼠的操作
+//!   快速預覽的按鍵依目前的設定（懸停預覽或按鍵預覽、快速鍵）；另有滑鼠的操作
 //! - 搜尋：範圍、篩選條件、搜尋語法（`searchquery::syntax_rows`，和 README 的表相同）、相關性排序、限制
 //! - 快速預覽、檔案與資料夾、檢視與版面
 //! - 新功能：最近幾版加的功能（feather_core::whatsnew::RELEASES；更新後跳出的「已更新到 …」視窗按「看所有新功能」、
@@ -558,20 +558,32 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         blocks.push(Block::Keys(list));
     }
     blocks.push(Block::Section(s(tr!("快速預覽", "Quick preview"))));
-    let menu_row = (tr!("右鍵 › 快速預覽", "Right-click › Quick preview"), tr!("預覽選取的項目並維持開著，空白鍵或 Esc 關閉", "Preview the selected item and keep it open; Space or Esc closes it"));
-    let preview_rows: Vec<(&str, &str)> = if !settings.preview {
-        vec![menu_row]
-    } else if settings.space_preview {
-        vec![(tr!("滑鼠停在項目上＋按住空白鍵", "Hover over an item + hold Space"), tr!("預覽滑鼠下的項目，放開就關閉；輕點一下讓預覽留著", "Preview the item under the mouse; release to close, or tap to keep it open")), menu_row]
-    } else {
-        vec![
-            (tr!("滑鼠停在項目上", "Hover over an item"), tr!("在旁邊預覽圖片、文字、程式碼、PDF 與影片，移開就關閉", "Preview images, text, code, PDFs and videos next to it; move away to close")),
-            (tr!("按住空白鍵", "Hold Space"), tr!("放大預覽（懸停或選取的項目），放開就關閉；按住時方向鍵換下一個", "Enlarge the preview (the hovered or selected item); release to close. Arrow keys move to the next item while holding")),
-            (tr!("輕點空白鍵", "Tap Space"), tr!("放大預覽並留著，再按一次空白鍵或 Esc 關閉", "Enlarge the preview and keep it open; press Space again or Esc to close")),
+    // 預覽的按鍵照目前的快速鍵寫
+    let preview_key = keymap.combos(feather_core::keymap::Cmd::Preview).into_iter().next();
+    let menu_row = (s(tr!("右鍵 › 快速預覽", "Right-click › Quick preview")), match preview_key {
+        Some(c) => trf!("預覽選取的項目並維持開著，{}或 Esc 關閉", "Preview the selected item and keep it open; {} or Esc closes it", c.inline_label().trim_start()),
+        None => s(tr!("預覽選取的項目並維持開著，Esc 關閉", "Preview the selected item and keep it open; Esc closes it")),
+    });
+    let hover_row = (s(tr!("滑鼠停在項目上", "Hover over an item")), s(tr!("在旁邊預覽圖片、文字、程式碼、PDF 與影片，移開就關閉", "Preview images, text, code, PDFs and videos next to it; move away to close")));
+    let preview_rows: Vec<(String, String)> = match preview_key {
+        _ if !settings.preview => vec![menu_row],
+        None if settings.space_preview => vec![menu_row],
+        None => vec![hover_row, menu_row],
+        Some(c) if settings.space_preview => vec![
+            (trf!("滑鼠停在項目上＋按住{}", "Hover over an item + hold {}", c.inline_label().trim_end()), s(tr!("預覽滑鼠下的項目，放開就關閉；輕點一下讓預覽留著", "Preview the item under the mouse; release to close, or tap to keep it open"))),
             menu_row,
-        ]
+        ],
+        Some(c) => {
+            let k = c.inline_label();
+            vec![
+                hover_row,
+                (trf!("按住{}", "Hold {}", k.trim_end()), s(tr!("放大預覽（懸停或選取的項目），放開就關閉；按住時方向鍵換下一個", "Enlarge the preview (the hovered or selected item); release to close. Arrow keys move to the next item while holding"))),
+                (trf!("輕點{}", "Tap {}", k.trim_end()), trf!("放大預覽並留著，再按一次{}或 Esc 關閉", "Enlarge the preview and keep it open; press {} again or Esc to close", k)),
+                menu_row,
+            ]
+        }
     };
-    blocks.push(Block::Keys(rows(&preview_rows)));
+    blocks.push(Block::Keys(preview_rows));
     blocks.push(Block::Section(s(tr!("滑鼠", "Mouse"))));
     blocks.push(Block::Keys(rows(&[
         (tr!("滑鼠側鍵", "Mouse side buttons"), tr!("上一頁／下一頁", "Back/forward")),
@@ -626,23 +638,45 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         ],
     });
 
-    // ---- 快速預覽
+    // ---- 快速預覽（按鍵照目前的快速鍵寫）
+    let k = preview_key.map(|c| c.inline_label()).unwrap_or_default();
     let mode = if !settings.preview {
-        tr!("快速預覽目前關閉（設定 › 預覽）。右鍵選單的「快速預覽」照樣可以用。", "Quick preview is off (Settings › Preview). “Quick preview” in the right-click menu still works.")
+        s(tr!("快速預覽目前關閉（設定 › 預覽）。右鍵選單的「快速預覽」照樣可以用。", "Quick preview is off (Settings › Preview). “Quick preview” in the right-click menu still works."))
     } else if settings.space_preview {
-        tr!("目前是空白鍵預覽：滑鼠停在項目上、按住空白鍵就預覽，放開就關閉。", "Preview with Space is on: hover over an item and hold Space to preview it; release to close.")
+        match preview_key {
+            Some(_) => trf!("目前是按鍵預覽：滑鼠停在項目上、按住{k}就預覽，放開就關閉。", "Preview with a key is on: hover over an item and hold {k} to preview it; release to close."),
+            None => s(tr!("目前是按鍵預覽，但快速預覽沒有快速鍵：到 設定 › 快速鍵 設一個。", "Preview with a key is on, but quick preview has no key: set one in Settings › Shortcuts.")),
+        }
     } else {
-        tr!("目前是懸停預覽：滑鼠停在項目上約半秒，旁邊就出現預覽，移開就關閉；按住空白鍵放大到視窗中央，按住時方向鍵換下一個。", "Hover preview is on: rest the mouse on an item for about half a second to see a preview beside it; move away to close. Hold Space to enlarge it to the middle of the window, and use the arrow keys to move to the next item while holding.")
+        match preview_key {
+            Some(_) => trf!("目前是懸停預覽：滑鼠停在項目上約半秒，旁邊就出現預覽，移開就關閉；按住{k}放大到視窗中央，按住時方向鍵換下一個。", "Hover preview is on: rest the mouse on an item for about half a second to see a preview beside it; move away to close. Hold {k} to enlarge it to the middle of the window, and use the arrow keys to move to the next item while holding."),
+            None => s(tr!("目前是懸停預覽：滑鼠停在項目上約半秒，旁邊就出現預覽，移開就關閉。", "Hover preview is on: rest the mouse on an item for about half a second to see a preview beside it; move away to close.")),
+        }
     };
+    let mut about = vec![Block::Text(mode)];
+    about.push(Block::Text(match preview_key {
+        Some(c) => trf!(
+            "在設定 › 預覽可以換成「按鍵預覽」（只有按住{k}才預覽），或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按{}或 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 改。",
+            "In Settings › Preview you can switch to “Preview with a key” (preview only while holding {k}) or turn quick preview off. “Quick preview” in the right-click menu opens in the middle of the window and stays open until you press {} or Esc. Change the preview key in Settings › Shortcuts.",
+            c.inline_label()
+        ),
+        None => s(tr!(
+            "在設定 › 預覽可以換成「按鍵預覽」，或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 設定。",
+            "In Settings › Preview you can switch to “Preview with a key” or turn quick preview off. “Quick preview” in the right-click menu opens in the middle of the window and stays open until you press Esc. Set the preview key in Settings › Shortcuts."
+        )),
+    }));
+    // 預設上一層是雙擊空白鍵：和預覽同一個鍵，說明兩者怎麼分
+    if keymap.lookup_double(feather_core::keymap::vk::SPACE, false, true) == Some(feather_core::keymap::Cmd::Up) {
+        about.push(Block::Note(s(tr!(
+            "快速連按兩下空白鍵是「上一層」：第一下照常開預覽，第二下關掉預覽、回上一層。改名、搜尋框與打字跳到項目時不會觸發；不想要的話在 設定 › 快速鍵 把「上一層」改掉。",
+            "Pressing Space twice quickly goes up a level: the first press previews as usual, the second closes the preview and goes up. It doesn't happen while renaming, in the search box or while typing to jump to an item; to turn it off, change “Up one level” in Settings › Shortcuts."
+        ))));
+    }
     pages.push(Page {
         title: s(tr!("快速預覽", "Quick preview")),
         glyph: glyph::PREVIEW,
-        blocks: vec![
-            Block::Text(s(mode)),
-            Block::Text(s(tr!(
-                "在設定 › 預覽可以換成「空白鍵預覽」（只有按住空白鍵才預覽），或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按空白鍵或 Esc 關閉。",
-                "In Settings › Preview you can switch to “Preview with Space” (preview only while holding Space) or turn quick preview off. “Quick preview” in the right-click menu opens in the middle of the window and stays open until you press Space or Esc."
-            ))),
+        blocks: about.into_iter().chain([
+
             Block::Section(s(tr!("可以預覽的檔案", "What can be previewed"))),
             Block::Keys(rows(&[
                 (tr!("圖片", "Images"), tr!("常見格式都可以；WebP、HEIC 等只要系統裝有解碼器也可以", "Common formats; WebP, HEIC and others when Windows has the codec")),
@@ -655,7 +689,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "預覽 Office 文件時只讀取文字與表格，不會執行巨集或任何內嵌內容。雲端尚未下載的檔案不會因為預覽而被下載。",
                 "Office previews only read text and tables; macros and embedded content are never run. Cloud files that aren't downloaded yet won't be downloaded just to preview them."
             ))),
-        ],
+        ]).collect(),
     });
 
     // ---- 檔案與資料夾
@@ -739,7 +773,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
 
     // ---- 檢視與版面
     let collapse = match keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first() {
-        Some(key) => trf!("按側欄右緣的小箭頭（或 {}）把側欄收成只剩圖示的窄欄，再按一次展開。", "The small arrow on the sidebar's right edge (or {}) collapses the sidebar to a narrow column of icons, and expands it again.", key.label()),
+        Some(key) => trf!("按側欄右緣的小箭頭（或 {}）把側欄收成只剩圖示的窄欄，再按一次展開。", "The small arrow on the sidebar's right edge (or {}) collapses the sidebar to a narrow column of icons, and expands it again.", key.display_label()),
         None => tr!("按側欄右緣的小箭頭把側欄收成只剩圖示的窄欄，再按一次展開。", "The small arrow on the sidebar's right edge collapses the sidebar to a narrow column of icons, and expands it again.").to_string(),
     };
     pages.push(Page {
@@ -767,16 +801,35 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "相片資料夾（圖片與影片佔一半以上）的詳細資料多出「拍攝日期」「尺寸」，有影片或音樂時還有「長度」，資料跟 Windows 要（和檔案總管的同名欄位相同），在背景慢慢補上。手機或相機匯入的相片，修改日期常常不準，「排序 › 拍攝日期」或按欄位標題就能依拍攝的時間排；其他資料夾也可以在「排序 › 更多選項」選。影片沒有拍攝日期時用「媒體建立日期」。搜尋可以加 taken: 條件，例如 taken:2024-07。",
                 "In photo folders (at least half images and videos), Details view adds Date taken and Dimensions, plus Length when there are videos or music. The values come from Windows (the same as File Explorer's columns) and fill in gradually in the background. Photos imported from phones and cameras often have the wrong modified date, so use Sort › Date taken (or click the column heading) to sort by when they were taken; other folders have it under Sort › More options. Videos without a date taken use their media created date. Searches can use taken:, such as taken:2024-07."
             ))),
+            Block::Section(s(tr!("收合功能列", "Collapsing the toolbar"))),
+            Block::Text(s(tr!(
+                "檔案清單上方那一排（篩選籤和新增資料夾、剪下、複製…排序、檢視）下緣中間有個小箭頭，按一下收起來、清單多出一些空間，再按一次展開；下次開啟時照舊。收起來時用到的篩選仍寫在底部狀態列，可以在那裡清除。",
+                "The small arrow under the row above the file list (filters, New folder, Cut, Copy… Sort, View) hides it to give the list more room; press it again to bring it back. Stillfeather remembers it. Filters that are still applied stay listed in the status bar, where you can clear them."
+            ))),
             Block::Section(s(tr!("收合側欄", "Collapsing the sidebar"))),
             Block::Text(collapse),
             Block::Text(s(tr!(
                 "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。圖示大小在 設定 › 文字與語言 調整；下次開啟時照上次收合或展開。",
                 "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Change the icon size in Settings › Text & language; Stillfeather opens the sidebar the way you left it."
             ))),
+            Block::Text(s(tr!(
+                "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 檔案瀏覽 關掉「側欄顯示磁碟容量」，磁碟照樣列出。",
+                "In a narrow sidebar the drive name comes first: the free space is shortened, then left out, keeping the usage bar. To hide the free space and the bar, turn off “Show drive space in the sidebar” in Settings › Browsing; the drives stay listed."
+            ))),
             Block::Section(s(tr!("「本機」：所有磁碟", "This PC: all drives"))),
             Block::Text(s(tr!(
-                "側欄「磁碟」最上面的「本機」列出所有磁碟和剩餘空間：點兩下（或按 Enter）開啟，按中鍵開在新分頁，按右鍵有內容等命令。在磁碟根目錄按往上一層、或在路徑框輸入「本機」也會到這裡。設定 › 檔案瀏覽 的「起始資料夾」可以選「本機」。",
-                "“This PC” at the top of Drives in the sidebar lists every drive with its free space: double-click (or press Enter) to open one, middle-click to open it in a new tab, right-click for Properties and more. Going up from a drive's root or typing “This PC” in the path box also gets you there, and it can be your start folder (Settings › Browsing)."
+                "側欄的磁碟和手機排在「本機」底下，按它前面的箭頭收起或展開，下次開啟時照舊。「本機」頁列出所有磁碟和剩餘空間：點兩下（或按 Enter）開啟，按中鍵開在新分頁，按右鍵有內容等命令。在磁碟根目錄按往上一層、或在路徑框輸入「本機」也會到這裡。設定 › 起始畫面 的起始資料夾也可以選「本機」。",
+                "In the sidebar, drives and phones sit under “This PC”; its arrow hides or shows them, and Stillfeather remembers which. The This PC page lists every drive with its free space: double-click (or press Enter) to open one, middle-click to open it in a new tab, right-click for Properties and more. Going up from a drive's root or typing “This PC” in the path box also gets you there, and it can be your start folder (Settings › On startup)."
+            ))),
+            Block::Section(s(tr!("手機與相機", "Phones and cameras"))),
+            Block::Text(s(tr!(
+                "用 USB 接上手機（解鎖後在手機上把 USB 用途選「傳輸檔案」），它會出現在側欄「磁碟」和「本機」頁，可以像一般資料夾一樣瀏覽、拖放、複製貼上、改名、刪除和新增資料夾。打開手機裡的檔案會先複製到電腦；手機裡不能搜尋子資料夾、預覽、寫備註或釘選，刪除的檔案不會進資源回收筒。",
+                "Plug in a phone with USB (unlock it and set USB to “File transfer” on the phone) and it appears under Drives in the sidebar and on This PC, where you can browse, drag and drop, copy and paste, rename, delete and make folders as usual. Opening a file on it copies it to your PC first; folder search, previews, notes and pinning aren't available on it, and deleted files don't go to the Recycle Bin."
+            ))),
+            Block::Section(s(tr!("「網路」：電腦和裝置", "Network: computers and devices"))),
+            Block::Text(s(tr!(
+                "側欄「磁碟」下面的「網路」和檔案總管的「網路」是同一份清單。電腦點兩下列出它分享的資料夾（需要帳號密碼時跳出 Windows 的登入視窗），其他裝置交給 Windows 開。在電腦上按右鍵可以開在新分頁、釘選、複製路徑、看內容；在清單空白處或側欄的「網路」按右鍵可以對應、中斷網路磁碟機，或打開進階共用設定。Windows 沒開「網路探索」時清單是空的。",
+                "Network, under Drives in the sidebar, is the same list as File Explorer's Network. Double-click a computer to see its shared folders (Windows' sign-in window appears if a password is needed); other devices are opened by Windows. Right-click a computer to open it in a new tab, pin it, copy its path or see its properties; right-click empty space or Network in the sidebar to map or disconnect a network drive, or open advanced sharing settings. The list is empty while Windows' network discovery is off."
             ))),
             Block::Section(s(tr!("狀態列的檢視按鈕", "View buttons in the status bar"))),
             Block::Text(s(tr!(
@@ -785,8 +838,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("分頁與雙欄", "Tabs and panes"))),
             Block::Text(s(tr!(
-                "視窗的大小、位置和最大化會記住；沒有要還原的分頁時（和按 Win+E 時）顯示的起始資料夾，可以在 設定 › 檔案瀏覽 自訂。左右兩欄各自有分頁和上一頁／下一頁紀錄，按上一頁回到剛才的資料夾時，原本選取的項目與捲動位置都還原；Ctrl+\\ 切換單欄或雙欄，檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。關閉時的分頁下次開啟時會照樣開回來（設定 › 檔案瀏覽 可以關掉）；拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
-                "The window's size, position and maximized state are remembered, and you can choose the start folder (shown when there are no tabs to restore, and on Win+E) in Settings › Browsing. Each pane has its own tabs and back/forward history, and going back to a folder restores the items you had selected and where you had scrolled; Ctrl+\\ toggles dual-pane mode, and you can drag files between panes or use “Copy to the other pane”. Your tabs come back the next time you open Stillfeather (turn this off in Settings › Browsing); tabs from separate windows you dragged out come back too, added to the main window's left pane."
+                "視窗的大小、位置和最大化會記住。開啟時要開什麼在 設定 › 起始畫面 選：起始資料夾（按 Win+E 也開它）、上次關閉時的分頁（預設），或指定的幾個資料夾。左右兩欄各自有分頁和上一頁／下一頁紀錄，按上一頁回到剛才的資料夾時，原本選取的項目與捲動位置都還原；Ctrl+\\ 切換單欄或雙欄，打開雙欄時第二欄開在哪裡在 設定 › 檔案瀏覽 選（沿用上次、和左欄相同、起始資料夾、本機或指定的資料夾）。檔案可以直接在兩欄之間拖放，或用「複製到另一欄」。繼續上次的分頁時，拖出去的獨立視窗裡的分頁也會開回來，併在主視窗的左欄。",
+                "The window's size, position and maximized state are remembered. Choose what opens at launch in Settings › On startup: the start folder (also used by Win+E), last time's tabs (the default), or a set of folders you pick. Each pane has its own tabs and back/forward history, and going back to a folder restores the items you had selected and where you had scrolled; Ctrl+\\ toggles dual-pane mode, and Settings › Browsing chooses where the second pane opens (where it was last, the same folder as the left pane, the start folder, This PC or a folder you pick). Drag files between panes or use “Copy to the other pane”. When last time's tabs come back, tabs from separate windows you dragged out come back too, added to the main window's left pane."
             ))),
         ],
     });

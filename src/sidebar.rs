@@ -166,6 +166,39 @@ pub fn place_pin(favorites: &mut Vec<String>, groups: &mut [(String, Vec<String>
     true
 }
 
+/// 側欄磁碟列第一行右邊寫什麼：名稱優先，整個名稱放得下時才寫剩餘空間
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeLabel {
+    /// 「剩 438.7 GB」
+    Long,
+    /// 「438.7 GB」
+    Short,
+    /// 不寫（只剩名稱和用量條）
+    Hidden,
+}
+
+/// `room`：這一行的寬度；`name`、`long`、`short`：名稱與剩餘空間兩種寫法的寬度；`gap`：兩者之間至少留多寬
+pub fn free_label(room: i32, name: i32, long: i32, short: i32, gap: i32) -> FreeLabel {
+    if name + gap + long <= room {
+        FreeLabel::Long
+    } else if name + gap + short <= room {
+        FreeLabel::Short
+    } else {
+        FreeLabel::Hidden
+    }
+}
+
+/// 磁碟名稱太長要截短時代號「 (C:)」要留著：分成（可以截的前段、代號）。沒有代號時代號是空的
+pub fn split_drive_letter(name: &str) -> (&str, &str) {
+    let b = name.as_bytes();
+    let n = b.len();
+    if n > 5 && b[n - 1] == b')' && b[n - 2] == b':' && b[n - 3].is_ascii_alphabetic() && b[n - 4] == b'(' && b[n - 5] == b' ' {
+        name.split_at(n - 5)
+    } else {
+        (name, "")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +274,27 @@ mod tests {
         assert_eq!(seed_pins(&seeded, &defaults, 100), seeded);
         // 不超過上限
         assert_eq!(seed_pins(&names(&[r"D:\x"]), &defaults, 2), names(&[r"C:\Users\a", r"D:\x"]));
+    }
+
+    #[test]
+    fn drive_name_comes_before_free_space() {
+        // 名稱 100、「剩 438.7 GB」80、「438.7 GB」60、間隔 6
+        assert_eq!(free_label(186, 100, 80, 60, 6), FreeLabel::Long);
+        assert_eq!(free_label(185, 100, 80, 60, 6), FreeLabel::Short);
+        assert_eq!(free_label(166, 100, 80, 60, 6), FreeLabel::Short);
+        assert_eq!(free_label(165, 100, 80, 60, 6), FreeLabel::Hidden);
+        assert_eq!(free_label(40, 100, 80, 60, 6), FreeLabel::Hidden);
+    }
+
+    #[test]
+    fn drive_letter_is_kept() {
+        assert_eq!(split_drive_letter("Windows (C:)"), ("Windows", " (C:)"));
+        assert_eq!(split_drive_letter("本機磁碟 (d:)"), ("本機磁碟", " (d:)"));
+        assert_eq!(split_drive_letter(r"share (\\nas) (Z:)"), (r"share (\\nas)", " (Z:)"));
+        // 手機、沒有代號、只有代號
+        for name in ["vivo X100", "(C:)", " (C:)", "備份 (2024)", "a (1:)"] {
+            assert_eq!(split_drive_letter(name), (name, ""), "{name}");
+        }
     }
 
     #[test]

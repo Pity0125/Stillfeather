@@ -142,7 +142,7 @@ impl App {
             (
                 vec![
                     Cmd::new(id::RESTORE, tr!("還原", "Restore"), glyph::UNDO),
-                    Cmd::new(id::QUICKLOOK, tr!("快速預覽\t空白鍵", "Quick preview\tSpace"), glyph::PREVIEW),
+                    Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview"), glyph::PREVIEW),
                     Cmd::new(id::OPEN_LOCATION, tr!("開啟原始位置", "Open original location"), glyph::FOLDER),
                 ],
                 Cmd::new(id::DELETE, tr!("永久刪除", "Delete permanently"), glyph::DELETE),

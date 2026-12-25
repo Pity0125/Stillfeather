@@ -1,7 +1,8 @@
 //! 選擇器模式（`Stillfeather.exe --pick <請求檔>`）：其他程式要開啟檔案、另存新檔或選擇資料夾時開的精簡視窗。
 //!
 //! 由 picker/ 的取代元件啟動（見 src/picker.rs 的流程說明）。和一般的 Stillfeather 是不同的程序：
-//! 不佔用單一實例、不檢查更新、不寫入設定檔與資料夾檢視記錄，記錄檔另外寫成 picker-trace.log 等。
+//! 不佔用單一實例、不檢查更新，記錄檔另外寫成 picker-trace.log 等。在裡面改的排序、檢視等會併進主視窗
+//! 的設定檔與資料夾檢視記錄（只併改過的部分；Stillfeather 自己開的選擇器不寫）。
 //!
 //! 介面只保留選檔需要的部分：上一頁／下一頁／上一層、重新整理、路徑列、搜尋、新增資料夾、排序與檢視、
 //! 左側資料夾樹、檔案清單，以及底部的檔名欄、檔案類型、確定與取消。沒有分頁與雙欄。
@@ -25,11 +26,17 @@ use feather_core::picker::{self, Filter, Mode, Request, Response};
 use feather_core::workspace::Side;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// 這個程序是選擇器（不寫設定檔、資料夾檢視記錄）
+/// 這個程序是選擇器（寫設定檔、資料夾檢視記錄時只併入在這裡改過的部分，見 app::write_settings）
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Stillfeather 自己開的選擇器（選側欄圖示、起始資料夾；不寫設定與檢視記錄）
+static INTERNAL: AtomicBool = AtomicBool::new(false);
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
+}
+
+pub fn internal() -> bool {
+    INTERNAL.load(Ordering::Relaxed)
 }
 
 /// 每秒確認要求的程式還在；它結束了（例如當機）選擇器也跟著關閉
@@ -51,6 +58,8 @@ pub(super) struct Picker {
     host: HANDLE,
     pub exit_code: i32,
     finishing: bool,
+    /// 正在把手機上的檔案複製到電腦（複製好才交給程式）
+    pub(super) copying: bool,
 }
 
 impl Picker {
@@ -68,6 +77,7 @@ impl Picker {
             host,
             exit_code: picker::EXIT_CANCEL,
             finishing: false,
+            copying: false,
         }
     }
 
@@ -114,6 +124,7 @@ pub fn run(request_path: &str) -> i32 {
         Err(_) => return 2,
     };
     ACTIVE.store(true, Ordering::Relaxed);
+    INTERNAL.store(req.no_system, Ordering::Relaxed);
     super::crashlog::install_named("picker-");
     super::crashlog::crumb("選擇器：啟動");
     unsafe {
@@ -491,7 +502,7 @@ impl App {
             .collect();
         // 在首頁（沒有目前的資料夾）打的名稱不是完整路徑：不能交給程式（會變成相對於程式目前目錄的位置），
         // 也不能拿去檢查是不是資料夾（同樣會相對於目前目錄）
-        if full.iter().any(|f| !paths::is_fully_qualified(f)) {
+        if full.iter().any(|f| !paths::is_fully_qualified(f) && !paths::is_device_path(f)) {
             self.picker_needs_folder(false);
             return;
         }
@@ -580,6 +591,10 @@ impl App {
             return;
         }
         let full = picker::resolve(folder, &name);
+        if paths::is_device_path(&full) {
+            self.picker_no_device();
+            return;
+        }
         // 在首頁（沒有目前的資料夾）：不是完整路徑，存不了（Windows 的視窗在「本機」也不能存檔）
         if !paths::is_fully_qualified(&full) {
             self.picker_needs_folder(true);
@@ -598,6 +613,13 @@ impl App {
             return;
         }
         self.picker_save(full);
+    }
+
+    fn picker_no_device(&mut self) {
+        dialog::Spec::new(Icon::Warning, tr!("這裡需要電腦上的位置", "This needs a location on this PC"))
+            .body(tr!("程式不能直接存到手機或使用手機上的資料夾。請選電腦上的位置，之後再複製到手機。", "Programs can't save to the device or use its folders directly. Choose a location on this PC, then copy it to the device."))
+            .show(self.hwnd);
+        self.picker_focus_name();
     }
 
     /// 在首頁打了名稱：要先進到一個資料夾，或打完整路徑
@@ -672,9 +694,21 @@ impl App {
     }
 
     /// 選定：寫結果檔、記住這個程式用的資料夾，然後關閉。
-    fn picker_accept(&mut self, chosen: Vec<String>) {
+    pub(super) fn picker_accept(&mut self, chosen: Vec<String>) {
         let Some(p) = self.picker.as_ref() else { return };
-        if chosen.is_empty() {
+        if chosen.is_empty() || p.copying {
+            return;
+        }
+        // 手機上的檔案：先複製到電腦，再把電腦上的路徑交給程式（存檔、選資料夾時不支援）
+        if chosen.iter().any(|c| paths::is_device_path(c)) {
+            if p.req.mode != Mode::Files {
+                self.picker_no_device();
+                return;
+            }
+            if let Some(p) = self.picker.as_mut() {
+                p.copying = true;
+            }
+            self.copy_from_device(chosen, true);
             return;
         }
         let type_index = if p.req.types.is_empty() { 0 } else { p.type_index as u32 + 1 };
@@ -685,7 +719,8 @@ impl App {
             self.show_error(&trf!("無法把選取的項目交給程式：{e}", "Couldn't pass the selected items to the program: {e}"));
             return;
         }
-        let folder = self.active_tab().filter(|t| !t.search_mode).map(|t| t.path.clone()).unwrap_or_default();
+        // 手機上的資料夾不記（下次不一定接著手機）
+        let folder = self.active_tab().filter(|t| !t.search_mode && !paths::is_device_path(&t.path)).map(|t| t.path.clone()).unwrap_or_default();
         if let (Some(file), false) = (recent_path(), folder.is_empty() || host.is_empty()) {
             let old = std::fs::read_to_string(&file).unwrap_or_default();
             let _ = app::write_atomic(&file, &picker::remember_folder(&old, &host, &folder));

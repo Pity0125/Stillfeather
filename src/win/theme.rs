@@ -803,10 +803,14 @@ pub mod glyph {
     pub const CLOUD: char = '\u{E753}';
     pub const FOLDER_FILL: char = '\u{E8D5}';
     pub const HARD_DRIVE: char = '\u{EDA2}';
+    pub const PHONE: char = '\u{E8EA}';
+    /// 「網路」頁、網路上的電腦
+    pub const NETWORK: char = '\u{E968}';
     /// 「本機」頁
     pub const THIS_PC: char = '\u{E977}';
     /// 收合、展開側欄
     pub const SIDEBAR: char = '\u{E700}';
     pub const USB: char = '\u{E88E}';
     pub const MAP_DRIVE: char = '\u{E8CE}';
+    pub const DISCONNECT_DRIVE: char = '\u{E8CD}';
 }

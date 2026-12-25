@@ -33,6 +33,14 @@ pub fn free_space(free: u64) -> String {
     trf!("剩 {}", "{} free", format_size(Some(free)))
 }
 
+/// 側欄磁碟列的剩餘空間，寫得下和比較窄時的兩種寫法：（「剩 436 GB」, 「436 GB」）。
+/// 磁碟在「本機」底下又縮排一層，列比較窄，一百 GB 以上不寫小數。
+pub fn sidebar_free_space(free: u64) -> (String, String) {
+    const GB: u64 = 1 << 30;
+    let size = if free >= 100 * GB { format!("{} GB", group_digits((free + GB / 2) / GB)) } else { format_size(Some(free)) };
+    (trf!("剩 {}", "{} free", size.clone()), size)
+}
+
 /// 剩餘空間低於一成（側欄的用量條與文字變成紅色，同 Windows 的磁碟用量條）
 pub fn low_space(free: u64, total: u64) -> bool {
     total > 0 && free.saturating_mul(10) < total
@@ -52,6 +60,18 @@ pub fn format_date(year: u16, month: u16, day: u16, hour: u16, minute: u16) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_free_space_drops_the_decimal_on_large_drives() {
+        const GB: u64 = 1 << 30;
+        let shown = |free: u64| sidebar_free_space(free).1;
+        assert_eq!(shown(436 * GB + GB / 3), "436 GB");
+        assert_eq!(shown(1863 * GB + GB / 2), "1,864 GB");
+        assert_eq!(shown(99 * GB + GB / 2), "99.5 GB");
+        assert_eq!(shown(45 * GB + GB / 5), "45.2 GB");
+        let (long, short) = sidebar_free_space(353 * GB);
+        assert!(long.contains(&short));
+    }
 
     #[test]
     fn digits() {

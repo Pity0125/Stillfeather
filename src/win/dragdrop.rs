@@ -22,6 +22,7 @@
 use super::app::{self, id, App, NodeKind};
 use super::crumbs;
 use super::dropmenu::{self, Choice};
+use super::icons::{archive_icon, own_archive_icon};
 use super::tabs;
 use super::tree::FAVORITES_KEY;
 use super::undo;
@@ -109,7 +110,7 @@ unsafe fn add_ref(obj: *mut c_void) {
 
 /// 選取項目的拖曳資料。同一個資料夾的項目用該資料夾提供的物件（與檔案總管相同）；
 /// 搜尋結果跨資料夾時改用 SHCreateDataObject。
-fn data_object(owner: HWND, items: &[String]) -> Option<*mut c_void> {
+pub(super) fn data_object(owner: HWND, items: &[String]) -> Option<*mut c_void> {
     unsafe {
         if let Some(obj) = shellmenu::ui_object(owner, items, &IID_IDATAOBJECT) {
             return Some(obj);
@@ -139,6 +140,33 @@ struct SourceHelperVtbl {
     set_flags: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT,
 }
 
+/// 拖曳圖示裡的一個小圖
+enum DragIcon {
+    /// 系統影像清單裡的位置
+    System(i32),
+    /// 自己畫的壓縮檔圖示（用完要銷毀）
+    Own(HICON),
+}
+
+impl Drop for DragIcon {
+    fn drop(&mut self) {
+        if let DragIcon::Own(icon) = *self {
+            unsafe {
+                DestroyIcon(icon);
+            }
+        }
+    }
+}
+
+fn drag_icon(path: &str, size: i32) -> Option<DragIcon> {
+    if own_archive_icon(&paths::extension_lower(path)) && !super::device::is_dir(path) {
+        let icon = unsafe { archive_icon(size) };
+        return (icon != 0).then_some(DragIcon::Own(icon));
+    }
+    let index = system_icon_index(path);
+    (index >= 0).then_some(DragIcon::System(index))
+}
+
 /// 檔案或資料夾在系統圖示清單中的位置（用實際路徑，特殊資料夾會拿到自己的圖示）。
 fn system_icon_index(path: &str) -> i32 {
     let w = wide(path);
@@ -164,8 +192,8 @@ impl App {
         }
         // IImageList 與 HIMAGELIST 可以互換使用；這份清單由系統持有，不需釋放
         let himl = list as HIMAGELIST;
-        let icons: Vec<i32> = items.iter().take(3).map(|p| system_icon_index(p)).filter(|i| *i >= 0).collect();
         let icon = 48;
+        let icons: Vec<DragIcon> = items.iter().take(3).filter_map(|p| drag_icon(p, icon)).collect();
         let step = s(7);
         let stack = icon + step * (icons.len().max(1) as i32 - 1);
         let count = items.len();
@@ -194,9 +222,16 @@ impl App {
             super::theme::fill(dc, &rect, bg);
             let x0 = (w - stack) / 2;
             // 後面的圖示先畫，形成往右下疊的一疊
-            for (k, idx) in icons.iter().enumerate().rev() {
+            for (k, pic) in icons.iter().enumerate().rev() {
                 let off = step * k as i32;
-                (comctl().image_list_draw)(himl, *idx, dc, x0 + off, off, ILD_TRANSPARENT);
+                match *pic {
+                    DragIcon::System(index) => {
+                        (comctl().image_list_draw)(himl, index, dc, x0 + off, off, ILD_TRANSPARENT);
+                    }
+                    DragIcon::Own(own) => {
+                        DrawIconEx(dc, x0 + off, off, own, icon, icon, 0, 0, DI_NORMAL);
+                    }
+                }
             }
             if count > 1 {
                 // 數量徽章疊在圖示右上角
@@ -556,6 +591,42 @@ unsafe fn hdrop_paths(data: *mut c_void) -> Vec<String> {
     out
 }
 
+/// 資料物件裡的一個 DWORD（例如「Preferred DropEffect」）
+pub(super) unsafe fn get_dword(data: *mut c_void, format: u32) -> Option<u32> {
+    let fmt = FORMATETC { cfFormat: format as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT, lindex: -1, tymed: TYMED_HGLOBAL };
+    let mut med: STGMEDIUM = std::mem::zeroed();
+    if (vt::<DataObjectVtbl>(data).get_data)(data, &fmt, &mut med) < 0 {
+        return None;
+    }
+    let p = GlobalLock(med.hGlobal) as *const u32;
+    let value = (!p.is_null() && GlobalSize(med.hGlobal) >= 4).then(|| *p);
+    if !p.is_null() {
+        GlobalUnlock(med.hGlobal);
+    }
+    ReleaseStgMedium(&mut med);
+    value
+}
+
+/// 在資料物件上放一個 DWORD
+pub(super) unsafe fn set_dword(data: *mut c_void, format: u32, value: u32) {
+    let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+    if h == 0 {
+        return;
+    }
+    let p = GlobalLock(h) as *mut u32;
+    if p.is_null() {
+        GlobalFree(h);
+        return;
+    }
+    *p = value;
+    GlobalUnlock(h);
+    let fmt = FORMATETC { cfFormat: format as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT, lindex: -1, tymed: TYMED_HGLOBAL };
+    let mut med = STGMEDIUM { tymed: TYMED_HGLOBAL, hGlobal: h, pUnkForRelease: std::ptr::null_mut() };
+    if (vt::<DataObjectVtbl>(data).set_data)(data, &fmt, &mut med, 1) < 0 {
+        GlobalFree(h);
+    }
+}
+
 /// 拖曳圖示下方的說明文字。`kind` 為 DROPIMAGE_INVALID 時交還給系統與 Windows 的拖放目標。
 unsafe fn set_description(data: *mut c_void, kind: i32, message: &str, insert: &str) {
     let format = DESCRIPTION_FORMAT.with(|f| {
@@ -653,7 +724,7 @@ impl App {
                             None => Zone::None,
                         },
                         // 最近使用的檔案不是資料夾，不能放東西進去
-                        NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc => Zone::None,
+                        NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc | NodeKind::Network => Zone::None,
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }
@@ -661,7 +732,7 @@ impl App {
             DropWindow::Crumbs => {
                 let segments = app::crumb_model();
                 match crumbs::drop_hit(self.crumbs, pt).and_then(|i| segments.get(i).map(|s| (i, s.1.clone()))) {
-                    Some((i, path)) if paths::is_fully_qualified(&path) => Zone::Folder { path, mark: Mark::Crumb(i) },
+                    Some((i, path)) if paths::is_fully_qualified(&path) || paths::is_device_path(&path) => Zone::Folder { path, mark: Mark::Crumb(i) },
                     _ => Zone::None,
                 }
             }
@@ -777,7 +848,8 @@ impl App {
         let spring = match window {
             DropWindow::Tree => match st.zone {
                 Zone::Folder { mark: Mark::Tree(item), .. } => Some(Mark::Tree(item)),
-                _ => None,
+                // 「本機」不能放東西進去，停在上面照樣展開磁碟
+                _ => self.this_pc_at(pt).map(Mark::Tree),
             },
             DropWindow::Tabs(side) => tabs::drop_hit(self.strips[side.index()], pt).map(|i| Mark::Tab(side, i)),
             _ => None,
@@ -791,7 +863,7 @@ impl App {
             Some(Mark::Tree(item)) => {
                 let expanded = send(self.tree, TVM_GETITEMSTATE, item as usize, TVIS_EXPANDED as LPARAM) as u32 & TVIS_EXPANDED != 0;
                 if !expanded && now - st.spring_since > SPRING_MS {
-                    send(self.tree, TVM_EXPAND, TVE_EXPAND, item);
+                    self.expand_quietly(item);
                 }
             }
             Some(Mark::Tab(side, index)) => {
@@ -1016,13 +1088,15 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
         Zone::Folder { path, .. } if !st.shell.is_null() && e != DROPEFFECT_NONE => {
             // 由 Windows 執行移動、複製或建立捷徑（可能顯示進度、衝突或右鍵選單）
             // 可能是移動時，放下之前先看目的地原本有什麼（復原要用，見 undo::before_move）
-            let before = (e & DROPEFFECT_MOVE != 0 && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, path));
+            // 放進手機的不能復原、備註也不跟著走
+            let on_device = paths::is_device_path(path);
+            let before = (e & DROPEFFECT_MOVE != 0 && !st.paths.is_empty() && !on_device).then(|| undo::before_move(&st.paths, path));
             let mut out = allowed;
             if let Some(a) = app::app_opt() {
                 a.sizes_hold(&st.paths);
             }
             // 有備註的來源：放下之後讓備註跟著走
-            let notes = app::app_opt().and_then(|a| a.notes_before_drop(&st.paths, path));
+            let notes = app::app_opt().filter(|_| !on_device).and_then(|a| a.notes_before_drop(&st.paths, path));
             if (vt::<ShellDropVtbl>(st.shell).drop)(st.shell, data, keys, pt, &mut out) >= 0 {
                 result = out;
             }
@@ -1086,9 +1160,10 @@ unsafe fn right_drop(st: &DragState, folder: &str, keys: u32, pt: POINT, allowed
     SetForegroundWindow(owner);
     let choice = dropmenu::choose(owner, folder, st.data, allowed, same, default, pt);
     // 移動前先看目的地原本有什麼（復原要用）
-    let before = (matches!(choice, Choice::Move) && !st.paths.is_empty()).then(|| undo::before_move(&st.paths, folder));
+    let on_device = paths::is_device_path(folder);
+    let before = (matches!(choice, Choice::Move) && !st.paths.is_empty() && !on_device).then(|| undo::before_move(&st.paths, folder));
     let moving = matches!(choice, Choice::Move);
-    let notes = if moving || matches!(choice, Choice::Copy) { app::app_opt().and_then(|a| a.notes_before_drop(&st.paths, folder)) } else { None };
+    let notes = if (moving || matches!(choice, Choice::Copy)) && !on_device { app::app_opt().and_then(|a| a.notes_before_drop(&st.paths, folder)) } else { None };
     let done = match choice {
         Choice::Copy => forward_drop(st, MK_CONTROL, DROPEFFECT_COPY, pt),
         Choice::Move => forward_drop(st, MK_SHIFT, DROPEFFECT_MOVE, pt),

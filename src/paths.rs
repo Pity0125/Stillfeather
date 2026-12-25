@@ -50,13 +50,16 @@ pub fn unc_share_root(p: &str) -> Option<String> {
     (rl > 2).then(|| trim_end_sep(&p[..rl]).to_string())
 }
 
-/// 「上一層」要去的地方：一般是 [`parent`]；在共用資料夾的根目錄（`\\nas\share`）時是那台電腦的共用資料夾清單（`\\nas`）。
+/// 「上一層」要去的地方：一般是 [`parent`]；在共用資料夾的根目錄（`\\nas\share`）時是那台電腦的共用資料夾清單（`\\nas`），
+/// 共用資料夾清單再往上是「網路」頁。
 pub fn up_target(p: &str) -> Option<String> {
-    parent(p).or_else(|| {
-        let root = unc_share_root(p).filter(|r| same_path(r, p))?;
-        let server = &root[2..root[2..].find(is_sep)? + 2];
-        Some(format!("\\\\{server}"))
-    })
+    parent(p)
+        .or_else(|| {
+            let root = unc_share_root(p).filter(|r| same_path(r, p))?;
+            let server = &root[2..root[2..].find(is_sep)? + 2];
+            Some(format!("\\\\{server}"))
+        })
+        .or_else(|| unc_server(p).map(|_| NETWORK_PAGE.to_string()))
 }
 
 /// 是不是共用資料夾本身（`\\nas\share`）：在共用資料夾清單裡那一列，不能刪除、移動、重新命名
@@ -79,6 +82,10 @@ pub fn normalize_separators(p: &str) -> String {
 /// 根目錄長度：`C:\` → 3、`C:` → 2、`\\server\share` → 到 share 結尾。
 /// 不是完整路徑時回傳 0。
 pub fn root_len(p: &str) -> usize {
+    // 手機等裝置：「::this-pc\裝置名稱」是根目錄（見 [`is_device_path`]）
+    if let Some(rest) = p.strip_prefix(DEVICE_PREFIX) {
+        return if rest.is_empty() { 0 } else { DEVICE_PREFIX.len() + rest.find(is_sep).unwrap_or(rest.len()) };
+    }
     let b = p.as_bytes();
     if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
         return if b.len() >= 3 && (b[2] == b'\\' || b[2] == b'/') { 3 } else { 2 };
@@ -272,8 +279,8 @@ pub fn same_path_set(a: &[String], b: &[String]) -> bool {
 /// 拖放目標檢查：不能放進被拖曳的項目本身或它的子資料夾，
 /// 也不必放回它們原本所在的資料夾（全部都已經在那裡）。
 pub fn drop_target_ok(target: &str, sources: &[String]) -> bool {
-    // 只有電腦名稱的那一層（`\\nas`）是共用資料夾清單，不是真的資料夾
-    if unc_server(target).is_some() {
+    // 「網路」頁和共用資料夾清單（`\\nas`）不是真的資料夾
+    if is_virtual_list(target) {
         return false;
     }
     if sources.iter().any(|s| is_same_or_descendant(s, target)) {
@@ -285,7 +292,7 @@ pub fn drop_target_ok(target: &str, sources: &[String]) -> bool {
 /// 右鍵拖曳的放置目標：和 [`drop_target_ok`] 一樣，但可以放回原本的資料夾（同檔案總管，
 /// 在空白處放開會出現選單：建立捷徑、複製一份、壓縮程式的解壓縮…）。
 pub fn right_drop_target_ok(target: &str, sources: &[String]) -> bool {
-    drop_target_ok(target, sources) || (unc_server(target).is_none() && all_in_folder(target, sources))
+    drop_target_ok(target, sources) || (!is_virtual_list(target) && all_in_folder(target, sources))
 }
 
 /// 來源全都直接在 `folder` 裡（拖放到原本的位置）
@@ -411,6 +418,8 @@ pub enum DriveKind {
     Optical,
     Network,
     RamDisk,
+    /// 手機、相機等沒有磁碟代號的裝置
+    Device,
 }
 
 /// 磁碟顯示的名稱，和檔案總管相同：「Windows (C:)」；沒有磁碟區名稱時依種類，例如「本機磁碟 (D:)」。
@@ -428,6 +437,7 @@ pub fn drive_name(root: &str, label: &str, kind: DriveKind) -> Option<String> {
             DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
             DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
             DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
+            DriveKind::Device => tr!("行動裝置", "Portable Device"),
         }
         .to_string()
     };
@@ -442,6 +452,105 @@ pub fn is_drive_root(path: &str) -> bool {
 
 /// 「本機」頁（列出所有磁碟和剩餘空間）：分頁、上一頁／下一頁紀錄、分頁記錄與起始資料夾設定裡用這個記號代替路徑
 pub const DRIVES_PAGE: &str = "::this-pc";
+
+/// 「網路」頁（區域網路上的電腦和裝置）：和 [`DRIVES_PAGE`] 一樣用記號代替路徑
+pub const NETWORK_PAGE: &str = "::network";
+
+/// 路徑列裡代表「網路」頁的寫法（不分大小寫，結尾的反斜線不算）
+pub fn is_network_alias(text: &str) -> bool {
+    let t = text.trim().trim_matches('"').trim_end_matches('\\');
+    ["網路", "网络", "network", NETWORK_PAGE, "shell:networkplacesfolder", "::{f02c1a0d-be21-4350-88b0-7367fc96ef3c}"]
+        .iter()
+        .any(|a| t.eq_ignore_ascii_case(a))
+}
+
+/// 清單上不是真的資料夾：「網路」頁和一台電腦的共用資料夾清單（`\\nas`）。這兩層不能新增、貼上、刪除、改名或搜尋子資料夾
+pub fn is_virtual_list(p: &str) -> bool {
+    p == NETWORK_PAGE || unc_server(p).is_some()
+}
+
+/// 「網路」頁上電腦以外的裝置（`::network\名稱`，見 win/network.rs）
+pub fn is_network_device(p: &str) -> bool {
+    p.strip_prefix(NETWORK_PAGE).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// 手機、相機等沒有磁碟代號的裝置：在 Stillfeather 裡寫成「::this-pc\裝置名稱\資料夾…」。
+/// 這不是 Win32 路徑，不能交給檔案 API；瀏覽和檔案作業走殼層（win/device.rs）
+pub const DEVICE_PREFIX: &str = "::this-pc\\";
+
+pub fn is_device_path(p: &str) -> bool {
+    p.len() > DEVICE_PREFIX.len() && p.starts_with(DEVICE_PREFIX)
+}
+
+/// 裝置路徑整理：分隔符號統一、去掉「.」「..」和多餘的反斜線（不能交給 GetFullPathNameW）
+pub fn normalize_device(path: &str) -> String {
+    let path = normalize_separators(path);
+    let Some(rest) = path.strip_prefix(DEVICE_PREFIX) else { return path };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        DRIVES_PAGE.to_string()
+    } else {
+        format!("{DEVICE_PREFIX}{}", parts.join("\\"))
+    }
+}
+
+/// 裝置本身（不是裡面的資料夾）
+pub fn is_device_root(p: &str) -> bool {
+    is_device_path(p) && !trim_end_sep(p)[DEVICE_PREFIX.len()..].contains(is_sep)
+}
+
+/// 裝置資料夾裡的名稱：不含路徑分隔符號；同一層裡同名的第二個起加上「 (2)」（手機允許重複的名稱）
+pub fn unique_name(name: &str, seen: &mut std::collections::HashSet<String>) -> String {
+    let name: String = name.chars().map(|c| if is_sep(c) { '_' } else { c }).collect();
+    if seen.insert(name.clone()) {
+        return name;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name.as_str(), ""),
+    };
+    let mut n = 2;
+    loop {
+        let next = format!("{stem} ({n}){ext}");
+        if seen.insert(next.clone()) {
+            return next;
+        }
+        n += 1;
+    }
+}
+
+/// 給人看的寫法：裝置路徑寫成「本機\裝置\資料夾」，「網路」頁寫成「網路」，其他照原樣
+pub fn friendly(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix(DEVICE_PREFIX) {
+        return format!("{}\\{rest}", drives_page_title());
+    }
+    match p.strip_prefix(NETWORK_PAGE) {
+        Some(rest) if rest.is_empty() || rest.starts_with('\\') => format!("{}{rest}", network_page_title()),
+        _ => p.to_string(),
+    }
+}
+
+/// 路徑列輸入的「本機\裝置\…」換回裝置路徑
+pub fn device_alias(text: &str) -> Option<String> {
+    let t = text.trim().trim_matches('"');
+    let i = t.find(is_sep)?;
+    let (head, rest) = (&t[..i], t[i + 1..].trim_matches(is_sep));
+    (!rest.is_empty() && is_drives_alias(head)).then(|| join(DRIVES_PAGE, &normalize_separators(rest)))
+}
+
+/// 「網路」頁清單上的項目：電腦記在 `\\` 底下（完整路徑是 `\\名稱`），其他裝置記在「::network」底下
+pub fn is_network_listing_dir(dir: &str) -> bool {
+    dir == "\\\\" || dir == NETWORK_PAGE
+}
 
 /// 路徑列裡代表「本機」頁的寫法（不分大小寫，結尾的反斜線不算）
 pub fn is_drives_alias(text: &str) -> bool {
@@ -459,6 +568,14 @@ pub fn drives_page_title() -> &'static str {
     }
 }
 
+/// 「網路」頁的名稱（和檔案總管一樣）
+pub fn network_page_title() -> &'static str {
+    match crate::i18n::lang() {
+        crate::i18n::Lang::Simplified => "网络",
+        _ => tr!("網路", "Network"),
+    }
+}
+
 /// 分頁標題：資料夾名稱，根目錄則顯示整個根路徑。
 pub fn tab_title(path: &str) -> String {
     if path.is_empty() {
@@ -466,6 +583,12 @@ pub fn tab_title(path: &str) -> String {
     }
     if path == DRIVES_PAGE {
         return drives_page_title().to_string();
+    }
+    if path == NETWORK_PAGE {
+        return network_page_title().to_string();
+    }
+    if is_device_root(path) {
+        return trim_end_sep(path)[DEVICE_PREFIX.len()..].to_string();
     }
     let name = file_name(path);
     if name.is_empty() {
@@ -497,10 +620,26 @@ pub fn extension_lower(name: &str) -> String {
 
 /// 麵包屑：把路徑拆成（顯示名稱, 完整路徑）。
 /// `C:\Users\a` → [("C:", "C:\"), ("Users", "C:\Users"), ("a", "C:\Users\a")]；
-/// 網路路徑分成電腦（`\\nas`，點了列出它的共用資料夾）與共用資料夾（`share`）兩段。
+/// 網路路徑和檔案總管一樣從「網路」開始，接著是電腦（`nas`，點了列出它的共用資料夾）與共用資料夾（`share`）。
 pub fn segments(path: &str) -> Vec<(String, String)> {
     let p = normalize_separators(path);
     let p = trim_end_sep(&p);
+    if is_device_path(p) {
+        let mut out = vec![(drives_page_title().to_string(), DRIVES_PAGE.to_string())];
+        let mut current = DRIVES_PAGE.to_string();
+        for part in p[DEVICE_PREFIX.len()..].split(is_sep).filter(|c| !c.is_empty()) {
+            current = join(&current, part);
+            out.push((part.to_string(), current.clone()));
+        }
+        return out;
+    }
+    let network = || (network_page_title().to_string(), NETWORK_PAGE.to_string());
+    if p == NETWORK_PAGE {
+        return vec![network()];
+    }
+    if let Some(server) = unc_server(p).filter(|_| !is_extended(p)) {
+        return vec![network(), (server.to_string(), p.to_string())];
+    }
     let rl = root_len(p);
     if rl == 0 {
         return if p.is_empty() { vec![] } else { vec![(p.to_string(), p.to_string())] };
@@ -517,7 +656,8 @@ pub fn segments(path: &str) -> Vec<(String, String)> {
         match root[2..].find(is_sep) {
             Some(i) if root.starts_with("\\\\") && !is_extended(root) => {
                 let server = &root[..2 + i];
-                out.push((server.to_string(), server.to_string()));
+                out.push(network());
+                out.push((server[2..].to_string(), server.to_string()));
                 out.push((root[2 + i + 1..].to_string(), root.to_string()));
             }
             _ => out.push((root.to_string(), root.to_string())),
@@ -691,7 +831,8 @@ mod tests {
         assert!(!is_share_root("\\\\nas"));
         assert_eq!(up_target("\\\\nas\\share").as_deref(), Some("\\\\nas"));
         assert_eq!(up_target("\\\\nas\\share\\a").as_deref(), Some("\\\\nas\\share"));
-        assert_eq!(up_target("\\\\nas"), None);
+        assert_eq!(up_target("\\\\nas").as_deref(), Some(NETWORK_PAGE));
+        assert_eq!(up_target(NETWORK_PAGE), None);
         assert_eq!(up_target("C:\\"), None);
         // 共用資料夾清單的分頁標題是電腦名稱；共用資料夾根目錄照舊是整個 \\nas\share
         assert_eq!(tab_title("\\\\nas"), "nas");
@@ -699,6 +840,25 @@ mod tests {
         // 共用資料夾清單那一層不接受拖放；共用資料夾本身可以
         assert!(!drop_target_ok("\\\\nas", &["C:\\a.txt".to_string()]));
         assert!(drop_target_ok("\\\\nas\\share", &["C:\\a.txt".to_string()]));
+    }
+
+    #[test]
+    fn network_page() {
+        for t in ["網路", "网络", "Network", "NETWORK", " network\\ ", "\"網路\"", "shell:NetworkPlacesFolder", "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", NETWORK_PAGE] {
+            assert!(is_network_alias(t), "{t}");
+        }
+        assert!(!is_network_alias("networks") && !is_network_alias("C:\\network"));
+        assert!(is_virtual_list(NETWORK_PAGE) && is_virtual_list("\\\\nas") && !is_virtual_list("\\\\nas\\share") && !is_virtual_list("C:\\"));
+        assert!(is_network_device("::network\\Living Room TV") && !is_network_device(NETWORK_PAGE) && !is_network_device("\\\\nas"));
+        assert_eq!(join("\\\\", "nas"), "\\\\nas");
+        assert!(is_network_listing_dir("\\\\") && is_network_listing_dir(NETWORK_PAGE) && !is_network_listing_dir("\\\\nas"));
+        assert_eq!(tab_title(NETWORK_PAGE), "網路");
+        assert_eq!(tab_title("::network\\TV"), "TV");
+        assert_eq!(friendly(NETWORK_PAGE), "網路");
+        assert_eq!(friendly("::network\\TV"), "網路\\TV");
+        assert_eq!(parent(NETWORK_PAGE), None);
+        assert!(!is_fully_qualified(NETWORK_PAGE) && !is_drive_root(NETWORK_PAGE) && !is_unc(NETWORK_PAGE));
+        assert!(!drop_target_ok(NETWORK_PAGE, &["C:\\a.txt".to_string()]));
     }
 
     #[test]
@@ -711,10 +871,13 @@ mod tests {
         assert_eq!(segments("D:\\"), vec![("D:".to_string(), "D:\\".to_string())]);
         // 網路路徑：電腦、共用資料夾、子資料夾各一段（點電腦那一段列出它的共用資料夾）
         let u = segments("\\\\nas\\share\\photos");
-        assert_eq!(u[0], ("\\\\nas".to_string(), "\\\\nas".to_string()));
-        assert_eq!(u[1], ("share".to_string(), "\\\\nas\\share".to_string()));
-        assert_eq!(u[2], ("photos".to_string(), "\\\\nas\\share\\photos".to_string()));
-        assert_eq!(segments("\\\\nas"), vec![("\\\\nas".to_string(), "\\\\nas".to_string())]);
+        let network = ("網路".to_string(), NETWORK_PAGE.to_string());
+        assert_eq!(u[0], network);
+        assert_eq!(u[1], ("nas".to_string(), "\\\\nas".to_string()));
+        assert_eq!(u[2], ("share".to_string(), "\\\\nas\\share".to_string()));
+        assert_eq!(u[3], ("photos".to_string(), "\\\\nas\\share\\photos".to_string()));
+        assert_eq!(segments("\\\\nas"), vec![network.clone(), ("nas".to_string(), "\\\\nas".to_string())]);
+        assert_eq!(segments(NETWORK_PAGE), vec![network]);
         assert!(segments("").is_empty());
     }
 
@@ -816,5 +979,43 @@ mod tests {
         assert_eq!(resolve_relative(base, "\\\\?\\C:\\x"), None);
         // 沒有目前資料夾（新分頁還沒讀完）
         assert_eq!(resolve_relative("", "abc"), None);
+    }
+
+    #[test]
+    fn device_paths_behave_like_folders() {
+        let dcim = "::this-pc\\Pixel 7\\Internal\\DCIM";
+        assert!(is_device_path(dcim) && !is_device_root(dcim));
+        assert!(is_device_root("::this-pc\\Pixel 7") && !is_device_path(DRIVES_PAGE));
+        assert!(!is_fully_qualified(dcim) && !is_drive_root("::this-pc\\Pixel 7"));
+        assert_eq!(parent(dcim).as_deref(), Some("::this-pc\\Pixel 7\\Internal"));
+        assert_eq!(parent("::this-pc\\Pixel 7\\Internal").as_deref(), Some("::this-pc\\Pixel 7"));
+        assert_eq!(parent("::this-pc\\Pixel 7"), None);
+        assert!(is_root("::this-pc\\Pixel 7"));
+        assert_eq!(file_name(dcim), "DCIM");
+        assert_eq!(tab_title("::this-pc\\Pixel 7"), "Pixel 7");
+        assert_eq!(join("::this-pc\\Pixel 7", "Internal"), "::this-pc\\Pixel 7\\Internal");
+        let labels: Vec<String> = segments(dcim).into_iter().map(|s| s.0).collect();
+        assert_eq!(labels, ["本機", "Pixel 7", "Internal", "DCIM"]);
+        assert_eq!(segments(dcim)[0].1, DRIVES_PAGE);
+        assert_eq!(friendly(dcim), "本機\\Pixel 7\\Internal\\DCIM");
+        assert_eq!(friendly("C:\\a"), "C:\\a");
+        assert_eq!(device_alias("本機\\Pixel 7\\Internal\\DCIM").as_deref(), Some(dcim));
+        assert_eq!(device_alias("This PC/Pixel 7").as_deref(), Some("::this-pc\\Pixel 7"));
+        assert_eq!(device_alias("C:\\Users"), None);
+        assert_eq!(device_alias("本機"), None);
+    }
+
+    #[test]
+    fn names_inside_devices_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        assert_eq!(unique_name("a.jpg", &mut seen), "a.jpg");
+        assert_eq!(unique_name("a.jpg", &mut seen), "a (2).jpg");
+        assert_eq!(unique_name("a.jpg", &mut seen), "a (3).jpg");
+        assert_eq!(unique_name("x/y", &mut seen), "x_y");
+        assert_eq!(normalize_device(r"::this-pc\Phone\DCIM\..\Music\"), r"::this-pc\Phone\Music");
+        assert_eq!(normalize_device("::this-pc\\Phone/./x"), r"::this-pc\Phone\x");
+        assert_eq!(normalize_device(r"::this-pc\Phone\.."), DRIVES_PAGE);
+        assert_eq!(unique_name(".nomedia", &mut seen), ".nomedia");
+        assert_eq!(unique_name(".nomedia", &mut seen), ".nomedia (2)");
     }
 }

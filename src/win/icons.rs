@@ -1,5 +1,6 @@
 //! 系統圖示快取。清單只依副檔名取圖示（SHGFI_USEFILEATTRIBUTES），不讀取檔案內容；
 //! 每種副檔名只取一次。清單列高由影像清單高度決定，所以把圖示置中放進較高的影像。
+//! 壓縮檔在 Windows 只給得出「拉鍊資料夾」或空白檔案時，改用自己畫的圖示（`feather_core::archiveicon`）。
 //!
 //! 圖示類的檢視（超大／大／中圖示、並排、內容）另有一份大圖示影像清單，索引與小圖示清單一致
 //! （同一個項目在兩份清單用同一個索引），切換大小時依原本的順序重新載入。
@@ -9,10 +10,13 @@ use super::util::*;
 use feather_core::entry::Entry;
 use feather_core::view;
 use feather_core::winres;
-use std::collections::HashMap;
+use feather_core::{archiveicon, category};
+use std::collections::{HashMap, HashSet};
 
 /// 透明的那一格（有縮圖的項目用它，縮圖由清單自繪畫在同一個位置）
 const BLANK_KEY: &str = "\\blank";
+/// 系統影像清單裡指定的圖示：「\\sys:索引」
+const SYS_PREFIX: &str = "\\sys:";
 
 pub struct Icons {
     pub list: HIMAGELIST,
@@ -29,6 +33,8 @@ pub struct Icons {
     pub big_px: [i32; 2],
     /// 依加入影像清單的順序記下每個鍵（副檔名，或資料夾），重建大圖示清單時照同樣順序載入
     order: Vec<(String, bool)>,
+    /// 改用自己畫的壓縮檔圖示的副檔名
+    own: HashSet<String>,
     /// 每個檔案各自的圖示（捷徑、程式…，見 fileicons.rs）：檔案的鍵 → 索引
     files: HashMap<String, i32>,
 }
@@ -57,6 +63,7 @@ impl Icons {
             big: [0; 2],
             big_px: [0; 2],
             order: Vec::new(),
+            own: HashSet::new(),
             files: HashMap::new(),
         };
         icons.tree_blank = icons.add_blank();
@@ -105,7 +112,7 @@ impl Icons {
                 self.order.push((BLANK_KEY.to_string(), false));
                 for slot in 0..2 {
                     if self.big[slot] != 0 {
-                        add_big(self.big[slot], self.big_px[slot], BLANK_KEY, false);
+                        add_big(self.big[slot], self.big_px[slot], BLANK_KEY, false, false);
                     }
                 }
             }
@@ -160,7 +167,7 @@ impl Icons {
         for slot in 0..2 {
             if self.big[slot] != 0 {
                 unsafe {
-                    add_big(self.big[slot], self.big_px[slot], &ext, false);
+                    add_big(self.big[slot], self.big_px[slot], &ext, false, self.own.contains(&ext));
                 }
             }
         }
@@ -180,6 +187,18 @@ impl Icons {
         index
     }
 
+    /// 系統影像清單裡第 `sys` 個圖示（「網路」上的電腦和裝置各有各的）在清單裡的索引
+    pub fn system_index(&mut self, sys: i32) -> i32 {
+        let key = format!("{SYS_PREFIX}{sys}");
+        if let Some(i) = self.map.get(&key) {
+            return *i;
+        }
+        let icon = unsafe { sized_system_icon(sys, self.icon_px) };
+        let index = if icon == 0 { self.folder_index() } else { unsafe { self.add(&key, false, false, icon) } };
+        self.map.insert(key, index);
+        index
+    }
+
     /// 資料夾的圖示索引（麵包屑的子資料夾選單用，與清單裡的資料夾相同）
     pub fn folder_index(&mut self) -> i32 {
         const KEY: &str = "\\dir";
@@ -192,40 +211,33 @@ impl Icons {
     }
 
     unsafe fn load(&mut self, ext: &str, is_dir: bool) -> i32 {
-        let name = if is_dir {
-            "folder".to_string()
-        } else if ext.is_empty() {
-            "file".to_string()
-        } else {
-            format!("file.{ext}")
-        };
-        let w = wide(&name);
-        let mut info: SHFILEINFOW = std::mem::zeroed();
-        let attrs = if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-        let ok = SHGetFileInfoW(
-            w.as_ptr(),
-            attrs,
-            &mut info,
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-        );
-        if ok == 0 || info.hIcon == 0 {
+        let own = !is_dir && own_archive_icon(ext);
+        let icon = if own { archive_icon(self.icon_px) } else { small_icon(ext, is_dir) };
+        if icon == 0 {
             return -1;
         }
-        let padded = padded_icon(info.hIcon, self.icon_px, self.row_px);
+        self.add(ext, is_dir, own, icon)
+    }
+
+    /// 把小圖示 `icon`（加進清單後就銷毀）放進清單，大圖示清單同一格放對應的大圖示
+    unsafe fn add(&mut self, ext: &str, is_dir: bool, own: bool, icon: HICON) -> i32 {
+        let padded = padded_icon(icon, self.icon_px, self.row_px);
         let index = if padded != 0 {
             let i = (comctl().image_list_replace_icon)(self.list, -1, padded);
             DestroyIcon(padded);
             i
         } else {
-            (comctl().image_list_replace_icon)(self.list, -1, info.hIcon)
+            (comctl().image_list_replace_icon)(self.list, -1, icon)
         };
-        DestroyIcon(info.hIcon);
+        DestroyIcon(icon);
         if index >= 0 {
+            if own {
+                self.own.insert(ext.to_string());
+            }
             self.order.push((ext.to_string(), is_dir));
             for slot in 0..2 {
                 if self.big[slot] != 0 {
-                    add_big(self.big[slot], self.big_px[slot], ext, is_dir);
+                    add_big(self.big[slot], self.big_px[slot], ext, is_dir, own);
                 }
             }
         }
@@ -243,7 +255,7 @@ impl Icons {
         }
         for (ext, is_dir) in &self.order {
             unsafe {
-                add_big(list, px, ext, *is_dir);
+                add_big(list, px, ext, *is_dir, self.own.contains(ext));
             }
         }
         let old = std::mem::replace(&mut self.big[slot], list);
@@ -269,14 +281,21 @@ impl Icons {
         self.tree = 0;
         self.big = [0; 2];
         self.order.clear();
+        self.own.clear();
         self.map.clear();
         self.files.clear();
     }
 }
 
 /// 把一個大圖示加進大圖示清單；取不到時（以及透明的那一格）放透明圖，讓索引仍與小圖示清單一致。
-unsafe fn add_big(list: HIMAGELIST, px: i32, ext: &str, is_dir: bool) {
-    let mut icon = if ext == BLANK_KEY { 0 } else { big_icon(ext, is_dir, px) };
+/// `own`：用自己畫的壓縮檔圖示。
+unsafe fn add_big(list: HIMAGELIST, px: i32, ext: &str, is_dir: bool, own: bool) {
+    let mut icon = match ext {
+        BLANK_KEY => 0,
+        _ if ext.starts_with(SYS_PREFIX) => ext[SYS_PREFIX.len()..].parse().map_or(0, |i| sized_system_icon(i, px)),
+        _ if own => archive_icon(px),
+        _ => big_icon(ext, is_dir, px),
+    };
     if icon == 0 {
         icon = make_icon(&vec![0u32; (px * px) as usize], px, px);
     }
@@ -308,22 +327,60 @@ unsafe fn system_icon(index: i32, source: i32) -> Option<(Vec<u32>, i32, i32)> {
     pixels
 }
 
-/// 依副檔名取得邊長 `px` 的圖示（大小的處理見 [`sized_system_icon`]）
-unsafe fn big_icon(ext: &str, is_dir: bool, px: i32) -> HICON {
-    let name = if is_dir {
-        "folder".to_string()
+/// 用來向 Windows 要圖示的假檔名（只看副檔名，不必真的有這個檔案）
+fn sample_name(ext: &str, is_dir: bool) -> Vec<u16> {
+    if is_dir {
+        wide("folder")
     } else if ext.is_empty() {
-        "file".to_string()
+        wide("file")
     } else {
-        format!("file.{ext}")
-    };
-    let w = wide(&name);
+        wide(&format!("file.{ext}"))
+    }
+}
+
+/// 依副檔名（或資料夾）問系統：`flags` 決定要圖示本身還是系統影像清單的索引
+unsafe fn shell_info(ext: &str, is_dir: bool, flags: u32) -> Option<SHFILEINFOW> {
+    let name = sample_name(ext, is_dir);
     let mut info: SHFILEINFOW = std::mem::zeroed();
     let attrs = if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-    if SHGetFileInfoW(w.as_ptr(), attrs, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES) == 0 {
-        return 0;
+    let ok = SHGetFileInfoW(name.as_ptr(), attrs, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, flags | SHGFI_USEFILEATTRIBUTES);
+    (ok != 0).then_some(info)
+}
+
+/// 系統的小圖示，取不到是 0；呼叫端負責 DestroyIcon
+unsafe fn small_icon(ext: &str, is_dir: bool) -> HICON {
+    shell_info(ext, is_dir, SHGFI_ICON | SHGFI_SMALLICON).map_or(0, |i| i.hIcon)
+}
+
+/// 依副檔名取得邊長 `px` 的圖示（大小的處理見 [`sized_system_icon`]）
+unsafe fn big_icon(ext: &str, is_dir: bool, px: i32) -> HICON {
+    shell_info(ext, is_dir, SHGFI_SYSICONINDEX).map_or(0, |i| sized_system_icon(i.iIcon, px))
+}
+
+/// 這種副檔名（小寫）的檔案要不要改用自己畫的壓縮檔圖示：是壓縮檔，而 Windows 給的是空白檔案，
+/// 或內建的「拉鍊資料夾」（壓縮軟體、光碟映像自己的圖示照用）。見 `feather_core::archiveicon::replaces`。
+pub(super) fn own_archive_icon(ext: &str) -> bool {
+    if !category::is_archive_ext(ext) {
+        return false;
     }
-    sized_system_icon(info.iIcon, px)
+    // 空白檔案：和一個沒有人登錄的副檔名拿到同一個圖示
+    let index = |ext: &str| unsafe { shell_info(ext, false, SHGFI_SYSICONINDEX) }.map(|i| i.iIcon);
+    let blank = index(ext) == index("stillfeather-unknown");
+    archiveicon::replaces(ext, blank, default_icon_source(ext).as_deref())
+}
+
+/// 這種副檔名登錄的圖示來源（`"…dll",索引`）；沒有登錄是 None
+fn default_icon_source(ext: &str) -> Option<String> {
+    let assoc = wide(&format!(".{ext}"));
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let hr = unsafe { AssocQueryStringW(0, ASSOCSTR_DEFAULTICON, assoc.as_ptr(), std::ptr::null(), buf.as_mut_ptr(), &mut len) };
+    (hr == 0).then(|| from_wide(&buf))
+}
+
+/// 自己畫的壓縮檔圖示，邊長 `px`；呼叫端負責 DestroyIcon
+pub(super) unsafe fn archive_icon(px: i32) -> HICON {
+    make_icon(&archiveicon::pixels(px.max(1) as usize), px.max(1), px.max(1))
 }
 
 /// 系統影像清單裡第 `index` 個圖示做成邊長 `px` 的圖示，做不出來是 0；呼叫端負責 DestroyIcon。

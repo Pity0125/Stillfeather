@@ -2,13 +2,20 @@
 //! 畫面在 win/drives.rs；分頁以 `Tab::drives` 標記，路徑欄位是空的，紀錄裡用 `paths::DRIVES_PAGE` 代替。
 
 use super::*;
+use crate::win::device;
 use crate::win::drives::{self, Action, Drive};
 use crate::win::scrollbar::list_bar;
-use crate::win::tree::drive_place;
+use crate::win::tree::{drive_place, Place};
+use feather_core::paths::DriveKind;
 
-/// 「4 個磁碟」
-fn count_text(n: usize) -> String {
-    trn!(n; "{} 個磁碟", "{} drive", "{} drives", group_digits(n as u64))
+/// 「4 個磁碟」「4 個磁碟、1 個裝置」
+fn count_text(drives: usize, devices: usize) -> String {
+    let text = trn!(drives; "{} 個磁碟", "{} drive", "{} drives", group_digits(drives as u64));
+    if devices == 0 {
+        return text;
+    }
+    let extra = trn!(devices; "{} 個裝置", "{} device", "{} devices", group_digits(devices as u64));
+    format!("{text}{}{extra}", tr!("、", ", "))
 }
 
 /// 讀取失敗、已取消之類的狀態：要照樣顯示，不能被磁碟資訊蓋掉
@@ -43,7 +50,51 @@ impl App {
                 space: paths::drive_root(&root).and_then(|r| self.drive_space.get(&r).copied()),
                 root,
             })
+            .chain(self.devices.iter().map(|d| Drive { root: d.path.clone(), title: d.name.clone(), kind: DriveKind::Device, place: Place::Phone, space: None }))
             .collect()
+    }
+
+    /// 在背景找手機、相機等沒有磁碟代號的裝置（見 win/device.rs）。Stillfeather 自己開的選取視窗（選圖示、選資料夾）不找
+    pub(in crate::win) fn scan_devices(&mut self) {
+        if self.picker.as_ref().is_some_and(|p| p.req.no_system) {
+            return;
+        }
+        if self.device_scan {
+            self.device_rescan = true;
+            return;
+        }
+        self.device_scan = true;
+        std::thread::spawn(|| crate::win::app::post(WorkerMsg::Devices(device::devices())));
+    }
+
+    /// 找到的裝置有變：側欄、「本機」頁跟著換；拔掉的裝置上開著的分頁回「本機」
+    pub(super) fn on_devices(&mut self, devices: Vec<device::Device>) {
+        self.device_scan = false;
+        if std::mem::take(&mut self.device_rescan) {
+            self.scan_devices();
+        }
+        if devices == self.devices {
+            return;
+        }
+        crate::win::crashlog::crumb("手機等裝置：清單變了");
+        device::forget();
+        let removed: Vec<String> = self.devices.iter().filter(|old| !devices.iter().any(|d| d.path == old.path)).map(|d| d.path.clone()).collect();
+        self.devices = devices;
+        self.refresh_drives();
+        let gone: Vec<(TabId, String)> = self
+            .tabs
+            .iter()
+            .filter(|(_, t)| !t.search_mode && removed.iter().any(|r| paths::is_same_or_descendant(r, &t.path)))
+            .map(|(id, t)| (*id, t.path.clone()))
+            .collect();
+        for (id, path) in gone {
+            // 選取視窗沒有「本機」頁：回使用者資料夾
+            let target = if self.picker_mode() { fs::profile_dir() } else { paths::DRIVES_PAGE.into() };
+            if id == self.active_tab_id() {
+                self.set_footer(trf!("「{}」拔掉了，改為顯示「{}」", "“{}” was unplugged, so “{}” is shown instead", paths::tab_title(&path), paths::tab_title(&target)));
+            }
+            self.navigate(id, &target, NavKind::NoHistory, vec![]);
+        }
     }
 
     /// 清單和磁碟卡片二選一顯示，卡片的內容與選取跟著分頁。焦點在被藏起來的那一個時移到看得到的那一個
@@ -97,7 +148,7 @@ impl App {
             Some(s) if changed => self.crossfade(self.content_fade_areas(s), anim::CROSSFADE_MS),
             _ => anim::Crossfade::none(),
         };
-        let count = fs::drives().len();
+        let count = count_text(fs::drives().len(), self.devices.len());
         let Some(tab) = self.tabs.get_mut(&tab_id) else { return };
         // 還在讀的資料夾、搜尋不要了
         tab.begin_work();
@@ -146,7 +197,7 @@ impl App {
         if let Some(root) = select.into_iter().next() {
             tab.drive_cursor = Some(root);
         }
-        tab.status = count_text(count);
+        tab.status = count;
         if let Some(s) = side {
             self.refresh_list(s, true);
         }
@@ -167,7 +218,7 @@ impl App {
         if !self.tabs.values().any(|t| t.drives) {
             return;
         }
-        let text = count_text(fs::drives().len());
+        let text = count_text(fs::drives().len(), self.devices.len());
         for t in self.tabs.values_mut().filter(|t| t.drives && !t.search_mode && !t.loading && !status_is_problem(&t.status)) {
             t.status = text.clone();
         }

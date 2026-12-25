@@ -294,7 +294,7 @@ impl App {
         match node.kind {
             NodeKind::Drive => drive_letter(&node.path),
             NodeKind::Favorite { .. } if paths::is_drive_root(&node.path) => drive_letter(&node.path),
-            NodeKind::Favorite { .. } if place_of(node) == Some(Place::Folder) => self.tree_item_text(item).chars().next().map(|c| c.to_uppercase().collect()),
+            NodeKind::Favorite { .. } if matches!(place_of(node), Some(Place::Folder | Place::Computer)) => self.tree_item_text(item).chars().next().map(|c| c.to_uppercase().collect()),
             _ => None,
         }
     }
@@ -309,7 +309,7 @@ impl App {
                 Some(if expanded { label } else { trf!("{label}（已收起）", "{label} (collapsed)") })
             }
             NodeKind::Drive => {
-                let space = paths::drive_root(&node.path).and_then(|r| self.drive_space.get(&r).copied());
+                let space = paths::drive_root(&node.path).and_then(|r| self.drive_space.get(&r).copied()).filter(|_| self.settings.sidebar_drive_space);
                 Some(match space {
                     Some((free, total)) => format!("{label}\n{}", feather_core::drivepage::space_text(free, total)),
                     None => label,

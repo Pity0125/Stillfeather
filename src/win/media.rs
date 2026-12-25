@@ -100,7 +100,7 @@ impl Loader {
             self.pending.remove(&r.key);
         }
         for e in entries {
-            if e.media.is_some() || !media::wants(e) {
+            if e.media.is_some() || !media::wants(e) || feather_core::paths::is_device_path(&e.dir) {
                 continue;
             }
             let key = key_of(e);
