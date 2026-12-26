@@ -77,6 +77,20 @@ impl Notes {
         self.live.is_empty() && self.binned.is_empty()
     }
 
+    /// 不含收起來的（刪到資源回收筒的）那些
+    pub fn live_only(&self) -> Notes {
+        Notes { live: self.live.clone(), binned: Vec::new() }
+    }
+
+    /// 併入另一份（匯入設定檔）：同一個項目用 `other` 的，原本其他的留著。回傳有沒有變
+    pub fn merge(&mut self, other: &Notes) -> bool {
+        let mut changed = false;
+        for n in other.live.values().flat_map(HashMap::values) {
+            changed |= self.set(&n.path, &n.text);
+        }
+        changed
+    }
+
     /// 有備註的項目數
     pub fn len(&self) -> usize {
         self.live.values().map(HashMap::len).sum()

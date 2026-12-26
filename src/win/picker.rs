@@ -4,6 +4,9 @@
 //! 不佔用單一實例、不檢查更新，記錄檔另外寫成 picker-trace.log 等。在裡面改的排序、檢視等會併進主視窗
 //! 的設定檔與資料夾檢視記錄（只併改過的部分；Stillfeather 自己開的選擇器不寫）。
 //!
+//! 清單和 Windows 的開啟視窗一樣：桌面合併「公用」桌面的項目；捷徑當成它指向的東西（資料夾的捷徑可以進去、
+//! 檔案的捷徑照目標套用類型篩選、選定時交給程式目標的路徑），程式要求保留捷徑時除外。
+//!
 //! 介面只保留選檔需要的部分：上一頁／下一頁／上一層、重新整理、路徑列、搜尋、新增資料夾、排序與檢視、
 //! 左側資料夾樹、檔案清單，以及底部的檔名欄、檔案類型、確定與取消。沒有分頁與雙欄。
 //! 選好後把路徑寫進結果檔，以結束代碼告訴取代元件是確定、取消，還是改用 Windows 原本的視窗。
@@ -20,16 +23,64 @@ use super::menu::Item;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
+use feather_core::entry::Entry;
 use feather_core::install;
 use feather_core::paths;
 use feather_core::picker::{self, Filter, Mode, Request, Response};
 use feather_core::workspace::Side;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 這個程序是選擇器（寫設定檔、資料夾檢視記錄時只併入在這裡改過的部分，見 app::write_settings）
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Stillfeather 自己開的選擇器（選側欄圖示、起始資料夾；不寫設定與檢視記錄）
 static INTERNAL: AtomicBool = AtomicBool::new(false);
+/// 捷徑當成它指向的東西（請求沒有要求保留捷徑時）
+static FOLLOW_LINKS: AtomicBool = AtomicBool::new(false);
+
+/// 捷徑的目標（指向的路徑、是不是資料夾）；讀不到時是 None
+type LinkTarget = Option<(String, bool)>;
+
+thread_local! {
+    /// 清單上捷徑的目標（依完整路徑和修改時間），換類型篩選、重新整理時不必再讀捷徑檔
+    static LINKS: RefCell<HashMap<(String, u64), LinkTarget>> = RefCell::new(HashMap::new());
+}
+
+/// 清單上這個項目是捷徑而且要當成目標時，回傳它的目標。指向已經不在的本機檔案時回傳 None
+fn link_target(e: &Entry) -> LinkTarget {
+    if e.is_dir || !FOLLOW_LINKS.load(Ordering::Relaxed) || paths::extension_lower(&e.name) != "lnk" {
+        return None;
+    }
+    let key = (e.full_path(), e.modified);
+    if let Some(found) = LINKS.with(|m| m.borrow().get(&key).cloned()) {
+        return found;
+    }
+    let found = super::recent::shortcut_target(&key.0).filter(|(t, folder)| *folder || !fs::on_local_drive(t) || fs::attributes(t).is_some());
+    LINKS.with(|m| m.borrow_mut().insert(key, found.clone()));
+    found
+}
+
+/// 類型篩選要不要顯示這個項目：捷徑另外照它指向的檔案判斷；指向資料夾的捷徑和資料夾一樣一律顯示
+pub(super) fn shows_entry(filter: &Filter, e: &Entry) -> bool {
+    filter.matches(&e.name, e.is_dir) || link_target(e).is_some_and(|(t, folder)| filter.matches(paths::file_name(&t), folder))
+}
+
+/// 資料夾本身，或指向資料夾的捷徑：回傳要進去（或選定）的資料夾
+fn as_folder(e: &Entry) -> Option<String> {
+    if e.is_dir {
+        return Some(e.full_path());
+    }
+    link_target(e).filter(|(_, folder)| *folder).map(|(t, _)| t)
+}
+
+/// 要交給程式的路徑：捷徑換成指向的檔案或資料夾（目標不在時也換，「找不到」的訊息才會指出是哪一個）
+fn follow_link(path: String) -> String {
+    if !FOLLOW_LINKS.load(Ordering::Relaxed) {
+        return path;
+    }
+    super::recent::shortcut_target(&path).map_or(path, |(t, _)| t)
+}
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -125,12 +176,14 @@ pub fn run(request_path: &str) -> i32 {
     };
     ACTIVE.store(true, Ordering::Relaxed);
     INTERNAL.store(req.no_system, Ordering::Relaxed);
+    FOLLOW_LINKS.store(!req.no_deref, Ordering::Relaxed);
     super::crashlog::install_named("picker-");
     super::crashlog::crumb("選擇器：啟動");
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         OleInitialize(std::ptr::null_mut());
     }
+    fs::merge_public_desktop();
     let code = app::run(Vec::new(), Some(Picker::new(req)));
     super::crashlog::crumb("選擇器：結束");
     code
@@ -150,6 +203,23 @@ pub fn choose_folder(owner: HWND, title: &str, ok: &str, start: &str) -> Option<
     choose(owner, title, ok, req)
 }
 
+/// 同 [`choose_file`]，問要存到哪裡：檔名先填 `name`，檔案已經存在時先問要不要取代
+pub fn save_file(owner: HWND, title: &str, ok: &str, types: Vec<picker::FileType>, ext: &str, name: &str, default_folder: &str) -> Option<String> {
+    let req = Request {
+        mode: picker::Mode::Save,
+        default_folder: default_folder.to_string(),
+        file_name: name.to_string(),
+        types,
+        type_index: 1,
+        default_ext: ext.to_string(),
+        overwrite_prompt: true,
+        strict_types: true,
+        no_readonly: true,
+        ..Default::default()
+    };
+    choose(owner, title, ok, req)
+}
+
 fn choose(owner: HWND, title: &str, ok: &str, req: Request) -> Option<String> {
     let pid = std::process::id();
     let tag = format!("Stillfeather-choose-{pid}-{}", unsafe { GetTickCount64() });
@@ -159,7 +229,7 @@ fn choose(owner: HWND, title: &str, ok: &str, req: Request) -> Option<String> {
     let req = Request {
         title: title.to_string(),
         ok_label: ok.to_string(),
-        must_exist: true,
+        must_exist: req.mode != picker::Mode::Save,
         owner,
         enable_owner: true,
         host_pid: pid,
@@ -407,7 +477,7 @@ impl App {
         let folders = p.req.mode == Mode::Folders;
         let edit = p.name_edit;
         let entries = self.selected_entries(side);
-        let names: Vec<&str> = entries.iter().filter(|e| e.is_dir == folders).map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = entries.iter().filter(|e| as_folder(e).is_some() == folders).map(|e| e.name.as_str()).collect();
         if names.is_empty() {
             return;
         }
@@ -420,14 +490,13 @@ impl App {
         if self.active_tab().is_some_and(|t| t.loading) {
             return;
         }
-        let entries = self.selected_entries(side);
-        let mut files: Vec<String> = entries.iter().filter(|e| !e.is_dir).map(|e| e.full_path()).collect();
-        let mut dirs: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
-        // 只雙擊一個資料夾的捷徑：進去那個資料夾（和 Windows 的開啟視窗相同）
-        if entries.len() == 1 {
-            if let Some(folder) = files.first().and_then(|f| super::recent::folder_target(f)) {
-                files.clear();
-                dirs = vec![folder];
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        for e in self.selected_entries(side) {
+            // 資料夾的捷徑和資料夾一樣：進去它指向的地方
+            match as_folder(&e) {
+                Some(dir) => dirs.push(dir),
+                None => files.push(e.full_path()),
             }
         }
         if mode == Mode::Files && !files.is_empty() {
@@ -450,6 +519,17 @@ impl App {
         }
     }
 
+    /// 打的名稱對應的位置：目前資料夾裡沒有時，看清單上有沒有同名的項目（桌面上「公用」桌面的項目）
+    fn picker_resolve(&self, folder: &str, name: &str) -> String {
+        let path = picker::resolve(folder, name);
+        if fs::attributes(&path).is_none() {
+            if let Some(e) = self.active_tab().and_then(|t| t.entries.iter().find(|e| e.name.eq_ignore_ascii_case(name))) {
+                return e.full_path();
+            }
+        }
+        path
+    }
+
     /// 確定按鈕或在檔名欄按 Enter。
     pub(super) fn picker_confirm(&mut self) {
         let Some(p) = self.picker.as_ref() else { return };
@@ -466,7 +546,7 @@ impl App {
                 Mode::Files | Mode::Save => self.picker_activate(side),
                 Mode::Folders => {
                     // 沒有選也沒有打字：選目前的資料夾
-                    let dirs: Vec<String> = self.selected_entries(side).iter().filter(|e| e.is_dir).map(|e| e.full_path()).collect();
+                    let dirs: Vec<String> = self.selected_entries(side).iter().filter_map(as_folder).collect();
                     if dirs.is_empty() {
                         if !folder.is_empty() {
                             self.picker_accept(vec![folder]);
@@ -497,8 +577,9 @@ impl App {
             .iter()
             .map(|n| match selected.iter().find(|e| e.name == *n) {
                 Some(e) => e.full_path(),
-                None => picker::resolve(&folder, n),
+                None => self.picker_resolve(&folder, n),
             })
+            .map(follow_link)
             .collect();
         // 在首頁（沒有目前的資料夾）打的名稱不是完整路徑：不能交給程式（會變成相對於程式目前目錄的位置），
         // 也不能拿去檢查是不是資料夾（同樣會相對於目前目錄）
@@ -537,7 +618,7 @@ impl App {
         let side = self.active_side();
         if text.is_empty() {
             // 沒打檔名：選了資料夾就進去，否則提醒要輸入檔名
-            if self.selected_entries(side).iter().any(|e| e.is_dir) {
+            if self.selected_entries(side).iter().any(|e| as_folder(e).is_some()) {
                 self.picker_activate(side);
             } else {
                 self.picker_focus_name();
@@ -590,7 +671,7 @@ impl App {
             self.picker_focus_name();
             return;
         }
-        let full = picker::resolve(folder, &name);
+        let full = follow_link(picker::resolve(folder, &name));
         if paths::is_device_path(&full) {
             self.picker_no_device();
             return;
@@ -633,6 +714,14 @@ impl App {
 
     /// 存成 `path`：已經存在時先問要不要取代（程式要求時），唯讀的檔案不能選（程式要求時）。
     fn picker_save(&mut self, path: String) {
+        // 捷徑：存到它指向的檔案（指向資料夾時進去），不會把捷徑本身蓋掉
+        let path = follow_link(path);
+        if fs::is_dir(&path) {
+            let id = self.active_tab_id();
+            self.navigate(id, &path, NavKind::Normal, vec![]);
+            self.picker_focus_name();
+            return;
+        }
         let Some(p) = self.picker.as_ref() else { return };
         let (overwrite_prompt, no_readonly) = (p.req.overwrite_prompt, p.req.no_readonly);
         if let Some(attrs) = fs::attributes(&path).filter(|a| a & FILE_ATTRIBUTE_DIRECTORY == 0) {
@@ -699,6 +788,7 @@ impl App {
         if chosen.is_empty() || p.copying {
             return;
         }
+        let chosen: Vec<String> = chosen.into_iter().map(follow_link).collect();
         // 手機上的檔案：先複製到電腦，再把電腦上的路徑交給程式（存檔、選資料夾時不支援）
         if chosen.iter().any(|c| paths::is_device_path(c)) {
             if p.req.mode != Mode::Files {

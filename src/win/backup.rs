@@ -1,0 +1,129 @@
+//! 設定的匯出與匯入（Windows 這一邊：這台電腦的資料夾位置、讀寫檔案）。檔案格式見 feather_core::transfer，
+//! 按鈕在設定視窗的「匯入與匯出」。
+
+use super::app::{self, App};
+use super::fs;
+use feather_core::folderviews::FolderViews;
+use feather_core::notes::Notes;
+use feather_core::settings::Settings;
+use feather_core::transfer::{self, Package};
+
+/// 匯入前自動存的那一份（和設定檔放在同一個資料夾）
+pub const BEFORE_IMPORT: &str = "before-import.json";
+
+/// 匯出檔裡的代號在這台電腦上是哪個資料夾
+pub fn roots() -> Vec<(&'static str, String)> {
+    [
+        (transfer::DESKTOP, &fs::FOLDERID_DESKTOP),
+        (transfer::DOCUMENTS, &fs::FOLDERID_DOCUMENTS),
+        (transfer::DOWNLOADS, &fs::FOLDERID_DOWNLOADS),
+        (transfer::PICTURES, &fs::FOLDERID_PICTURES),
+        (transfer::MUSIC, &fs::FOLDERID_MUSIC),
+        (transfer::VIDEOS, &fs::FOLDERID_VIDEOS),
+        (transfer::ONEDRIVE, &fs::FOLDERID_SKYDRIVE),
+        (transfer::PROFILE, &fs::FOLDERID_PROFILE),
+    ]
+    .into_iter()
+    .filter_map(|(token, id)| fs::known_folder(id).map(|path| (token, path)))
+    .collect()
+}
+
+/// 匯出檔的文字：`settings` 與側欄圖片由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視與備註用目前的
+pub fn text(settings: &Settings, logo: Option<Vec<u8>>) -> Result<String, String> {
+    let (views, notes) = match app::app_opt() {
+        Some(a) => {
+            a.notes_reload();
+            (a.views.clone(), a.note_store.notes.clone())
+        }
+        None => (FolderViews::default(), Notes::default()),
+    };
+    transfer::export(settings, &views, &notes, logo.as_deref().filter(|_| settings.custom_logo), super::update::VERSION, &roots())
+}
+
+/// 讀一個匯出檔（整份看得懂才回傳）
+pub fn read(path: &str) -> Result<Package, String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > transfer::MAX_FILE_BYTES {
+        return Err(tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.").into());
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| tr!("讀不到這個檔案。", "Can't read this file.").to_string())?;
+    transfer::import(&text, &roots())
+}
+
+/// 匯入前給使用者看的內容摘要
+pub fn summary(p: &Package) -> String {
+    let pins = p.settings.favorites.len();
+    let groups = p.settings.bookmark_groups.len();
+    let views = p.views.len();
+    let notes = p.notes.len();
+    let mut lines = vec![
+        trf!("・{pins} 個釘選的資料夾、{groups} 個側欄標籤", "• {pins} pinned folders, {groups} sidebar sections"),
+        trf!("・{views} 個資料夾的檢視方式", "• View settings for {views} folders"),
+        trf!("・{notes} 則備註", "• {notes} notes"),
+    ];
+    if p.logo.is_some() {
+        lines.push(tr!("・側欄圖片", "• Sidebar picture").to_string());
+    }
+    lines.join("\n")
+}
+
+/// 釘選的資料夾裡，這台電腦上沒有的幾個（網路位置不查：斷線時要等很久）
+fn missing_pins(s: &Settings) -> usize {
+    s.favorites.iter().filter(|p| feather_core::paths::unc_server(p).is_none() && !std::path::Path::new(p).is_dir()).count()
+}
+
+impl App {
+    /// 套用匯入的內容。先把目前的設定存一份（存不了就不匯入），設定整個換掉，資料夾檢視與備註併進去
+    pub(super) fn import_settings(&mut self, p: Package) {
+        match self.apply_package(p) {
+            Ok((language_changed, missing)) => {
+                let mut footer = tr!("已匯入設定", "Settings imported").to_string();
+                if missing > 0 {
+                    footer.push_str(&trf!("；有 {missing} 個釘選的資料夾這台電腦上沒有", "; {missing} pinned folders don't exist on this PC"));
+                }
+                self.set_footer(footer);
+                if let Some(lang) = language_changed {
+                    self.offer_language_restart(lang);
+                }
+            }
+            Err(e) => self.show_error(&trf!("匯入失敗，設定沒有改變：{e}", "Import failed and nothing was changed: {e}")),
+        }
+    }
+
+    fn apply_package(&mut self, p: Package) -> Result<(Option<feather_core::i18n::Lang>, usize), String> {
+        let dir = feather_core::paths::parent(&app::settings_path()?).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+        let current = self.settings.clone();
+        let logo = app::logo_path().ok().and_then(|path| std::fs::read(path).ok());
+        app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo)?)?;
+
+        // 這台電腦自己的狀態留著
+        let mut new = p.settings;
+        new.recent_searches = current.recent_searches.clone();
+        new.last_version = current.last_version.clone();
+        new.welcome_tips = current.welcome_tips;
+        if let Some(bytes) = &p.logo {
+            app::write_atomic_bytes(&app::logo_path()?, bytes)?;
+        }
+        app::write_settings(&new)?;
+
+        let mut views = self.views.clone();
+        views.apply_changes(&FolderViews::default(), &p.views);
+        app::write_folder_views(&views)?;
+        self.views = views;
+        self.notes_change(|notes| notes.merge(&p.notes))?;
+
+        let language = new.language.resolve(super::sys::system_ui_langid());
+        let missing = missing_pins(&new);
+        self.show_hidden = new.show_hidden;
+        self.apply_settings(new);
+        self.apply_view();
+        for side in self.ws.visible_sides() {
+            if let Some(id) = self.ws.current(*side) {
+                if self.tabs.get(&id).is_some_and(|t| !t.search_mode && !t.path.is_empty()) {
+                    self.refresh_tab(id);
+                }
+            }
+        }
+        Ok(((language != feather_core::i18n::lang()).then_some(language), missing))
+    }
+}

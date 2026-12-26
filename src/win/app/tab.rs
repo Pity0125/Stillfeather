@@ -259,7 +259,7 @@ impl Tab {
 
     /// 這個項目在清單上顯示嗎（類型、日期、大小篩選籤，以及選擇器的檔案類型）
     pub fn shows(&self, e: &Entry) -> bool {
-        self.filter.matches(e) && self.passes_conditions(e) && self.pick.as_ref().is_none_or(|p| p.matches(&e.name, e.is_dir))
+        self.filter.matches(e) && self.passes_conditions(e) && self.pick.as_ref().is_none_or(|p| crate::win::picker::shows_entry(p, e))
     }
 
     pub fn resummarize(&mut self) {
@@ -322,7 +322,7 @@ impl Tab {
         if self.recycle.is_some() && self.sort_col == sorting::COL_MODIFIED {
             let desc = self.desc;
             self.entries.sort_by(|a, b| {
-                let order = a.modified.cmp(&b.modified).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                let order = a.modified.cmp(&b.modified).then_with(|| sorting::name_cmp(&a.name, &b.name));
                 if desc { order.reverse() } else { order }
             });
             return;

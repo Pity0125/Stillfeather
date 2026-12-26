@@ -128,6 +128,9 @@ pub struct Request {
     /// 不顯示「使用 Windows 視窗」（Stillfeather 自己要選檔案時，例如側欄圖示的圖片；沒有 Windows 的視窗可以改開）。
     /// 只在是 true 時寫進請求檔（舊版元件寫的請求沒有這一行，照樣顯示）
     pub no_system: bool,
+    /// 捷徑當成一般檔案（FOS_NODEREFERENCELINKS）。預設和 Windows 的視窗一樣：捷徑當成它指向的檔案或資料夾。
+    /// 只在是 true 時寫進請求檔
+    pub no_deref: bool,
 }
 
 /// 值不能有換行與定位字元（一行一個設定，類型以定位字元分隔名稱與副檔名）
@@ -186,6 +189,9 @@ impl Request {
         if self.no_system {
             put("no_system", "1");
         }
+        if self.no_deref {
+            put("no_deref", "1");
+        }
         for t in &self.types {
             out.push_str("type=");
             out.push_str(&clean(&t.name));
@@ -237,6 +243,7 @@ impl Request {
                 "host" => r.host = v.to_string(),
                 "out" => r.out = v.to_string(),
                 "no_system" => r.no_system = v == "1",
+                "no_deref" => r.no_deref = v == "1",
                 "type" => {
                     let (name, spec) = v.split_once('\t').unwrap_or((v, ""));
                     r.types.push(FileType { name: name.to_string(), spec: spec.to_string() });
@@ -613,6 +620,7 @@ mod tests {
             host: "chrome.exe".into(),
             out: "C:\\Temp\\out.txt".into(),
             no_system: false,
+            no_deref: false,
         }
     }
 
@@ -621,6 +629,10 @@ mod tests {
         let r = sample();
         let back = Request::parse(&r.to_text()).unwrap();
         assert_eq!(back, r);
+        // 「捷徑當成一般檔案」只在要求時寫進去
+        assert!(!r.to_text().contains("no_deref"));
+        let keep = Request { no_deref: true, ..sample() };
+        assert_eq!(Request::parse(&keep.to_text()).unwrap(), keep);
         // 換行與定位字元不會破壞格式
         let mut odd = sample();
         odd.title = "a\nb\tc".into();

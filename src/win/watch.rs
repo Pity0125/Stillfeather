@@ -441,9 +441,10 @@ impl App {
                 continue;
             }
             if let Some(p) = watch::rebase(&t.path, from, to) {
-                // 清單上的項目也改成新的位置，重新讀取回來之前開啟、拖曳都用對的路徑
+                // 清單上的項目也改成新的位置，重新讀取回來之前開啟、拖曳都用對的路徑。
+                // 只改原本就在這個資料夾裡的（選擇器的桌面另外有「公用」桌面的項目）
                 let dir: Arc<str> = Arc::from(p.as_str());
-                for e in t.entries.iter_mut() {
+                for e in t.entries.iter_mut().filter(|e| paths::same_path(&e.dir, &t.path)) {
                     e.dir = dir.clone();
                 }
                 t.path = p.clone();
@@ -580,9 +581,8 @@ impl App {
         // 讀取期間換了排序方式：依目前的排序排好再比較
         sorting::sort_entries(&mut listing.entries, sort_col, desc, self.settings.folders_on_top);
         let Some(tab) = self.tabs.get(&id) else { return };
-        // 「網路」頁上的電腦和裝置各自記著不同的上層
-        let same_dir = path == paths::NETWORK_PAGE || tab.entries.first().is_none_or(|e| &*e.dir == path.as_str());
-        if same_dir && watch::same_entries(&tab.entries, &listing.entries) {
+        // 每一項所在的資料夾也要相同：資料夾改名後換成新路徑；選擇器的桌面和「網路」頁上的項目各自記著不同的上層
+        if watch::same_entries(&tab.entries, &listing.entries) {
             return;
         }
         // 讀取期間分頁被切走了：先不換（它記住的選取是列號），切回來時會再補讀一次

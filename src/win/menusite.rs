@@ -9,7 +9,8 @@
 //! [`super::shellwin`]）、`INewMenuClient`，以及 `IShellView`（有些處理程式改呼叫 `IShellView::SelectItem`）。
 //! 拿到的項目以 [`WM_APP_BEGIN_RENAME`](super::app::WM_APP_BEGIN_RENAME) 交給主視窗（清單可能還沒有它：
 //! 主視窗會補上）。Windows 要過哪些介面都記在 trace.log。
-//! 呼叫一律在介面執行緒（右鍵選單在這裡執行），物件以參考計數管理，選單釋放時先 `SetSite(null)`。
+//! 呼叫在建立選單的那條執行緒（右鍵選單的背景執行緒，見 shellworker.rs），所以結果用 PostMessage 交給主視窗；
+//! 物件以參考計數管理，選單釋放時先 `SetSite(null)`。
 
 use super::app::{NewItem, WM_APP_BEGIN_RENAME};
 use super::crashlog;

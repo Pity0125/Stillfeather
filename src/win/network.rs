@@ -118,7 +118,7 @@ pub fn list(sort_col: usize, desc: bool, folders_on_top: bool, cancel: &AtomicBo
 pub fn computers(cancel: &AtomicBool) -> Result<FolderListing, FsError> {
     let mut entries = enumerate(cancel)?;
     entries.retain(|e| info(&e.full_path()).is_some_and(|i| i.computer));
-    entries.sort_by(|a, b| sorting::natural_cmp(&a.name, &b.name));
+    sorting::sort_by_name(&mut entries, |e| &e.name);
     let folders = entries.into_iter().map(|e| ChildFolder { path: e.full_path(), name: e.name, is_link: false }).collect();
     Ok(FolderListing { folders, truncated: false })
 }

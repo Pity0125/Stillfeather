@@ -12,6 +12,7 @@ pub(super) use rail::{paint_rail_sample, rail_width};
 use super::app::{self, id, App, NavKind, Node, NodeKind, WorkerMsg, WM_APP_TREE_RESET};
 use super::anim;
 use super::shellmenu::{self, Cmd, Part, Pick};
+use super::shellworker::Source;
 
 /// 側欄的 Windows 右鍵選單中藏起來的項目：Stillfeather 已有的命令，以及在側欄無法使用的「重新命名」。
 const TREE_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "rename", "properties", "copyaspath", "cut", "copy", "delete", "powershell"];
@@ -50,6 +51,8 @@ pub(super) struct PinDrag {
     label: String,
     /// 放開後會放到哪裡（None：不在可以放的地方，或就是原來的位置）
     target: Option<PinTarget>,
+    /// 停在常用位置另一個釘選的中段（那一列）：放開是兩個組成新標籤
+    merge: Option<HTREEITEM>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -714,7 +717,7 @@ impl App {
             return;
         }
         let mut sorted: Vec<&(String, bool)> = folders.iter().collect();
-        sorted.sort_by(|a, b| feather_core::sorting::natural_cmp(&a.0, &b.0));
+        feather_core::sorting::sort_by_name(&mut sorted, |f| &f.0);
         let new: Vec<&str> = sorted.iter().map(|f| f.0.as_str()).collect();
         let image = self.icons.tree_blank;
         for (item, node_path) in targets {
@@ -836,6 +839,8 @@ impl App {
         let selected = state & TVIS_SELECTED != 0;
         let expanded = state & TVIS_EXPANDED != 0;
         let drop_target = state & TVIS_DROPHILITED != 0;
+        // 拖另一個資料夾停在這個釘選上：放開會組成新標籤
+        let merge = self.pin_merging(item);
         let label = self.tree_item_text(item);
 
         if kind == Some(NodeKind::Header) {
@@ -891,7 +896,7 @@ impl App {
         let (sv, hv) = self.tree_fx.observe(item, selected, hot, anim::now(), anim::dur(anim::ROW_MS), anim::dur(anim::HOVER_MS));
         let fill = anim::mix(anim::mix(p.sidebar, p.sidebar_hover, hv), p.sidebar_selected, sv);
         let pill = RECT { left: row.left + self.s(4), top: row.top + self.s(2), right: row.right - self.s(4), bottom: row.bottom - self.s(2) };
-        if drop_target {
+        if drop_target || merge {
             // 拖放到這個資料夾：重點色外框
             theme::round_rect(hdc, &pill, self.s(14), Some(theme::blend(p.accent, p.sidebar, 0.16)), Some(p.accent));
         } else if fill != p.sidebar {
@@ -924,6 +929,15 @@ impl App {
 
         let mut text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
         let font = if selected { f.body_bold } else { f.body };
+        if merge {
+            // 右邊寫放開會怎樣；側欄窄到放不下名稱時只靠外框
+            let hint = tr!("＋組成標籤", "+ New section");
+            let w = theme::text_width(hdc, hint, f.body_small_bold) + self.s(1);
+            if text.width() > w + self.s(48) {
+                theme::draw_text(hdc, hint, &RECT { left: text.right - w, ..text }, f.body_small_bold, p.accent, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                text.right -= w + self.s(4);
+            }
+        }
         let space = (kind == Some(NodeKind::Drive) && self.settings.sidebar_drive_space).then(|| self.nodes.get(&item).and_then(|n| paths::drive_root(&n.path)).and_then(|r| self.drive_space.get(&r).copied())).flatten();
         // 側欄太窄（例如換文字大小、重新排版的途中，列的寬度可能是負的）就不畫用量條，只畫名稱
         let room = row.right - self.s(10) - text.left;
@@ -1242,7 +1256,7 @@ impl App {
         unsafe {
             SetCapture(self.tree);
         }
-        self.pin_drag = Some(PinDrag { path, label, target: None });
+        self.pin_drag = Some(PinDrag { path, label, target: None, merge: None });
         let mut p = cursor_pos();
         unsafe {
             ScreenToClient(self.tree, &mut p);
@@ -1306,7 +1320,8 @@ impl App {
                 send(self.tree, WM_VSCROLL, SB_LINEDOWN, 0);
             }
         }
-        let target = if inside {
+        let merge = if inside { self.pin_merge_row(pt) } else { None };
+        let target = if inside && merge.is_none() {
             self.pin_targets()
                 .into_iter()
                 .min_by_key(|t| {
@@ -1318,13 +1333,33 @@ impl App {
             None
         };
         unsafe {
-            SetCursor(LoadCursorW(0, (if target.is_some() { IDC_ARROW } else { IDC_NO }) as *const u16));
+            SetCursor(LoadCursorW(0, (if target.is_some() || merge.is_some() { IDC_ARROW } else { IDC_NO }) as *const u16));
         }
         let Some(d) = self.pin_drag.as_mut() else { return };
-        if d.target != target {
+        if d.target != target || d.merge != merge {
             d.target = target;
+            d.merge = merge;
             invalidate(self.tree);
         }
+    }
+
+    /// 游標停在常用位置某個釘選的中段時回傳那一列（放開是和它組成新標籤）。上下各四分之一照舊是插在它前後
+    fn pin_merge_row(&self, pt: POINT) -> Option<HTREEITEM> {
+        let d = self.pin_drag.as_ref()?;
+        if self.settings.bookmark_groups.len() >= sidebar::MAX_GROUPS {
+            return None;
+        }
+        let path = paths::trim_end_sep(&d.path);
+        if !paths::is_fully_qualified(path) && paths::unc_server(path).is_none() {
+            return None;
+        }
+        let header = self.section_headers().into_iter().find(|h| self.section_of(*h) == Some(Section::Favorites))?;
+        self.children_of(header).into_iter().find(|c| {
+            let Some(n) = self.nodes.get(c).filter(|n| matches!(n.kind, NodeKind::Favorite { .. })) else { return false };
+            let Some(r) = self.tree_row_rect(*c) else { return false };
+            let edge = r.height() / 4;
+            pt.y >= r.top + edge && pt.y < r.bottom - edge && !paths::eq_ignore_case(paths::trim_end_sep(&n.path), path)
+        })
     }
 
     /// 放到這裡會不會改變什麼（拖回自己原來的位置不算）
@@ -1381,7 +1416,7 @@ impl App {
         unsafe {
             SetCapture(self.tree);
         }
-        self.pin_drag = Some(PinDrag { path: d.path, label: d.label, target: None });
+        self.pin_drag = Some(PinDrag { path: d.path, label: d.label, target: None, merge: None });
         // 取消拖放的那一刻按鍵還按著；之後才放開的話樹狀圖收得到放開的訊息，已經放開了就不必繼續
         if !key_down(VK_LBUTTON) {
             self.cancel_pin_drag();
@@ -1403,7 +1438,10 @@ impl App {
             }
         }
         invalidate(self.tree);
-        let Some(t) = d.target else { return true };
+        let onto = d.merge.and_then(|row| self.nodes.get(&row)).map(|n| n.path.clone());
+        if d.target.is_none() && onto.is_none() {
+            return true;
+        }
         let path = paths::trim_end_sep(&d.path).to_string();
         let pinned = self.is_pinned(&path);
         if !pinned && paths::unc_server(&path).is_none() && (!fs::is_dir(&path) || !paths::is_fully_qualified(&path)) {
@@ -1413,6 +1451,15 @@ impl App {
             self.set_footer(trf!("最多只能釘選 {} 個資料夾", "You can pin up to {} folders", feather_core::settings::MAX_FAVORITES));
             return true;
         }
+        if let Some(onto) = onto {
+            // 名稱視窗等滑鼠放開的訊息處理完再開（現在還在樹狀圖的訊息裡）
+            self.pin_group_request = Some((onto, path));
+            unsafe {
+                PostMessageW(self.hwnd, app::WM_APP_PIN_GROUP, 0, 0);
+            }
+            return true;
+        }
+        let Some(t) = d.target else { return true };
         let mut settings = self.settings.clone();
         if !sidebar::place_pin(&mut settings.favorites, &mut settings.bookmark_groups, &path, t.group, t.slot) {
             return true;
@@ -1431,6 +1478,22 @@ impl App {
         true
     }
 
+    /// 把一個資料夾拖到常用位置的另一個釘選上之後：問新標籤的名稱，兩個一起放進去
+    pub(super) fn prompt_pin_group(&mut self) {
+        let Some((onto, dragged)) = self.pin_group_request.take() else { return };
+        let default = sidebar::free_name(tr!("新標籤", "New section"), &self.group_names());
+        let check = |s: &feather_core::settings::Settings, n: &str| sidebar::name_error(n, &s.bookmark_groups.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), None);
+        let Some(name) = self.ask_section_name(tr!("組成新標籤", "New section from two folders"), &default, check) else { return };
+        let mut settings = self.settings.clone();
+        match settings.group_pins(&name, &onto, &dragged) {
+            Ok(_) => {
+                let (first, second) = (pin_label(&onto), pin_label(&dragged));
+                self.save_sections(settings, trf!("已把「{first}」和「{second}」組成標籤「{name}」", "Put “{first}” and “{second}” into the new section “{name}”"));
+            }
+            Err(e) => self.show_error(&e),
+        }
+    }
+
     /// 滑鼠被搶走、按了 Esc：取消拖曳。有在拖曳時回傳 true
     pub(super) fn cancel_pin_drag(&mut self) -> bool {
         let Some(_) = self.pin_drag.take() else { return false };
@@ -1441,6 +1504,11 @@ impl App {
         }
         invalidate(self.tree);
         true
+    }
+
+    /// 正在拖曳的資料夾停在 `item` 上、放開會和它組成新標籤
+    fn pin_merging(&self, item: HTREEITEM) -> bool {
+        self.pin_drag.as_ref().is_some_and(|d| d.merge == Some(item))
     }
 
     /// 拖曳資料夾時，放開後會插入的位置的高度
@@ -1583,22 +1651,22 @@ impl App {
         organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path"), glyph::LINK));
         let last = if server { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)] };
         // 網路上的電腦只在列出過時接 Windows 的選單：沒列出過要先連到那台電腦，離線時整個視窗會卡住
-        let shell = (!server || super::network::info(&path).is_some()).then(|| shellmenu::ShellMenu::for_items(self.hwnd, std::slice::from_ref(&path))).flatten();
+        let shell = (!server || super::network::info(&path).is_some()).then(|| Source::Items(vec![path.clone()]));
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
         let hidden = if server { super::pane::NETWORK_HIDDEN_VERBS } else { TREE_HIDDEN_VERBS };
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, hidden, Some(id::OPEN), pt);
+        // 精簡右鍵選單（按住 Shift 直接開完整的）
+        let picked = if self.settings.compact_menu && !key_down(VK_SHIFT) {
+            let (show, hide) = (self.settings.compact_show.clone(), self.settings.compact_hide.clone());
+            let key: fn(u16) -> &'static str = |cmd| if cmd == BOOKMARK_MOVE { "pin" } else { super::pane::menu_key(cmd) };
+            let compact = parts.iter().map(|p| match p { Part::Ours(c) => Part::Ours(shellmenu::keep_cmds(c, key, &show, &hide)), _ => Part::Shell }).collect();
+            shellmenu::popup_compact(self.hwnd, compact, &parts, (show, hide), shell, true, hidden, Some(id::OPEN), pt)
+        } else {
+            shellmenu::popup(self.hwnd, &parts, shell, true, hidden, Some(id::OPEN), pt)
+        };
         let cmd = match picked {
             None => return,
-            Some(Pick::Shell(cmd)) => {
-                if let Some(sm) = &shell {
-                    // Windows 的命令可能改名、搬移或刪除：先停下資料夾大小的計算
-                    self.sizes_hold(std::slice::from_ref(&path));
-                    if let Err(e) = sm.invoke(self.hwnd, cmd, &path, pt) {
-                        self.show_error(&e);
-                    }
-                    self.sizes_release(&app::changed_folders([path.as_str()]));
-                }
-                self.after_shell_command();
+            Some(Pick::Shell(menu, cmd)) => {
+                self.run_shell_command(&menu, cmd, vec![path.clone()], &path, pt);
                 return;
             }
             Some(Pick::Ours(cmd)) => cmd,

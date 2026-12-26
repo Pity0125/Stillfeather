@@ -28,6 +28,7 @@
 //! 文字大小和「檢視 › 文字大小」是同一個設定（`Settings::text_size`）；這個視窗的文字在開啟時依它放大。
 
 use super::app;
+use super::checklist;
 use super::controls::{self, Kind, Surface};
 use super::menu;
 use super::modal;
@@ -37,9 +38,11 @@ use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::brand::{self, HeaderSpec, Logo, Look};
 use feather_core::feedback::{self, Failure};
+use feather_core::menufilter;
 use feather_core::paths;
+use feather_core::transfer::Package;
 use feather_core::settings::{
-    color_to_hex, parse_color, Language, SecondPane, Settings, Startup, ThemeMode, ICON_SIZES, MENU_SIZES, OPTIONAL_COLUMNS, RAIL_SIZES, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, STATUS_VIEWS_MAX, TEXT_SIZES,
+    color_to_hex, parse_color, Language, NewTab, PaneItem, SecondPane, Settings, Startup, ThemeMode, ICON_SIZES, MENU_SIZES, OPTIONAL_COLUMNS, RAIL_SIZES, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN, STATUS_VIEWS_MAX, TEXT_SIZES,
 };
 use feather_core::sorting;
 use feather_core::themes::{self, PRESETS};
@@ -62,6 +65,8 @@ const T_START_DRIVES: u16 = 55;
 const T_DRIVE_SPACE: u16 = 58;
 /// 「雙欄第二欄的位置」下拉選單
 const SECOND_PANE: u16 = 59;
+/// 「新分頁開啟」下拉選單
+const NEW_TAB: u16 = 60;
 /// 狀態列的檢視按鈕：VIEW_PILL_FIRST + 0～7（順序同 feather_core::view::ALL）
 const VIEW_PILL_FIRST: u16 = 120;
 /// 介面語言的下拉選單
@@ -77,6 +82,9 @@ const T_EXT: u16 = 31;
 /// 「啟用快速預覽」與它底下的「預覽方式」下拉選單
 const T_PREVIEW: u16 = 32;
 const PREVIEW_MODE: u16 = 33;
+/// 「顯示預覽窗格」，與窗格裡要顯示哪些項目（PANE_ITEM_FIRST + 依 `PaneItem::ALL`）
+const T_PANE: u16 = 39;
+const PANE_ITEM_FIRST: u16 = 170;
 const T_DEFAULT_FM: u16 = 35;
 const T_REMINDERS: u16 = 36;
 const T_PICKER: u16 = 37;
@@ -101,6 +109,15 @@ const START_CURRENT: u16 = 147;
 /// 主題選項（依 themes::PRESETS 的順序）
 const THEME_FIRST: u16 = 70;
 const NOTE_ID: u16 = 90;
+/// 「匯入與匯出」：匯出設定、匯入設定、複製檔案總管的釘選
+const BACKUP_EXPORT: u16 = 92;
+const BACKUP_IMPORT: u16 = 93;
+const COPY_PINS: u16 = 94;
+/// 「右鍵選單」：開關與勾選清單
+const T_COMPACT_MENU: u16 = 95;
+const MENU_LIST: u16 = 196;
+/// 掃描其他程式的右鍵項目
+const MENU_SCAN_TIMER: usize = 0x5346;
 /// 側欄圖示：顯示圖示與名稱、換成圖片、用原本的圖示
 /// 清單欄位：每一欄一個勾選方塊（依 `settings::OPTIONAL_COLUMNS` 的順序）
 const COLUMN_FIRST: u16 = 80;
@@ -130,7 +147,7 @@ const EM_SETREADONLY: u32 = 0x00CF;
 const ES_MULTILINE: u32 = 0x0004;
 const ES_AUTOVSCROLL: u32 = 0x0040;
 const ES_WANTRETURN: u32 = 0x1000;
-const IDC_WAIT: usize = 32514;
+pub(super) const IDC_WAIT: usize = 32514;
 
 /// 分類
 const P_TEXT: usize = 0;
@@ -144,9 +161,11 @@ const P_SHORTCUTS: usize = 7;
 const P_FEEDBACK: usize = 8;
 const P_COLUMNS: usize = 9;
 const P_STARTUP: usize = 10;
-const PAGES: usize = 11;
+const P_BACKUP: usize = 11;
+const P_MENU: usize = 12;
+const PAGES: usize = 13;
 /// 左邊導覽由上到下的順序
-const NAV_ORDER: [usize; PAGES] = [P_TEXT, P_THEME, P_BRAND, P_STARTUP, P_BROWSE, P_COLUMNS, P_PREVIEW, P_WINDOWS, P_ABOUT, P_SHORTCUTS, P_FEEDBACK];
+const NAV_ORDER: [usize; PAGES] = [P_TEXT, P_THEME, P_BRAND, P_STARTUP, P_BROWSE, P_COLUMNS, P_MENU, P_PREVIEW, P_WINDOWS, P_BACKUP, P_ABOUT, P_SHORTCUTS, P_FEEDBACK];
 /// 起始畫面的三個選項，依畫面上由上到下的順序
 const STARTUPS: [Startup; 3] = [Startup::Home, Startup::Restore, Startup::Folders];
 /// 快速鍵的功能分類按鈕（依 keylist::SECTIONS 的順序）與命令清單
@@ -166,6 +185,8 @@ fn page_title(page: usize) -> &'static str {
         P_COLUMNS => tr!("清單欄位", "List columns"),
         P_PREVIEW => tr!("預覽", "Preview"),
         P_WINDOWS => tr!("Windows 整合", "Windows integration"),
+        P_BACKUP => tr!("匯入與匯出", "Import & export"),
+        P_MENU => tr!("右鍵選單", "Right-click menu"),
         P_FEEDBACK => tr!("意見回報", "Feedback"),
         _ => tr!("關於與更新", "About & updates"),
     }
@@ -181,6 +202,8 @@ fn page_glyph(page: usize) -> char {
         P_COLUMNS => glyph::VIEW_DETAILS,
         P_PREVIEW => glyph::PREVIEW,
         P_WINDOWS => glyph::LINK,
+        P_BACKUP => glyph::COPY_ACROSS,
+        P_MENU => glyph::MENU_LIST,
         P_SHORTCUTS => glyph::KEYBOARD,
         P_FEEDBACK => glyph::MAIL,
         _ => glyph::PROPERTIES,
@@ -386,6 +409,8 @@ struct State {
     second_note: HWND,
     second_pane: std::cell::Cell<SecondPane>,
     second_folder: std::cell::RefCell<Option<String>>,
+    new_tab_button: HWND,
+    new_tab: std::cell::Cell<NewTab>,
     /// 「啟用快速預覽」
     preview_on: HWND,
     /// 「預覽方式」下拉選單（按鈕上寫目前的方式）、標題與說明（跟著選的方式換）
@@ -394,6 +419,9 @@ struct State {
     preview_note: HWND,
     /// 選的是按鍵預覽（否則是懸停預覽）
     preview_space: std::cell::Cell<bool>,
+    /// 「顯示預覽窗格」與下面各項目的勾選（依 `PaneItem::ALL`）
+    pane_on: HWND,
+    pane_items: [HWND; 10],
     default_fm: HWND,
     win_e: HWND,
     win_e_note: HWND,
@@ -433,6 +461,16 @@ struct State {
     logo_choice: std::cell::RefCell<LogoChoice>,
     /// 上次套用到主視窗預覽的設定（一樣就不再套用一次）
     previewed: std::cell::RefCell<Option<Settings>>,
+    /// 「匯入與匯出」的兩行狀態文字，以及確認要匯入的內容（關掉設定後套用）
+    backup_note: HWND,
+    pins_note: HWND,
+    /// 「使用精簡右鍵選單」與要顯示哪些項目的清單
+    compact_menu: HWND,
+    menu_list: HWND,
+    /// 正在向各程式問右鍵項目（打開「右鍵選單」分類時做一次）
+    menu_scan: Option<super::menuitems::Scan>,
+    menu_scanned: bool,
+    imported: Option<Box<Package>>,
 }
 
 /// 側欄圖示這次要怎麼處理
@@ -880,6 +918,69 @@ fn check_one(group: &[HWND], index: Option<usize>) {
     }
 }
 
+/// 「右鍵選單」清單的內容：Stillfeather 自己的命令（常用的預設勾好），後面是看過的其他程式項目
+fn menu_rows(show: &[String], hide: &[String]) -> Vec<checklist::Row> {
+    let check = |label: String, keys: Vec<(String, bool)>| checklist::Row::Check { on: keys.iter().any(|(k, default)| menufilter::shown(k, *default, show, hide)), label, keys };
+    let mut rows = vec![checklist::Row::Header(tr!("Stillfeather 的項目", "Stillfeather's items").to_string())];
+    rows.extend(menufilter::BUILTINS.iter().map(|(key, default)| check(builtin_label(key).to_string(), vec![(key.to_string(), *default)])));
+    rows.push(checklist::Row::Header(tr!("其他程式加的項目", "Items added by other apps").to_string()));
+    let mut known = super::menuitems::load();
+    known.sort_by_cached_key(|i| i.label.to_lowercase());
+    if known.is_empty() {
+        rows.push(checklist::Row::Note(tr!("正在向各程式詢問，或還沒有看到任何項目…", "Asking your apps, or nothing has been found yet…").to_string()));
+    }
+    // 名稱相同的（例如「開啟檔案」有時是子選單、有時是命令）合成一列
+    for same in known.chunk_by(|a, b| a.label == b.label) {
+        rows.push(check(same[0].label.clone(), same.iter().map(|i| (i.key.clone(), menufilter::shell_default(i))).collect()));
+    }
+    rows
+}
+
+fn builtin_label(key: &str) -> &'static str {
+    match key {
+        "open" => tr!("開啟", "Open"),
+        "newtab" => tr!("在新分頁中開啟", "Open in new tab"),
+        "powershell" => tr!("在這裡開啟 PowerShell", "Open PowerShell here"),
+        "location" => tr!("開啟檔案位置", "Open file location"),
+        "preview" => tr!("快速預覽", "Quick Look"),
+        "cut" => tr!("剪下", "Cut"),
+        "copy" => tr!("複製", "Copy"),
+        "paste" => tr!("貼上", "Paste"),
+        "rename" => tr!("重新命名", "Rename"),
+        "delete" => tr!("刪除", "Delete"),
+        "pin" => tr!("加入／移出常用位置", "Add to / remove from Favorites"),
+        "note" => tr!("備註", "Note"),
+        "tofolder" => tr!("移到新資料夾", "Move to new folder"),
+        "copypath" => tr!("複製路徑", "Copy as path"),
+        "properties" => tr!("內容", "Properties"),
+        "view" => tr!("檢視（空白處）", "View (empty space)"),
+        "sort" => tr!("排序方式（空白處）", "Sort by (empty space)"),
+        "undo" => tr!("復原", "Undo"),
+        "refresh" => tr!("重新整理", "Refresh"),
+        "newfolder" => tr!("新增資料夾", "New folder"),
+        _ => tr!("全選", "Select all"),
+    }
+}
+
+/// 收掃描到的項目；有新的就重畫清單（已經改過的勾選保留）
+fn menu_scan_tick(dlg: HWND, st: &mut State) {
+    let Some(scan) = st.menu_scan.as_mut() else { return };
+    let (added, done) = scan.poll();
+    if added || done {
+        let (mut show, mut hide) = (st.base.compact_show.clone(), st.base.compact_hide.clone());
+        for (key, on, default) in checklist::states(st.menu_list) {
+            menufilter::set_shown(&key, on, default, &mut show, &mut hide);
+        }
+        checklist::set(st.menu_list, menu_rows(&show, &hide));
+    }
+    if done {
+        st.menu_scan = None;
+        unsafe {
+            KillTimer(dlg, MENU_SCAN_TIMER);
+        }
+    }
+}
+
 /// 把設定值填進某個分類的控制項。
 fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
     match page {
@@ -921,11 +1022,17 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             views_note_changed(st, false);
         }
         P_STARTUP => {
+            st.new_tab.set(s.new_tab);
+            new_tab_changed(st);
             check_one(&st.startup_radios, STARTUPS.iter().position(|m| *m == s.startup));
             startlist::set(st.start_list, s.startup_folders.clone());
             *st.start_folder.borrow_mut() = s.start_folder.clone();
             start_folder_changed(st);
             startup_changed(st);
+        }
+        P_MENU => {
+            controls::set_checked(st.compact_menu, s.compact_menu);
+            checklist::set(st.menu_list, menu_rows(&s.compact_show, &s.compact_hide));
         }
         P_COLUMNS => {
             for (h, col) in st.columns.iter().zip(OPTIONAL_COLUMNS) {
@@ -936,6 +1043,11 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             controls::set_checked(st.preview_on, s.preview);
             st.preview_space.set(s.space_preview);
             preview_changed(st);
+            controls::set_checked(st.pane_on, s.preview_pane);
+            for (h, item) in st.pane_items.iter().zip(PaneItem::ALL) {
+                controls::set_checked(*h, !s.preview_pane_hidden.contains(&item));
+            }
+            pane_changed(st);
         }
         P_WINDOWS => {
             controls::set_checked(st.default_fm, integration.default_fm);
@@ -1100,6 +1212,69 @@ fn pick_logo(dlg: HWND, st: &mut State) {
     }
 }
 
+fn settings_types() -> Vec<feather_core::picker::FileType> {
+    vec![feather_core::picker::FileType { name: tr!("Stillfeather 設定 (*.json)", "Stillfeather settings (*.json)").into(), spec: "*.json".into() }]
+}
+
+/// 「匯出設定…」：目前視窗裡看到的設定（還沒按儲存的也算）
+fn export_settings(dlg: HWND, st: &State) {
+    let settings = match collect(st) {
+        Ok(s) => s,
+        Err((_, e)) => return super::dialog::error(dlg, tr!("設定有誤", "Invalid setting"), &e),
+    };
+    let documents = super::fs::known_folder(&super::fs::FOLDERID_DOCUMENTS).unwrap_or_default();
+    let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json");
+    let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings"), tr!("匯出", "Export"), settings_types(), "json", name, &documents) else { return };
+    let logo = st.effective_logo().map(|l| l.encode());
+    match super::backup::text(&settings, logo).and_then(|text| app::write_atomic(&path, &text)) {
+        Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}")),
+        Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings"), &e),
+    }
+}
+
+/// 「匯入設定…」：讀得懂、使用者確認後關掉設定視窗，由主視窗套用（見 backup.rs）
+fn import_settings(dlg: HWND, st: &mut State) {
+    let documents = super::fs::known_folder(&super::fs::FOLDERID_DOCUMENTS).unwrap_or_default();
+    let Some(path) = super::picker::choose_file(dlg, tr!("匯入設定", "Import settings"), tr!("匯入", "Import"), settings_types(), &documents) else { return };
+    let package = match super::backup::read(&path) {
+        Ok(p) => p,
+        Err(e) => return super::dialog::error(dlg, tr!("無法匯入設定", "Couldn't import the settings"), &e),
+    };
+    let summary = super::backup::summary(&package);
+    let before = super::backup::BEFORE_IMPORT;
+    let body = trf!(
+        "檔案裡有：\n{summary}\n\n目前的設定和釘選會換成檔案裡的；備註和資料夾檢視是併進去，原有的不會刪。匯入前的設定會另外存成 {before}（和設定檔放在一起）。",
+        "The file contains:\n{summary}\n\nYour settings and pinned folders will be replaced; notes and folder views are merged, and existing ones are kept. Your current settings are saved first as {before}, next to the settings file."
+    );
+    if super::dialog::confirm(dlg, super::dialog::Icon::Question, tr!("匯入這些設定？", "Import these settings?"), &body, tr!("匯入", "Import")) {
+        st.imported = Some(Box::new(package));
+        st.done = true;
+    }
+}
+
+/// 「複製檔案總管的釘選資料夾」：加進常用位置（主視窗跟著預覽，按「儲存」才寫入）
+fn copy_explorer_pins(dlg: HWND, st: &mut State) {
+    set_window_text(st.pins_note, tr!("正在讀取檔案總管的釘選…", "Reading File Explorer's pins…"));
+    let found = match super::quickaccess::read_pins(dlg) {
+        Ok(found) => found,
+        Err(e) => return set_window_text(st.pins_note, &e),
+    };
+    let (added, left_out) = st.base.add_pins(&found);
+    let mut text = if found.is_empty() {
+        tr!("檔案總管沒有釘選的資料夾。", "File Explorer has no pinned folders.").to_string()
+    } else if added.is_empty() && left_out == 0 {
+        tr!("檔案總管釘選的資料夾都已經在常用位置了。", "Everything pinned in File Explorer is already in Favorites.").to_string()
+    } else {
+        let n = added.len();
+        let names = added.iter().map(|p| crate::win::tree::pin_label(p)).collect::<Vec<_>>().join(tr!("、", ", "));
+        trf!("已加入 {n} 個：{names}。按「儲存」保留。", "Added {n}: {names}. Press Save to keep them.")
+    };
+    if left_out > 0 {
+        text.push_str(&trf!("（常用位置最多 {} 個，有 {left_out} 個沒加入）", " (Favorites holds up to {}; {left_out} weren't added)", feather_core::settings::MAX_FAVORITES));
+    }
+    set_window_text(st.pins_note, &text);
+}
+
 /// 側欄圖示的預覽：畫側欄最上面的一小塊（寬度照「檔案瀏覽」的側欄寬度、主視窗的縮放），標頭和主視窗
 /// 用同一個 brand::header 排，所以大小、位置、有沒有名稱都和主視窗一樣；放不下時整塊等比縮小。
 /// 關掉時說明資料夾樹會往上補滿
@@ -1198,6 +1373,33 @@ fn pick_start_folder(dlg: HWND, st: &State) {
     }
     // 取消時選項回到原本的
     start_folder_changed(st);
+}
+
+/// 新分頁開哪裡（下拉選單的按鈕與選項）
+fn new_tab_name(mode: NewTab) -> &'static str {
+    match mode {
+        NewTab::Current => tr!("目前的資料夾", "Current folder"),
+        NewTab::ThisPc => paths::drives_page_title(),
+        NewTab::Start => tr!("起始資料夾", "Start folder"),
+    }
+}
+
+fn new_tab_changed(st: &State) {
+    set_window_text(st.new_tab_button, new_tab_name(st.new_tab.get()));
+    unsafe {
+        InvalidateRect(st.new_tab_button, std::ptr::null(), 0);
+    }
+}
+
+/// 打開「新分頁開啟」下拉選單
+fn pick_new_tab(dlg: HWND, st: &State) {
+    const MODES: [NewTab; 3] = [NewTab::Current, NewTab::ThisPc, NewTab::Start];
+    let mode = st.new_tab.get();
+    let items: Vec<menu::Item> = MODES.iter().enumerate().map(|(i, m)| menu::Item::radio(i as u16 + 1, new_tab_name(*m), *m == mode)).collect();
+    let Some(c) = menu::drop_down(dlg, st.new_tab_button, &items) else { return };
+    let Some(&m) = MODES.get(c.wrapping_sub(1) as usize) else { return };
+    st.new_tab.set(m);
+    new_tab_changed(st);
 }
 
 /// 雙欄第二欄的位置（下拉選單的按鈕與選項）
@@ -1322,6 +1524,29 @@ fn preview_mode_note(space: bool) -> String {
 }
 
 /// 「啟用快速預覽」或預覽方式換了：下拉選單只在啟用時能用，按鈕文字與說明跟著選的方式
+fn pane_item_label(item: PaneItem) -> &'static str {
+    match item {
+        PaneItem::Content => tr!("檔案內容預覽", "File content"),
+        PaneItem::Type => tr!("類型", "Type"),
+        PaneItem::Size => tr!("大小", "Size"),
+        PaneItem::Modified => tr!("修改日期", "Date modified"),
+        PaneItem::Created => tr!("建立日期", "Date created"),
+        PaneItem::Dimensions => tr!("尺寸（圖片、影片）", "Dimensions"),
+        PaneItem::Duration => tr!("長度（影片、音樂）", "Length"),
+        PaneItem::Taken => tr!("拍攝日期（相片）", "Date taken"),
+        PaneItem::Location => tr!("位置", "Location"),
+        PaneItem::Note => tr!("備註", "Note"),
+    }
+}
+
+/// 窗格沒打開時，下面的項目不能勾（打開就會立刻看到效果）
+fn pane_changed(st: &State) {
+    let on = controls::is_checked(st.pane_on);
+    for h in st.pane_items {
+        controls::set_enabled(h, on);
+    }
+}
+
 fn preview_changed(st: &State) {
     let space = st.preview_space.get();
     set_window_text(st.preview_mode, preview_mode_name(space));
@@ -1477,9 +1702,19 @@ fn show_page(dlg: HWND, st: &mut State, page: usize) {
     if st.page == P_STARTUP {
         startup_changed(st);
     }
-    // 意見回報沒有可以還原的設定
+    // 第一次打開「右鍵選單」：向各程式問一次它們會加哪些右鍵項目
+    if st.page == P_MENU && !st.menu_scanned {
+        st.menu_scanned = true;
+        st.menu_scan = super::menuitems::Scan::start(dlg);
+        if st.menu_scan.is_some() {
+            unsafe {
+                SetTimer(dlg, MENU_SCAN_TIMER, 200, std::ptr::null());
+            }
+        }
+    }
+    // 意見回報、匯入與匯出沒有可以還原的設定
     unsafe {
-        ShowWindow(st.reset, if st.page == P_FEEDBACK { SW_HIDE } else { SW_SHOW });
+        ShowWindow(st.reset, if st.page == P_FEEDBACK || st.page == P_BACKUP { SW_HIDE } else { SW_SHOW });
     }
     let text = reset_text(st.page);
     set_window_text(st.reset, &text);
@@ -1552,11 +1787,18 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.sidebar_drive_space = controls::is_checked(st.drive_space);
     s.second_pane = st.second_pane.get();
     s.second_pane_folder = st.second_folder.borrow().clone();
+    s.new_tab = st.new_tab.get();
     s.startup = st.startup_radios.iter().position(|h| controls::is_checked(*h)).map_or(s.startup, |i| STARTUPS[i]);
     s.startup_folders = startlist::folders(st.start_list);
     s.start_folder = st.start_folder.borrow().clone();
+    s.compact_menu = controls::is_checked(st.compact_menu);
+    for (key, on, default) in checklist::states(st.menu_list) {
+        menufilter::set_shown(&key, on, default, &mut s.compact_show, &mut s.compact_hide);
+    }
     s.preview = controls::is_checked(st.preview_on);
     s.space_preview = st.preview_space.get();
+    s.preview_pane = controls::is_checked(st.pane_on);
+    s.preview_pane_hidden = st.pane_items.iter().zip(PaneItem::ALL).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, item)| item).collect();
     s.update_reminders = controls::is_checked(st.reminders);
     // 超出範圍的是側欄寬度或左欄比例（在「檔案瀏覽」），其他（文字大小）在「文字與語言」；顏色在上面就檢查過了
     let page = if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&s.sidebar_width) || !(SPLIT_MIN..=SPLIT_MAX).contains(&s.split_percent) { P_BROWSE } else { P_TEXT };
@@ -1583,9 +1825,16 @@ fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
     }
 }
 
-/// 顯示對話方塊（強制回應）；按「儲存」且驗證通過時回傳新設定，以及和 Windows 整合的選項要不要開著。
-/// `integration` 是目前的狀態。
-pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option<(Settings, Integration)> {
+/// 設定視窗關掉後要做的事
+pub enum Outcome {
+    /// 按了「儲存」：新設定，以及和 Windows 整合的選項要不要開著
+    Saved(Box<Settings>, Integration),
+    /// 在「匯入與匯出」確認要匯入
+    Import(Box<Package>),
+}
+
+/// 顯示對話方塊（強制回應）。取消時回傳 None。`integration` 是和 Windows 整合目前的狀態。
+pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option<Outcome> {
     let t = app::theme();
     let work = modal::work_area(owner);
     let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
@@ -1645,11 +1894,15 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         second_note: 0,
         second_pane: Default::default(),
         second_folder: Default::default(),
+        new_tab_button: 0,
+        new_tab: Default::default(),
         preview_on: 0,
         preview_mode: 0,
         preview_label: 0,
         preview_note: 0,
         preview_space: std::cell::Cell::new(false),
+        pane_on: 0,
+        pane_items: [0; 10],
         default_fm: 0,
         win_e: 0,
         win_e_note: 0,
@@ -1679,12 +1932,19 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         logo_current: if current.custom_logo { app::load_logo(current) } else { None },
         logo_choice: std::cell::RefCell::new(LogoChoice::Keep),
         previewed: std::cell::RefCell::new(None),
+        backup_note: 0,
+        pins_note: 0,
+        imported: None,
+        compact_menu: 0,
+        menu_list: 0,
+        menu_scan: None,
+        menu_scanned: false,
     });
     let (f_normal, f_small, f_heading) = (st.fonts.normal, st.fonts.small, st.fonts.heading);
     let bar_top = ch - k(BAR_H);
 
     // 左邊：分類導覽
-    let nav_h = k(40);
+    let nav_h = k(36);
     // 依導覽的順序建立（Tab 鍵的順序也一樣）
     for (at, page) in NAV_ORDER.into_iter().enumerate() {
         let r = RECT::new(k(12), k(16) + at as i32 * (nav_h + k(4)), k(NAV_W) - k(24), nav_h);
@@ -2036,7 +2296,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         // 選項底下的內容對齊選項的文字
         let indent = toggle_text;
         let sub_w = right - indent;
-        let (h, mut y) = option(&mut st, p, STARTUP_FIRST, Kind::Radio, tr!("開啟起始資料夾", "Open the start folder"), None, x0, top);
+        // 「+」、Ctrl+T 開的新分頁
+        let h = label(dlg, tr!("新分頁開啟", "New tabs open"), RECT::new(x0, top, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[p].push(h);
+        st.new_tab_button = button(dlg, NEW_TAB, Kind::Menu(glyph::ADD), "", RECT::new(cx, top, k(220).min(ctrl_w), row_h), &st.fonts);
+        controls::set_combo(st.new_tab_button);
+        st.pages[p].push(st.new_tab_button);
+        let y = top + row_h + k(14);
+        let (h, mut y) = option(&mut st, p, STARTUP_FIRST, Kind::Radio, tr!("開啟起始資料夾", "Open the start folder"), None, x0, y);
         st.startup_radios[0] = h;
         y -= k(10);
         let seg3 = (sub_w - k(6) * 2) / 3;
@@ -2142,6 +2409,33 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         // 說明可能要兩行（英文比較長）
         st.preview_note = note(dlg, "", RECT::new(cx, y, ctrl_w, note_h * 2 + t.s(4)), f_small);
         st.pages[p].push(st.preview_note);
+        // 右側的預覽窗格：開關，下面勾選裡面要顯示什麼
+        let y = y + note_h * 2 + t.s(4) + k(14);
+        let pane_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::PreviewPane).first().map(|c| c.label()));
+        let text = match pane_key {
+            Some(key) => trf!("顯示預覽窗格（{}）", "Show the preview pane ({})", key),
+            None => tr!("顯示預覽窗格", "Show the preview pane").to_string(),
+        };
+        let explain = tr!(
+            "在清單右邊固定顯示選取項目的內容和資訊，拖它左邊的分隔線調整寬度。",
+            "Shows the selected item and its details beside the list. Drag its left edge to resize it."
+        );
+        let (h, y) = toggle(&mut st, p, T_PANE, &text, Some(explain), x0, y);
+        st.pane_on = h;
+        let y = y - k(8);
+        let h = label(dlg, tr!("窗格裡顯示", "Shown in the pane"), RECT::new(x0 + indent, y, right - x0 - indent, row_h), f_normal);
+        st.pages[p].push(h);
+        let y = y + row_h;
+        let col_w = (right - x0 - indent - k(12)) / 2;
+        for (i, item) in PaneItem::ALL.into_iter().enumerate() {
+            let x = x0 + indent + (i % 2) as i32 * (col_w + k(12));
+            let row_y = y + (i / 2) as i32 * (row_h + k(2));
+            let h = button(dlg, PANE_ITEM_FIRST + i as u16, Kind::Toggle, pane_item_label(item), RECT::new(x, row_y, col_w, row_h), &st.fonts);
+            st.pane_items[i] = h;
+            st.pages[p].push(h);
+        }
+        let bottom = y + PaneItem::ALL.len().div_ceil(2) as i32 * (row_h + k(2));
+        debug_assert!(bottom <= bar_top, "預覽放不下：{bottom} > {bar_top}");
     }
 
     // Windows 整合
@@ -2176,6 +2470,87 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             y,
         );
         st.picker = h;
+    }
+
+    // 右鍵選單：精簡選單的開關，和要顯示哪些項目
+    {
+        let p = P_MENU;
+        let (h, y) = toggle(
+            &mut st,
+            p,
+            T_COMPACT_MENU,
+            tr!("使用精簡右鍵選單", "Use the compact right-click menu"),
+            Some(tr!("右鍵只顯示下面勾選的項目，最下面的「顯示其他選項」打開完整選單；按住 Shift 再按右鍵會直接開完整的。", "Right-click shows only the checked items below; “Show more options” at the bottom opens the full menu. Shift + right-click opens the full menu directly.")),
+            x0,
+            top,
+        );
+        st.compact_menu = h;
+        let list = RECT::new(x0, y, full_w, (bar_top - k(12) - y).max(k(160)));
+        let fonts = checklist::Fonts { normal: f_normal, bold: st.fonts.bold, small: f_small };
+        st.menu_list = checklist::create(dlg, MENU_LIST, tr!("精簡選單要顯示的項目", "Items in the compact menu"), list, fonts, percent);
+        st.pages[p].push(st.menu_list);
+    }
+
+    // 匯入與匯出：換電腦用的設定檔，以及把檔案總管的釘選搬過來
+    {
+        let p = P_BACKUP;
+        let text_h = |text: &str| {
+            unsafe {
+                let hdc = GetDC(dlg);
+                let h = theme::text_height(hdc, text, f_small, full_w, DT_WORDBREAK);
+                ReleaseDC(dlg, hdc);
+                h
+            }
+            .max(note_h)
+                + t.s(2)
+        };
+        let mut y = top;
+        let sections = [
+            (
+                tr!("換電腦", "Moving to another PC"),
+                tr!(
+                    "把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、側欄圖片存成一個檔案，在另一台電腦匯入就照樣能用。桌面、文件、下載這些資料夾會自動換成那台電腦的位置。「Windows 整合」的選項要在那台電腦自己開。",
+                    "Save your settings, pinned folders and sections, folder views, notes and sidebar picture to one file, then import it on another PC. Desktop, Documents, Downloads and similar folders are matched to that PC automatically. Turn on the Windows integration options there yourself."
+                ),
+            ),
+            (
+                tr!("從檔案總管搬過來", "Coming from File Explorer"),
+                tr!(
+                    "把檔案總管側欄裡釘選的資料夾加進「常用位置」，已經有的會略過。只是讀取，檔案總管不會改變。",
+                    "Adds the folders pinned in File Explorer's sidebar to Favorites, skipping ones you already have. File Explorer isn't changed."
+                ),
+            ),
+        ];
+        for (i, (heading, explain)) in sections.into_iter().enumerate() {
+            let h = label(dlg, heading, RECT::new(x0, y, full_w, row_h), st.fonts.bold);
+            st.pages[p].push(h);
+            y += row_h + k(2);
+            let h_text = text_h(explain);
+            let h = note(dlg, explain, RECT::new(x0, y, full_w, h_text), f_small);
+            st.pages[p].push(h);
+            y += h_text + k(12);
+            if i == 0 {
+                let w = k(tr!(126, 156));
+                let h = button(dlg, BACKUP_EXPORT, Kind::Text, tr!("匯出設定…", "Export settings…"), RECT::new(x0, y, w, row_h), &st.fonts);
+                st.pages[p].push(h);
+                let h = button(dlg, BACKUP_IMPORT, Kind::Text, tr!("匯入設定…", "Import settings…"), RECT::new(x0 + w + k(10), y, w, row_h), &st.fonts);
+                st.pages[p].push(h);
+            } else {
+                let w = k(236);
+                let h = button(dlg, COPY_PINS, Kind::Text, tr!("複製檔案總管的釘選資料夾", "Copy File Explorer's pins"), RECT::new(x0, y, w, row_h), &st.fonts);
+                st.pages[p].push(h);
+            }
+            y += row_h + k(8);
+            let status = note(dlg, "", RECT::new(x0, y, full_w, note_h * 3), f_small);
+            st.pages[p].push(status);
+            if i == 0 {
+                st.backup_note = status;
+            } else {
+                st.pins_note = status;
+            }
+            y += note_h * 3 + k(14);
+        }
+        debug_assert!(y - k(14) <= bar_top, "匯入與匯出放不下：{y} > {bar_top}");
     }
 
     // 關於與更新
@@ -2312,7 +2687,10 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         if let Some(code) = quit {
             PostQuitMessage(code);
         }
-        st.result.map(|r| (r, st.integration))
+        if let Some(p) = st.imported {
+            return Some(Outcome::Import(p));
+        }
+        st.result.map(|r| Outcome::Saved(Box::new(r), st.integration))
     }
 }
 
@@ -2385,6 +2763,10 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     match msg {
         WM_FEEDBACK_DONE => {
             feedback_done(hwnd, st);
+            return 0;
+        }
+        WM_TIMER if wparam == MENU_SCAN_TIMER => {
+            menu_scan_tick(hwnd, st);
             return 0;
         }
         WM_TIMER if wparam == FEEDBACK_TIMER => {
@@ -2467,6 +2849,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     brand_changed(st);
                 }
                 T_PREVIEW => preview_changed(st),
+                T_PANE => pane_changed(st),
                 c if (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&c) => {
                     check_one(&st.startup_radios, Some((c - STARTUP_FIRST) as usize));
                     startup_changed(st);
@@ -2487,6 +2870,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     sync_key_tabs(st);
                 }
                 SECOND_PANE => pick_second_pane(hwnd, st),
+                NEW_TAB => pick_new_tab(hwnd, st),
                 PREVIEW_MODE => pick_preview_mode(hwnd, st),
                 LANG_MENU => pick_language(hwnd, st),
                 ACCENT_PICK => pick_color(hwnd, st.accent, t.pal.accent, true),
@@ -2500,6 +2884,11 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 // 填了或清掉顏色：「重設」跟著能不能按
                 ACCENT_EDIT | BG_EDIT if code == EN_CHANGE => reset_buttons_changed(st),
+                // 右鍵選單的勾選：按「儲存」才用得到，不必預覽
+                T_COMPACT_MENU | MENU_LIST => {}
+                BACKUP_EXPORT => export_settings(hwnd, st),
+                BACKUP_IMPORT => import_settings(hwnd, st),
+                COPY_PINS => copy_explorer_pins(hwnd, st),
                 FEEDBACK_SEND => send_feedback(hwnd, st),
                 FEEDBACK_GITHUB => open_issues(hwnd, st),
                 CHECK_UPDATES => {
@@ -2532,7 +2921,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, LANG_MENU | SECOND_PANE | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB)
+                || matches!(cid, LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST)
                 || (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&cid)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16

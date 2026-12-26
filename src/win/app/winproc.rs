@@ -1,6 +1,7 @@
 //! 主視窗的視窗程序：把 Windows 訊息分派給 `App` 的各個處理方法。
 
 use super::*;
+use crate::win::shellworker::{Done, WM_APP_SHELL_DONE};
 
 pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let Some(a) = app_opt() else { return DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -159,6 +160,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.tree_context_menu(pt, lparam == -1);
                 return 0;
             }
+            if src == a.crumbs && lparam != -1 {
+                a.crumb_context_menu(pt);
+                return 0;
+            }
             if src == a.back_btn || src == a.forward_btn {
                 a.history_menu(src == a.back_btn);
                 return 0;
@@ -215,6 +220,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 preview::on_show_timer(&mut a.preview, hwnd);
             } else if wparam == TIMER_SEARCH {
                 a.on_search_timer();
+            } else if wparam == TIMER_SHELL_HOLD {
+                a.release_shell_holds();
             } else if wparam == TIMER_SHELL_REFRESH {
                 KillTimer(hwnd, TIMER_SHELL_REFRESH);
                 a.refresh_after_shell();
@@ -290,7 +297,13 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::CrumbMenu { token, result } => crumbmenu::on_loaded(&mut a.crumb_menu, token, result, &a.theme, a.icons.icon_px),
                 WorkerMsg::Preview { generation, path, result } => {
                     crate::win::crashlog::crumb("主視窗：收到預覽結果");
-                    preview::on_result(&mut a.preview, generation, &path, result)
+                    // 右側窗格在等的交給窗格，其他的是快速預覽
+                    let mut result = Some(result);
+                    if !a.inspector.on_loaded(generation, &path, &mut result) {
+                        if let Some(result) = result {
+                            preview::on_result(&mut a.preview, generation, &path, result)
+                        }
+                    }
                 }
                 WorkerMsg::FileOp(report) => a.on_file_op(report),
                 WorkerMsg::Restored(report) => a.on_restored(report),
@@ -343,6 +356,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.finish_rename(data.0, &data.1, &data.2);
             return 0;
         }
+        WM_APP_PIN_GROUP => {
+            a.prompt_pin_group();
+            return 0;
+        }
         WM_APP_SUGGEST => {
             a.suggestion_clicked(wparam);
             return 0;
@@ -357,6 +374,11 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_APP_BEGIN_RENAME => {
             let item = Box::from_raw(lparam as *mut NewItem);
             a.begin_rename_new(*item);
+            return 0;
+        }
+        WM_APP_SHELL_DONE => {
+            let done = Box::from_raw(lparam as *mut Done);
+            a.shell_command_done(done.token, done.error);
             return 0;
         }
         tabs::WM_APP_TAB => {
@@ -475,6 +497,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             }
             if a.picker_mode() {
                 a.picker_finish(feather_core::picker::EXIT_CANCEL);
+                return 0;
+            }
+            // 其他程式的右鍵命令還在跑（例如它自己的壓縮視窗）：關掉會一起中斷
+            if a.shell_command_running() && !dialog::confirm(hwnd, dialog::Icon::Warning, tr!("其他程式的命令還在執行", "A command from another app is still running"), tr!("現在關閉 Stillfeather 可能會中斷它。", "Closing Stillfeather now may interrupt it."), tr!("仍要關閉", "Close anyway")) {
                 return 0;
             }
             a.hide_preview();

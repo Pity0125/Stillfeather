@@ -672,11 +672,28 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             "Pressing Space twice quickly goes up a level: the first press previews as usual, the second closes the preview and goes up. It doesn't happen while renaming, in the search box or while typing to jump to an item; to turn it off, change “Up one level” in Settings › Shortcuts."
         ))));
     }
+    // ---- 預覽窗格（按鍵照目前的快速鍵寫）
+    let pane_text = match keymap.combos(feather_core::keymap::Cmd::PreviewPane).into_iter().next() {
+        Some(c) => {
+            // 後面接的是全形逗號，不留中英之間的空格
+            let k = c.inline_label();
+            let k = k.trim_end();
+            trf!(
+                "按右上角的「預覽窗格」按鈕或{k}，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽 勾選。",
+                "Press the “Preview pane” button at the top right, or {k}, to keep the selected item's contents and details to the right of the list; in dual-pane mode it follows the active pane. Drag its left edge to resize it, and pick the details to show in Settings › Preview."
+            )
+        }
+        None => s(tr!(
+            "按右上角的「預覽窗格」按鈕，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽 勾選。",
+            "Press the “Preview pane” button at the top right to keep the selected item's contents and details to the right of the list; in dual-pane mode it follows the active pane. Drag its left edge to resize it, and pick the details to show in Settings › Preview."
+        )),
+    };
     pages.push(Page {
         title: s(tr!("快速預覽", "Quick preview")),
         glyph: glyph::PREVIEW,
         blocks: about.into_iter().chain([
-
+            Block::Section(s(tr!("預覽窗格", "Preview pane"))),
+            Block::Text(pane_text),
             Block::Section(s(tr!("可以預覽的檔案", "What can be previewed"))),
             Block::Keys(rows(&[
                 (tr!("圖片", "Images"), tr!("常見格式都可以；WebP、HEIC 等只要系統裝有解碼器也可以", "Common formats; WebP, HEIC and others when Windows has the codec")),
@@ -707,6 +724,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("在側欄的空白處或標籤的標題按右鍵，選「新增標籤…」，就多一個和「常用位置」「磁碟」同一層的標籤（例如「工作」「照片」）。", "Right-click empty space in the sidebar or a section heading and choose “New section…” to add a section alongside Favorites and Drives (for example Work or Photos).")),
                 s(tr!("把資料夾拖到標籤的標題上就放進那個標籤；已經釘選的資料夾按右鍵「移到其他標籤…」可以換位置。", "Drag a folder onto a section heading to add it there; right-click a pinned folder and choose “Move to another section…” to move it.")),
                 s(tr!("在側欄裡直接拖曳：釘選的資料夾拖到同一個標籤的其他位置就換順序，拖到別的標籤就移過去；沒釘選的資料夾（子資料夾、磁碟）拖到標籤裡就釘選在那裡。放開的位置有一條線標示；按 Esc 取消。在側欄裡只改釘選，不會搬動資料夾；拖出側欄就和在清單裡拖曳一樣，可以把資料夾複製或移動到清單、檔案總管、桌面或其他程式，拖回側欄又變回調整釘選。", "Drag within the sidebar: drag a pinned folder to another spot in its section to reorder it, or into another section to move it; drag any other folder (a subfolder or drive) into a section to pin it there. A line shows where it will go; press Esc to cancel. Within the sidebar only the pins change; no folder is moved. Drag outside the sidebar and it works like dragging from the file list: copy or move the folder into the list, File Explorer, the desktop or another program. Drag back into the sidebar to go back to arranging pins.")),
+                s(tr!("把一個釘選的資料夾拖到另一個釘選的正中間（那一列出現框線和「＋組成標籤」），放開後取個名字，兩個就放進一個新標籤。", "Drag a pinned folder onto the middle of another pin (the row is outlined and shows “+ New section”), let go and name it: both move into a new section.")),
                 s(tr!("使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive 預設釘選在「常用位置」，和自己釘選的一樣可以排序、移走或取消釘選。", "User, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to Favorites by default; you can reorder, move or unpin them like your own pins.")),
                 s(tr!("點標籤的標題收起或展開（下次開啟時照樣）；收起來時標題後面有「›」。", "Click a section heading to collapse or expand it (it stays that way next time); a collapsed section shows “›” after its name.")),
                 s(tr!("按住標籤的標題上下拖曳可以調整順序（常用位置與磁碟也可以），也可以在標題按右鍵選「往上移」「往下移」。", "Drag a section heading up or down to reorder it (Favorites and Drives too), or right-click it and choose “Move up” or “Move down”.")),
@@ -748,8 +766,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("路徑與網路位置", "Paths and network locations"))),
             Block::Text(s(tr!(
-                "按路徑列的任何一層直接前往，按每一層右邊的箭頭列出那一層的子資料夾。Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（..、子資料夾名稱）或檔案路徑（開啟所在資料夾並選取它）。輸入 \\\\電腦名稱 列出那台電腦或 NAS 分享的資料夾，需要帳號密碼時會跳出 Windows 的登入視窗。",
-                "Click any part of the path bar to go there, or the arrow beside it to list its subfolders. Ctrl+E turns it into a text box for a full path, a relative path (.., a subfolder name) or a file path (opens its folder and selects it). Type \\\\computer-name to list what that PC or NAS shares; Windows asks for a user name and password when needed."
+                "按路徑列的任何一層直接前往，按每一層右邊的箭頭列出那一層的子資料夾，按右鍵可以複製那一層的路徑（分頁按右鍵也有「複製路徑」）。Ctrl+E 改成輸入框，可以輸入完整路徑、相對路徑（..、子資料夾名稱）或檔案路徑（開啟所在資料夾並選取它）。輸入 \\\\電腦名稱 列出那台電腦或 NAS 分享的資料夾，需要帳號密碼時會跳出 Windows 的登入視窗。",
+                "Click any part of the path bar to go there, or the arrow beside it to list its subfolders. Right-click a part to copy its path (tabs have “Copy path” in their right-click menu too). Ctrl+E turns it into a text box for a full path, a relative path (.., a subfolder name) or a file path (opens its folder and selects it). Type \\\\computer-name to list what that PC or NAS shares; Windows asks for a user name and password when needed."
             ))),
             Block::Text(s(tr!(
                 "按 Ctrl+P 快速前往：打幾個字就列出最近去過或釘選的資料夾，↑↓ 選、Enter 前往（Ctrl+Enter 開在新分頁）。在路徑框打路徑時，下面列出符合的子資料夾，Tab 補上；~ 代表使用者資料夾。",
@@ -765,9 +783,18 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("右鍵選單", "Right-click menu"))),
             Block::Text(s(tr!(
-                "除了 Stillfeather 自己的命令，也有已安裝程式加入的項目（在終端中開啟、7-Zip、Git、傳送到…），不必再按「顯示其他選項」。資料夾、空白處或側欄按右鍵可以在那裡開啟 PowerShell 視窗。",
-                "Besides Stillfeather's own commands, the menu includes items added by installed programs (Open in Terminal, 7-Zip, Git, Send to…), with no “Show more options” step. Right-click a folder, empty space or the sidebar to open a PowerShell window there."
+                "除了 Stillfeather 自己的命令，也有已安裝程式加入的項目（在終端中開啟、7-Zip、Git、傳送到…），預設全部直接列出。資料夾、空白處或側欄按右鍵可以在那裡開啟 PowerShell 視窗。",
+                "Besides Stillfeather's own commands, the menu includes items added by installed programs (Open in Terminal, 7-Zip, Git, Send to…), all listed right away by default. Right-click a folder, empty space or the sidebar to open a PowerShell window there."
             ))),
+            Block::Text(s(tr!(
+                "想要短一點的選單：在 設定 › 右鍵選單 打開「使用精簡右鍵選單」，只顯示勾選的項目（常用的先勾好，其他程式加的項目也能勾），最下面的「顯示其他選項」打開完整選單；按住 Shift 再按右鍵直接開完整的。",
+                "For a shorter menu, turn on “Use the compact right-click menu” in Settings › Right-click menu: it shows only the items you check (common ones are checked to start with, and items from other programs can be checked too), “Show more options” at the bottom opens the full menu, and Shift + right-click opens the full menu directly."
+            ))),
+            Block::Section(s(tr!("換電腦與從檔案總管搬過來", "Moving to another PC or from File Explorer"))),
+            Block::Bullets(vec![
+                s(tr!("設定 › 匯入與匯出 的「匯出設定…」把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、側欄圖片存成一個檔案；在另一台電腦「匯入設定…」就照樣能用，桌面、文件、下載這些位置會自動換成那台電腦的。匯入前的設定另外存成 before-import.json。「Windows 整合」的選項要在那台電腦自己開。", "Settings › Import & export › Export settings… saves your settings, sidebar pins and sections, folder views, notes and sidebar picture to one file; Import settings… on another PC brings them back, with Desktop, Documents, Downloads and similar folders matched to that PC. Your settings from before the import are kept in before-import.json. Turn on the Windows integration options there yourself.")),
+                s(tr!("同一頁的「複製檔案總管的釘選資料夾」把檔案總管側欄釘選的資料夾加進「常用位置」，已經有的略過；檔案總管不會改變。", "“Copy File Explorer's pins” on the same page adds the folders pinned in File Explorer to Favorites, skipping ones you already have; File Explorer isn't changed.")),
+            ]),
         ],
     });
 

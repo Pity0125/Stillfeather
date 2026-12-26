@@ -7,6 +7,7 @@
 
 use super::app::{self, WorkerMsg};
 use super::fileops::OpReport;
+use super::shellmenu::IID_ICONTEXTMENU;
 use super::fs::{ChildFolder, FolderListing, FsError, Listing, MenuFolders};
 use super::shellmenu::{release, vtbl};
 use super::sys::*;
@@ -23,6 +24,7 @@ use std::sync::{Arc, Mutex};
 const IID_ISHELLITEM2: GUID = GUID::from_u128(0x7E9FB0D3_919F_4307_AB2E_9B1860310C93);
 const IID_IENUMSHELLITEMS: GUID = GUID::from_u128(0x70629033_E363_4A28_A567_0DB78006E6D7);
 const BHID_ENUMITEMS: GUID = GUID::from_u128(0x94F60519_2850_4924_AA5A_D15E84868039);
+const BHID_SFUIOBJECT: GUID = GUID::from_u128(0x3981E225_F559_11D3_8E3A_00C04F6837D5);
 const IID_ISHELLITEMARRAY: GUID = GUID::from_u128(0xB63EA76D_1F85_456F_A19C_48159EFA858B);
 const CLSID_FILEOPERATION: GUID = GUID::from_u128(0x3AD05575_8857_4850_9277_11B85BDB8E09);
 const IID_IFILEOPERATION: GUID = GUID::from_u128(0x947AAB5F_0A5C_4C13_B4D6_4BF7836FC9F8);
@@ -68,6 +70,7 @@ struct ItemVtbl {
     get_string: unsafe extern "system" fn(*mut c_void, *const PROPERTYKEY, *mut *mut u16) -> HRESULT,
     get_uint32: usize,
     get_uint64: unsafe extern "system" fn(*mut c_void, *const PROPERTYKEY, *mut u64) -> HRESULT,
+    get_bool: unsafe extern "system" fn(*mut c_void, *const PROPERTYKEY, *mut BOOL) -> HRESULT,
 }
 
 #[repr(C)]
@@ -243,7 +246,7 @@ unsafe fn attributes(item: &Com, mask: u32) -> u32 {
 }
 
 /// 資料夾（壓縮檔雖然也能打開，但有 SFGAO_STREAM，算檔案）
-unsafe fn is_folder(item: &Com) -> bool {
+pub(super) unsafe fn is_folder(item: &Com) -> bool {
     let a = attributes(item, SFGAO_FOLDER | SFGAO_STREAM);
     a & SFGAO_FOLDER != 0 && a & SFGAO_STREAM == 0
 }
@@ -254,6 +257,19 @@ pub(super) unsafe fn string(item: &Com, key: &PROPERTYKEY) -> Option<String> {
         return None;
     }
     take_string(p)
+}
+
+/// 是或否的屬性；沒有這個屬性時 None
+pub(super) unsafe fn boolean(item: &Com, key: &PROPERTYKEY) -> Option<bool> {
+    let mut v: BOOL = 0;
+    ((vtbl::<ItemVtbl>(item.0).get_bool)(item.0, key, &mut v) >= 0).then_some(v != 0)
+}
+
+/// 殼層項目自己的右鍵選單（IContextMenu）；呼叫端負責釋放
+pub(super) unsafe fn context_menu(item: &Com) -> Option<*mut c_void> {
+    let mut cm: *mut c_void = std::ptr::null_mut();
+    let hr = (vtbl::<ItemVtbl>(item.0).bind_to_handler)(item.0, std::ptr::null_mut(), &BHID_SFUIOBJECT, &IID_ICONTEXTMENU, &mut cm);
+    (hr >= 0 && !cm.is_null()).then_some(cm)
 }
 
 unsafe fn size_of_item(item: &Com) -> u64 {
@@ -424,7 +440,7 @@ pub fn list(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_
 pub fn child_folders(path: &str, show_hidden: bool, cancel: &AtomicBool) -> Result<FolderListing, FsError> {
     let mut entries = read(path, show_hidden, cancel)?;
     entries.retain(|e| e.is_dir);
-    entries.sort_by(|a, b| sorting::natural_cmp(&a.name, &b.name));
+    sorting::sort_by_name(&mut entries, |e| &e.name);
     let truncated = entries.len() > super::fs::TREE_MAX_CHILDREN;
     let folders = entries.into_iter().take(super::fs::TREE_MAX_CHILDREN).map(|e| ChildFolder { path: e.full_path(), name: e.name, is_link: false }).collect();
     Ok(FolderListing { folders, truncated })

@@ -15,6 +15,47 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.6",
+        items: &[
+            (
+                "預覽窗格：清單右邊固定顯示選取項目的內容和資訊，按右上角的「預覽窗格」按鈕或 Alt+P 打開；要顯示哪些在 設定 › 預覽 勾選。",
+                "Preview pane: the contents and details of the selected item, always on the right of the list. Open it with the Preview pane button at the top right or Alt+P, and choose what it shows in Settings › Preview.",
+            ),
+            (
+                "精簡右鍵選單：在 設定 › 右鍵選單 打開後，右鍵只顯示勾選的項目；「顯示其他選項」或按住 Shift 按右鍵開完整的。",
+                "A shorter right-click menu: turn it on in Settings › Right-click menu to see only the items you tick; “Show more options” or Shift+right-click opens the full menu.",
+            ),
+            (
+                "右鍵選單馬上出現，其他程式加的項目也不會再讓視窗沒有回應。",
+                "The right-click menu opens instantly, and items added by other apps no longer make the window stop responding.",
+            ),
+            (
+                "換電腦時可以把設定匯出、匯入（設定 › 匯入與匯出），也可以把檔案總管釘選的資料夾搬過來。",
+                "Moving to another PC? Export and import your settings in Settings › Import & export, and bring over the folders pinned in File Explorer.",
+            ),
+            (
+                "在側欄把一個釘選的位置拖到另一個的正中間，兩個就組成一個新標籤。",
+                "Drag a pin onto the middle of another pin in the sidebar to put both in a new section.",
+            ),
+            (
+                "設定 › 起始畫面 多了「新分頁開啟」：新分頁可以固定開「本機」或起始資料夾。",
+                "Settings › On startup: choose what new tabs open, such as This PC or your start folder.",
+            ),
+            (
+                "依名稱排序改成和檔案總管一樣，數字照大小排（2 在 10 前面）。",
+                "Sorting by name now matches File Explorer, with numbers in order (2 before 10).",
+            ),
+            (
+                "開了「隱藏的項目」時，受保護的系統檔和檔案總管一樣不列出。",
+                "With Hidden items on, protected system files stay hidden, just like in File Explorer.",
+            ),
+            (
+                "拖曳側欄或雙欄分隔線時，畫面不再撕裂、晃動。",
+                "No more tearing or wobbling while dragging the sidebar or the dual pane divider.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.5",
         items: &[
             (

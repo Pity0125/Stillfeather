@@ -7,18 +7,23 @@
 //!
 //! 選單由 Stillfeather 自己畫（popup.rs）：先讓 Windows 與各程式把項目加進一個 HMENU，再讀出文字、圖示、狀態。
 //! 哪些程式加了什麼是每次按右鍵時才問 Windows 的，所以之後安裝的程式也會自動出現，不必認識它。
+//! 一般的右鍵選單這一步在背景執行緒上做（shellworker.rs），哪個程式卡住都不會拖住視窗。
 //! 「新增 ▸」「傳送到 ▸」這類子選單是打開時才由 Windows 填入，圖示也可能由擴充程式自己畫，
 //! 所以由這裡把 WM_INITMENUPOPUP、WM_DRAWITEM、WM_MEASUREITEM 交給它們（見 `handle_menu_msg`）。
 
+use feather_core::menufilter;
 use super::popup::{self, Entry, Mark, Place};
+use super::shellworker::{self, Request, Source};
 use super::sys::*;
 use super::util::*;
 use feather_core::paths;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::c_void;
+use std::rc::Rc;
 
 pub(super) const IID_ISHELLFOLDER: GUID = GUID::from_u128(0x000214E6_0000_0000_C000_000000000046);
-const IID_ICONTEXTMENU: GUID = GUID::from_u128(0x000214E4_0000_0000_C000_000000000046);
+pub(super) const IID_ICONTEXTMENU: GUID = GUID::from_u128(0x000214E4_0000_0000_C000_000000000046);
 const IID_ICONTEXTMENU2: GUID = GUID::from_u128(0x000214F4_0000_0000_C000_000000000046);
 const IID_ICONTEXTMENU3: GUID = GUID::from_u128(0xBCFCE0A0_EC17_11D0_8D10_00A0C90F2719);
 
@@ -74,6 +79,20 @@ pub(super) unsafe fn release(obj: *mut c_void) {
     if !obj.is_null() {
         (vtbl::<ContextMenuVtbl>(obj).release)(obj);
     }
+}
+
+/// 項目的右鍵選單裡有沒有某個標準動詞（小寫；例如快速存取裡釘選的資料夾有 `unpinfromhome`）。`cm` 在這裡釋放
+pub(super) unsafe fn has_verb(cm: *mut c_void, verb: &str) -> bool {
+    let sm = ShellMenu::wrap(cm);
+    let menu = CreatePopupMenu();
+    if menu == 0 {
+        return false;
+    }
+    sm.menu.set(menu);
+    if (vtbl::<ContextMenuVtbl>(cm).query_context_menu)(cm, menu, 0, FIRST, LAST, CMF_NORMAL) < 0 {
+        return false;
+    }
+    (0..GetMenuItemCount(menu)).any(|i| sm.verb(GetMenuItemID(menu, i)).as_deref() == Some(verb))
 }
 
 /// SHParseDisplayName 傳回的項目識別碼，用完以 CoTaskMemFree 釋放。
@@ -183,8 +202,8 @@ impl ShellMenu {
         Some(ShellMenu::wrap(cm))
     }
 
-    /// 資料夾空白處的選單（貼上捷徑、新增 ▸、在終端中開啟、Git 等）。
-    pub fn for_background(owner: HWND, folder: &str) -> Option<ShellMenu> {
+    /// 資料夾空白處的選單（貼上捷徑、新增 ▸、在終端中開啟、Git 等）。`notify`：「新增 ▸」建好項目後通知的主視窗
+    pub fn for_background(owner: HWND, notify: HWND, folder: &str) -> Option<ShellMenu> {
         let pidl = Pidl::parse(folder)?;
         unsafe {
             let mut sf: *mut c_void = std::ptr::null_mut();
@@ -199,7 +218,7 @@ impl ShellMenu {
             }
             let mut menu = ShellMenu::wrap(cm);
             // 在填入選單之前交給它：Windows 在 QueryContextMenu 時載入「新增 ▸」等處理程式，並把站台轉給它們
-            menu.site = super::menusite::attach(cm, owner, folder);
+            menu.site = super::menusite::attach(cm, notify, folder);
             Some(menu)
         }
     }
@@ -230,15 +249,20 @@ impl ShellMenu {
 
     /// 執行使用者選的 Windows 項目。`directory` 是目前資料夾（例如「在終端中開啟」的起始位置）。
     pub fn invoke(&self, owner: HWND, cmd: u32, directory: &str, pt: POINT) -> Result<(), String> {
+        self.invoke_with(owner, cmd, directory, pt, key_down(VK_SHIFT), key_down(VK_CONTROL)).map_err(invoke_error)
+    }
+
+    /// 同上，Shift／Ctrl 由呼叫端給（背景執行緒讀不到）；失敗時回傳 HRESULT
+    pub(super) fn invoke_with(&self, owner: HWND, cmd: u32, directory: &str, pt: POINT, shift: bool, ctrl: bool) -> Result<(), u32> {
         let dir = wide(directory);
         let offset = (cmd - self.ids.get().0) as usize;
         let mut info: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
         info.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-        if key_down(VK_SHIFT) {
+        if shift {
             info.fMask |= CMIC_MASK_SHIFT_DOWN;
         }
-        if key_down(VK_CONTROL) {
+        if ctrl {
             info.fMask |= CMIC_MASK_CONTROL_DOWN;
         }
         info.hwnd = owner;
@@ -255,9 +279,14 @@ impl ShellMenu {
         if hr >= 0 || hr as u32 == 0x800704C7 {
             Ok(())
         } else {
-            Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr as u32))
+            Err(hr as u32)
         }
     }
+}
+
+/// 執行 Windows 的項目失敗時的說明
+pub fn invoke_error(hr: u32) -> String {
+    trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr)
 }
 
 /// 同一個資料夾中的項目的 Shell 物件（右鍵選單、拖曳資料、拖放目標…）。
@@ -370,6 +399,21 @@ fn set_active(menus: Vec<Active>, subs: Vec<(HMENU, usize)>) {
     SUBMENUS.with(|s| *s.borrow_mut() = subs);
 }
 
+/// 這段期間選單訊息交給 `sm`，結束時換回原本的：背景執行緒上外掛可能跑自己的訊息迴圈，中途又插進別的工作
+struct Scope(Vec<Active>);
+
+impl Scope {
+    fn of(sm: &ShellMenu) -> Scope {
+        Scope(ACTIVE.with(|a| std::mem::replace(&mut *a.borrow_mut(), vec![Active::of(sm)])))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        ACTIVE.with(|a| *a.borrow_mut() = std::mem::take(&mut self.0));
+    }
+}
+
 /// Stillfeather 自己的選單項目：命令編號、文字（\t 後是快捷鍵）、是否可用、前面的圖示字形。id 為 0 是分隔線。
 #[derive(Clone, Copy)]
 pub struct Cmd<'a> {
@@ -394,79 +438,301 @@ impl<'a> Cmd<'a> {
 pub enum Part<'a> {
     Ours(Vec<Cmd<'a>>),
     Shell,
+    /// 自己組好的項目（有子選單的），後面接著命令（同一段，中間沒有分隔線）
+    Custom(Box<dyn Fn() -> Vec<Entry>>, Vec<Cmd<'a>>),
 }
 
 pub enum Pick {
     Ours(u16),
-    Shell(u32),
+    /// Windows 的項目：交給 [`shellworker::Menu::invoke`] 執行
+    Shell(Rc<shellworker::Menu>, u32),
 }
 
+/// 從 Windows 的 HMENU 讀出的一項，只有資料，可以跨執行緒
+#[derive(Clone)]
+pub struct Item {
+    id: u32,
+    /// 原文（含「&」與 Tab 後的快速鍵）
+    text: String,
+    separator: bool,
+    enabled: bool,
+    on: bool,
+    radio: bool,
+    bold: bool,
+    image: Option<Pixels>,
+    /// 程式自己畫整個項目、沒有給文字
+    drawn: Option<Drawn>,
+    /// 子選單和它在上一層的位置
+    submenu: Option<(HMENU, u32)>,
+    /// 標準動詞（只有最上層的命令；沒有時是空的）
+    verb: String,
+}
+
+/// 最上層的項目在精簡右鍵選單裡的代號和名稱（`names`：按右鍵時的檔名）
+pub(super) fn described(items: &[Item], names: &[String]) -> Vec<menufilter::ShellItem> {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    items.iter().filter(|i| !i.separator).filter_map(|i| menufilter::shell_item(&i.text, &i.verb, &names)).collect()
+}
+
+/// 預乘 alpha 的圖
+#[derive(Clone)]
+struct Pixels {
+    data: Vec<u32>,
+    w: i32,
+    h: i32,
+}
+
+/// 程式自己畫的項目：一般和反白各畫好一張
+#[derive(Clone)]
+struct Drawn {
+    normal: Pixels,
+    hot: Pixels,
+}
+
+/// 打開子選單時取得它的項目
+type Expander = Rc<dyn Fn(HMENU, u32) -> Vec<Entry>>;
+
+/// 打開子選單最多等多久，之後先顯示「載入中…」
+const SUB_WAIT_MS: u32 = 300;
+
 /// 顯示合併的右鍵選單。`hide` 是要藏起來的 Windows 動詞（Stillfeather 已有同樣的命令）；
-/// `default` 是粗體的預設項目（通常是「開啟」）。
+/// `default` 是粗體的預設項目（通常是「開啟」）。`shell`：要接哪一種 Windows 選單（有 [`Part::Shell`] 時）。
 ///
-/// 選單照樣先組成 Windows 的 HMENU（其他程式只會往 HMENU 裡加項目），再讀出每一項的文字、圖示與狀態，
-/// 由 popup.rs 照 Stillfeather 的樣子畫；選到的命令編號不變，照常交給 [`ShellMenu::invoke`]。
-pub fn popup(owner: HWND, parts: &[Part], shell: Option<&ShellMenu>, item_menu: bool, hide: &[&str], default: Option<u16>, pt: POINT) -> Option<Pick> {
-    unsafe {
-        let menu = CreatePopupMenu();
-        let mut shell_added = false;
-        let mut glyphs: Vec<(u32, char)> = Vec::new();
-        for part in parts {
-            match part {
-                Part::Ours(items) => append_ours(menu, items, &mut glyphs, true),
-                Part::Shell => {
-                    let Some(sm) = shell else { continue };
-                    if GetMenuItemCount(menu) > 0 {
-                        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                    }
-                    let start = GetMenuItemCount(menu).max(0) as u32;
-                    let mut flags = CMF_NORMAL;
-                    if item_menu {
-                        flags |= CMF_ITEMMENU;
-                    }
-                    if key_down(VK_SHIFT) {
-                        flags |= CMF_EXTENDEDVERBS;
-                    }
-                    let hr = (vtbl::<ContextMenuVtbl>(sm.cm).query_context_menu)(sm.cm, menu, start, FIRST, LAST, flags);
-                    if hr < 0 {
-                        continue;
-                    }
-                    shell_added = true;
-                    gather_strays(menu);
-                    // 藏起與 Stillfeather 重複的項目
-                    let mut pos = 0;
-                    while pos < GetMenuItemCount(menu) {
-                        let id = GetMenuItemID(menu, pos);
-                        if id != u32::MAX && (FIRST..=LAST).contains(&id) && sm.verb(id).is_some_and(|v| hide.contains(&v.as_str())) {
-                            DeleteMenu(menu, pos as u32, MF_BYPOSITION);
-                            continue;
-                        }
-                        pos += 1;
-                    }
-                }
+/// Windows 的項目在背景執行緒向各程式要（其他程式只會往 HMENU 裡加項目），讀出每一項的文字、圖示與狀態後
+/// 和 Stillfeather 的項目一起由 popup.rs 畫。太慢時先只顯示 Stillfeather 的，其他的收進子選單。
+pub fn popup(owner: HWND, parts: &[Part], shell: Option<Source>, item_menu: bool, hide: &[&str], default: Option<u16>, pt: POINT) -> Option<Pick> {
+    let (menu, names) = request(owner, parts, shell, item_menu, hide);
+    let cmd = track(owner, parts, &menu, None, default, pt);
+    remember(&menu, &names);
+    picked(cmd?, menu)
+}
+
+/// 精簡右鍵選單：先顯示 `compact`（Windows 的項目只留使用者勾的，`choices`：打開的、關掉的代號），
+/// 選「顯示其他選項」時在原地換成完整的 `full`。
+#[allow(clippy::too_many_arguments)]
+pub fn popup_compact(owner: HWND, mut compact: Vec<Part>, full: &[Part], choices: (Vec<String>, Vec<String>), shell: Option<Source>, item_menu: bool, hide: &[&str], default: Option<u16>, pt: POINT) -> Option<Pick> {
+    let (menu, names) = request(owner, full, shell, item_menu, hide);
+    compact.push(Part::Ours(vec![Cmd::new(super::app::id::MORE_OPTIONS, tr!("顯示其他選項", "Show more options"), super::theme::glyph::OPEN_NEW_TAB)]));
+    let keep: Keep = {
+        let (names, (show, hidden)) = (names.clone(), choices);
+        Rc::new(move |item: &Item| {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            menufilter::shell_item(&item.text, &item.verb, &names).is_some_and(|i| menufilter::shown(&i.key, menufilter::shell_default(&i), &show, &hidden))
+        })
+    };
+    let mut cmd = track(owner, &compact, &menu, Some(keep), default, pt);
+    if cmd == Some(super::app::id::MORE_OPTIONS as u32) {
+        cmd = track(owner, full, &menu, None, default, pt);
+    }
+    remember(&menu, &names);
+    picked(cmd?, menu)
+}
+
+/// 精簡選單裡 Windows 的項目要不要留
+type Keep = Rc<dyn Fn(&Item) -> bool>;
+
+/// 精簡右鍵選單：Stillfeather 的命令裡使用者要顯示的（`key`：命令對到的代號，見 [`menufilter::BUILTINS`]）
+pub fn keep_cmds<'a>(cmds: &[Cmd<'a>], key: fn(u16) -> &'static str, show: &[String], hide: &[String]) -> Vec<Cmd<'a>> {
+    cmds.iter()
+        .filter(|c| {
+            let k = key(c.id);
+            menufilter::shown(k, menufilter::builtin_default(k), show, hide)
+        })
+        .copied()
+        .collect()
+}
+
+/// 有 [`Part::Shell`] 時在背景開始向各程式要項目；另外回傳名稱裡要換掉的檔名
+fn request(owner: HWND, parts: &[Part], shell: Option<Source>, item_menu: bool, hide: &[&str]) -> (Option<Rc<shellworker::Menu>>, Vec<String>) {
+    let px = popup::icon_px(super::app::theme().menu_size);
+    let Some(source) = shell.filter(|_| parts.iter().any(|p| matches!(p, Part::Shell))) else { return (None, Vec::new()) };
+    let names = super::menuitems::names_of(&source);
+    let hide = hide.iter().map(|v| v.to_string()).collect();
+    (shellworker::Menu::request(Request { source, hide, item_menu, extended: key_down(VK_SHIFT), px, owner }), names)
+}
+
+fn track(owner: HWND, parts: &[Part], menu: &Option<Rc<shellworker::Menu>>, keep: Option<Keep>, default: Option<u16>, pt: POINT) -> Option<u32> {
+    let ready = menu.as_ref().and_then(|m| m.items(shellworker::WAIT_MS));
+    let mut entries = Vec::new();
+    for part in parts {
+        let block = match (part, menu) {
+            (Part::Ours(cmds), _) => our_entries(cmds, default),
+            (Part::Custom(build, cmds), _) => {
+                let mut block = build();
+                block.extend(our_entries(cmds, default));
+                block
             }
-        }
-        tidy_separators(menu);
-        set_active(shell.filter(|_| shell_added).map(Active::of).into_iter().collect(), Vec::new());
-        let cmd = show(owner, menu, &glyphs, default, pt);
-        set_active(Vec::new(), Vec::new());
-        match (cmd, shell) {
-            (Some(c), Some(sm)) if (FIRST..=LAST).contains(&c) => {
-                sm.menu.set(menu);
-                Some(Pick::Shell(c))
-            }
-            (c, _) => {
-                DestroyMenu(menu);
-                c.filter(|c| *c < FIRST).map(|c| Pick::Ours(c as u16))
-            }
-        }
+            (Part::Shell, Some(m)) => match &ready {
+                Some(items) => to_entries(filtered(items.clone(), &keep), &worker_expander(m.clone())),
+                None => vec![later_entry(m.clone(), keep.clone())],
+            },
+            (Part::Shell, None) => Vec::new(),
+        };
+        append_block(&mut entries, block);
+    }
+    tidy(&mut entries);
+    popup::track(owner, entries, Place::At(pt), super::app::theme().menu_size)
+}
+
+/// 精簡選單只留勾選的，分隔線也不要（留下的項目排在一起）
+fn filtered(items: Vec<Item>, keep: &Option<Keep>) -> Vec<Item> {
+    match keep {
+        Some(keep) => items.into_iter().filter(|i| !i.separator && keep(i)).collect(),
+        None => items,
     }
 }
 
-/// 把 Stillfeather 的項目接在選單後面（前面已經有東西時先加分隔線）。
-/// `commands`：一般右鍵選單的命令（補上快速鍵提示，文字裡的「&」照原樣顯示）；
-/// false 時「&」是底線字母的記號。
-unsafe fn append_ours(menu: HMENU, items: &[Cmd], glyphs: &mut Vec<(u32, char)>, commands: bool) {
+/// 這次看到的其他程式項目記下來，設定裡可以勾
+fn remember(menu: &Option<Rc<shellworker::Menu>>, names: &[String]) {
+    if let Some(items) = menu.as_ref().and_then(|m| m.items(0)) {
+        super::menuitems::remember(described(&items, names));
+    }
+}
+
+fn picked(cmd: u32, menu: Option<Rc<shellworker::Menu>>) -> Option<Pick> {
+    if (FIRST..=LAST).contains(&cmd) {
+        menu.map(|m| Pick::Shell(m, cmd))
+    } else {
+        (cmd < FIRST).then(|| Pick::Ours(cmd as u16))
+    }
+}
+
+/// Stillfeather 的項目（補上快速鍵提示）
+fn our_entries(cmds: &[Cmd], default: Option<u16>) -> Vec<Entry> {
+    cmds.iter()
+        .map(|c| {
+            if c.id == 0 {
+                return Entry::separator();
+            }
+            let title = if let Some(cmd) = super::app::shortcut_command(c.id) {
+                super::app::app().keymap.with_hint(c.text.split('\t').next().unwrap_or(c.text), cmd, "\t")
+            } else {
+                c.text.into()
+            };
+            Entry { enabled: c.enabled, glyph: c.glyph, bold: default == Some(c.id), ..Entry::new(c.id as u32, &title) }
+        })
+        .collect()
+}
+
+/// 接一段（前面已經有東西時先加分隔線）
+fn append_block(entries: &mut Vec<Entry>, block: Vec<Entry>) {
+    if block.is_empty() {
+        return;
+    }
+    if !entries.is_empty() {
+        entries.push(Entry::separator());
+    }
+    entries.extend(block);
+}
+
+/// 移除開頭、結尾與連續的分隔線
+fn tidy(entries: &mut Vec<Entry>) {
+    let mut after_separator = true;
+    entries.retain(|e| {
+        let keep = !(e.separator && after_separator);
+        if keep {
+            after_separator = e.separator;
+        }
+        keep
+    });
+    if entries.last().is_some_and(|e| e.separator) {
+        entries.pop();
+    }
+}
+
+/// Windows 的項目還沒好：收在一個子選單，打開時還沒好就顯示「載入中…」
+fn later_entry(menu: Rc<shellworker::Menu>, keep: Option<Keep>) -> Entry {
+    let mut e = Entry::new(0, tr!("其他程式的項目", "From other apps"));
+    e.glyph = Some(super::theme::glyph::MORE);
+    e.submenu = Some(Box::new(move || match menu.items(0) {
+        Some(items) => or_empty(to_entries(filtered(items, &keep), &worker_expander(menu.clone()))),
+        None => {
+            let (menu, keep) = (menu.clone(), keep.clone());
+            vec![loading(move || menu.items(0).map(|items| or_empty(to_entries(filtered(items, &keep), &worker_expander(menu.clone())))))]
+        }
+    }));
+    e
+}
+
+/// 「載入中…」：`poll` 有結果時 popup.rs 用它換掉整層
+fn loading(poll: impl Fn() -> Option<Vec<Entry>> + 'static) -> Entry {
+    Entry { enabled: false, wait: Some(Box::new(poll)), ..Entry::new(0, tr!("載入中…", "Loading…")) }
+}
+
+fn or_empty(entries: Vec<Entry>) -> Vec<Entry> {
+    if entries.is_empty() {
+        vec![popup::empty()]
+    } else {
+        entries
+    }
+}
+
+/// 背景執行緒上的選單：子選單請它展開
+fn worker_expander(menu: Rc<shellworker::Menu>) -> Expander {
+    Rc::new(move |sub, pos| {
+        let pending = menu.expand(sub, pos);
+        match pending.wait(SUB_WAIT_MS) {
+            Some(items) => to_entries(items, &worker_expander(menu.clone())),
+            None => {
+                let menu = menu.clone();
+                vec![loading(move || pending.take().map(|items| or_empty(to_entries(items, &worker_expander(menu.clone())))))]
+            }
+        }
+    })
+}
+
+/// 這個執行緒上的選單（右鍵拖曳）：直接展開
+fn local_expander(px: i32, opened: Rc<RefCell<HashSet<HMENU>>>) -> Expander {
+    Rc::new(move |sub, pos| {
+        // 填入只做一次：再送一次有的程式會重複加項目
+        if opened.borrow_mut().insert(sub) {
+            handle_menu_msg(WM_INITMENUPOPUP, sub as WPARAM, pos as LPARAM);
+        }
+        let items = unsafe { read_items(sub, px) };
+        to_entries(items, &local_expander(px, opened.clone()))
+    })
+}
+
+fn to_entries(items: Vec<Item>, expand: &Expander) -> Vec<Entry> {
+    items.into_iter().map(|item| to_entry(item, expand)).collect()
+}
+
+fn to_entry(item: Item, expand: &Expander) -> Entry {
+    if item.separator {
+        return Entry::separator();
+    }
+    let (text, mnemonic) = popup::split_mnemonic(&item.text);
+    let mut e = Entry {
+        enabled: item.enabled,
+        on: item.on,
+        mark: match (item.on, item.radio) {
+            (false, _) => Mark::None,
+            (true, true) => Mark::Radio,
+            (true, false) => Mark::Check,
+        },
+        bold: item.bold,
+        mnemonic,
+        ..Entry::new(item.id, &text)
+    };
+    e.image = item.image.and_then(|p| popup::Image::new(&p.data, p.w, p.h));
+    if let Some(d) = item.drawn {
+        let (w, h) = (d.normal.w, d.normal.h);
+        if let (Some(normal), Some(hot)) = (popup::Image::new(&d.normal.data, w, h), popup::Image::new(&d.hot.data, w, h)) {
+            e.paint = Some((w, h, Box::new(move |hdc, r, is_hot| unsafe {
+                let image = if is_hot { &hot } else { &normal };
+                image.draw(hdc, r.left, r.top, 255);
+            })));
+        }
+    }
+    if let Some((sub, pos)) = item.submenu {
+        let expand = expand.clone();
+        e.submenu = Some(Box::new(move || expand(sub, pos)));
+    }
+    e
+}
+
+/// 把右鍵拖曳選單的 Stillfeather 項目接在選單後面（前面已經有東西時先加分隔線）。文字裡的「&」是底線字母的記號
+unsafe fn append_ours(menu: HMENU, items: &[Cmd], glyphs: &mut Vec<(u32, char)>) {
     if GetMenuItemCount(menu) > 0 {
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     }
@@ -475,17 +741,7 @@ unsafe fn append_ours(menu: HMENU, items: &[Cmd], glyphs: &mut Vec<(u32, char)>,
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             continue;
         }
-        let mut text = if commands {
-            let title = if let Some(cmd) = super::app::shortcut_command(c.id) {
-                super::app::app().keymap.with_hint(c.text.split('\t').next().unwrap_or(c.text), cmd, "\t")
-            } else {
-                c.text.into()
-            };
-            // 選單文字的「&」是底線字母的記號
-            wide(&title.replace('&', "&&"))
-        } else {
-            wide(c.text)
-        };
+        let mut text = wide(c.text);
         let mut mii: MENUITEMINFOW = std::mem::zeroed();
         mii.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
         mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING;
@@ -500,12 +756,13 @@ unsafe fn append_ours(menu: HMENU, items: &[Cmd], glyphs: &mut Vec<(u32, char)>,
     }
 }
 
-/// 讀出 HMENU，照 Stillfeather 的樣子顯示並等使用者選
+/// 讀出 HMENU，照 Stillfeather 的樣子顯示並等使用者選（右鍵拖曳的選單）
 unsafe fn show(owner: HWND, menu: HMENU, glyphs: &[(u32, char)], default: Option<u16>, pt: POINT) -> Option<u32> {
     // 選單打開的通知：有些程式這時才補上項目的文字或狀態
     handle_menu_msg(WM_INITMENUPOPUP, menu as WPARAM, 0);
     let pct = super::app::theme().menu_size;
-    let mut entries = read_menu(menu, popup::icon_px(pct));
+    let px = popup::icon_px(pct);
+    let mut entries = to_entries(read_items(menu, px), &local_expander(px, Rc::default()));
     for e in entries.iter_mut() {
         if e.id != 0 && e.id < FIRST {
             e.glyph = glyphs.iter().find(|g| g.0 == e.id).map(|g| g.1);
@@ -513,6 +770,67 @@ unsafe fn show(owner: HWND, menu: HMENU, glyphs: &[(u32, char)], default: Option
         }
     }
     popup::track(owner, entries, Place::At(POINT { x: pt.x, y: pt.y }), pct)
+}
+
+/// 佔位的項目（見 [`build`]）
+const MARKER: u32 = 1;
+
+/// 背景執行緒：向 Windows 與各程式要選單並讀出來。`window`：背景執行緒自己的視窗
+pub(super) unsafe fn build(window: HWND, request: &Request) -> Option<(ShellMenu, Vec<Item>)> {
+    let sm = match &request.source {
+        Source::Items(paths) => ShellMenu::for_items(window, paths)?,
+        Source::Background(folder) => ShellMenu::for_background(window, request.owner, folder)?,
+    };
+    let menu = CreatePopupMenu();
+    // 和 ShellMenu 一起銷毀（執行命令、展開子選單時都還要它）
+    sm.menu.set(menu);
+    // 先放一個佔位的項目：有些程式把項目插在整個選單最前面，gather_strays 才認得出來
+    let marker = wide("-");
+    AppendMenuW(menu, MF_STRING, MARKER as usize, marker.as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    let mut flags = CMF_NORMAL;
+    if request.item_menu {
+        flags |= CMF_ITEMMENU;
+    }
+    if request.extended {
+        flags |= CMF_EXTENDEDVERBS;
+    }
+    if (vtbl::<ContextMenuVtbl>(sm.cm).query_context_menu)(sm.cm, menu, 2, FIRST, LAST, flags) < 0 {
+        return None;
+    }
+    gather_strays(menu);
+    // 藏起與 Stillfeather 重複的項目
+    let mut pos = 0;
+    while pos < GetMenuItemCount(menu) {
+        let id = GetMenuItemID(menu, pos);
+        if id != u32::MAX && (FIRST..=LAST).contains(&id) && sm.verb(id).is_some_and(|v| request.hide.contains(&v)) {
+            DeleteMenu(menu, pos as u32, MF_BYPOSITION);
+            continue;
+        }
+        pos += 1;
+    }
+    DeleteMenu(menu, MARKER, MF_BYCOMMAND);
+    tidy_separators(menu);
+    let items = {
+        let _active = Scope::of(&sm);
+        // 選單打開的通知：有些程式這時才補上項目的文字或狀態
+        handle_menu_msg(WM_INITMENUPOPUP, menu as WPARAM, 0);
+        let mut items = read_items(menu, request.px);
+        for item in items.iter_mut().filter(|i| i.id != 0) {
+            item.verb = sm.verb(item.id).unwrap_or_default();
+        }
+        items
+    };
+    Some((sm, items))
+}
+
+/// 背景執行緒：展開子選單（`first`：第一次，請 Windows 填入）
+pub(super) unsafe fn expand(sm: &ShellMenu, sub: HMENU, pos: u32, first: bool, px: i32) -> Vec<Item> {
+    let _active = Scope::of(sm);
+    if first {
+        handle_menu_msg(WM_INITMENUPOPUP, sub as WPARAM, pos as LPARAM);
+    }
+    read_items(sub, px)
 }
 
 pub enum DropPick {
@@ -527,7 +845,7 @@ pub fn drop_popup(owner: HWND, top: &[Cmd], handlers: &[&ShellMenu], bottom: &[C
     unsafe {
         let menu = CreatePopupMenu();
         let mut glyphs = Vec::new();
-        append_ours(menu, top, &mut glyphs, false);
+        append_ours(menu, top, &mut glyphs);
         let mut flags = CMF_NORMAL;
         if key_down(VK_SHIFT) {
             flags |= CMF_EXTENDEDVERBS;
@@ -554,7 +872,7 @@ pub fn drop_popup(owner: HWND, top: &[Cmd], handlers: &[&ShellMenu], bottom: &[C
             subs.extend(submenus(menu).into_iter().filter(|m| !before.contains(m)).map(|m| (m, i)));
         }
         gather_strays(menu);
-        append_ours(menu, bottom, &mut glyphs, false);
+        append_ours(menu, bottom, &mut glyphs);
         tidy_separators(menu);
         set_active(handlers.iter().map(|sm| Active::of(sm)).collect(), subs);
         let cmd = show(owner, menu, &glyphs, default, pt);
@@ -622,69 +940,42 @@ unsafe fn item_info(menu: HMENU, pos: i32) -> (MENUITEMINFOW, String) {
 
 /// 讀出一層選單的項目（`px`：圖示的邊長）。子選單展開時才讀：先送 WM_INITMENUPOPUP 讓 Windows 填入
 /// （「新增 ▸」「傳送到 ▸」「開啟檔案 ▸」都是這時才有內容）。
-unsafe fn read_menu(menu: HMENU, px: i32) -> Vec<Entry> {
-    let mut out: Vec<Entry> = Vec::new();
+unsafe fn read_items(menu: HMENU, px: i32) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
     for pos in 0..GetMenuItemCount(menu) {
         let (mii, raw) = item_info(menu, pos);
+        let mut item = Item { id: 0, text: String::new(), separator: false, enabled: false, on: false, radio: false, bold: false, image: None, drawn: None, submenu: None, verb: String::new() };
         if mii.fType & MFT_SEPARATOR != 0 {
             // 開頭與連續的分隔線不要（子選單沒有整理過）
             if out.last().is_some_and(|e| !e.separator) {
-                out.push(Entry::separator());
+                item.separator = true;
+                out.push(item);
             }
             continue;
         }
-        let (text, mnemonic) = popup::split_mnemonic(&raw);
-        let on = mii.fState & MFS_CHECKED != 0;
-        let mut e = Entry {
-            enabled: mii.fState & MFS_GRAYED == 0,
-            on,
-            mark: match (on, mii.fType & MFT_RADIOCHECK != 0) {
-                (false, _) => Mark::None,
-                (true, true) => Mark::Radio,
-                (true, false) => Mark::Check,
-            },
-            bold: mii.fState & MFS_DEFAULT != 0,
-            mnemonic,
-            ..Entry::new(if mii.hSubMenu != 0 { 0 } else { mii.wID }, &text)
-        };
-        e.image = if mii.hbmpItem == HBMMENU_CALLBACK {
+        item.id = if mii.hSubMenu != 0 { 0 } else { mii.wID };
+        item.enabled = mii.fState & MFS_GRAYED == 0;
+        item.on = mii.fState & MFS_CHECKED != 0;
+        item.radio = mii.fType & MFT_RADIOCHECK != 0;
+        item.bold = mii.fState & MFS_DEFAULT != 0;
+        item.image = if mii.hbmpItem == HBMMENU_CALLBACK {
             callback_image(menu, &mii, px)
         } else if !(0..=11).contains(&mii.hbmpItem) {
             bitmap_image(mii.hbmpItem, px)
-        } else if mii.hbmpUnchecked != 0 && !on {
+        } else if mii.hbmpUnchecked != 0 && !item.on {
             // 舊的做法（SetMenuItemBitmaps）：圖示放在「沒有勾選」的標記
             bitmap_image(mii.hbmpUnchecked, px)
         } else {
             None
         };
-        if e.text.is_empty() && mii.fType & MFT_OWNERDRAW != 0 {
-            // 程式自己畫整個項目、沒有給文字：留一塊給它畫
-            let (id, data) = (mii.wID, mii.dwItemData);
-            let mut mis = MEASUREITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: id, itemWidth: 0, itemHeight: 0, itemData: data };
-            handle_menu_msg(WM_MEASUREITEM, 0, &mut mis as *mut _ as LPARAM);
-            e.paint = Some((
-                mis.itemWidth.min(800) as i32,
-                mis.itemHeight.min(200) as i32,
-                Box::new(move |hdc, r, hot| {
-                    let state = if hot { ODS_SELECTED } else { 0 };
-                    let mut dis = DRAWITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: id, itemAction: 1, itemState: state, hwndItem: menu, hDC: hdc, rcItem: *r, itemData: data };
-                    let saved = SaveDC(hdc);
-                    handle_menu_msg(WM_DRAWITEM, 0, &mut dis as *mut _ as LPARAM);
-                    RestoreDC(hdc, saved);
-                }),
-            ));
+        item.text = raw;
+        if item.text.is_empty() && mii.fType & MFT_OWNERDRAW != 0 {
+            item.drawn = drawn_item(menu, &mii);
         }
         if mii.hSubMenu != 0 {
-            let (sub, opened) = (mii.hSubMenu, Cell::new(false));
-            e.submenu = Some(Box::new(move || {
-                // 填入只做一次：再送一次有的程式會重複加項目
-                if !opened.replace(true) {
-                    handle_menu_msg(WM_INITMENUPOPUP, sub as WPARAM, pos as LPARAM);
-                }
-                read_menu(sub, px)
-            }));
+            item.submenu = Some((mii.hSubMenu, pos as u32));
         }
-        out.push(e);
+        out.push(item);
     }
     if out.last().is_some_and(|e| e.separator) {
         out.pop();
@@ -692,8 +983,57 @@ unsafe fn read_menu(menu: HMENU, px: i32) -> Vec<Entry> {
     out
 }
 
+/// 程式自己畫整個項目、沒有給文字：問它要多大，一般和反白各畫一張
+unsafe fn drawn_item(menu: HMENU, mii: &MENUITEMINFOW) -> Option<Drawn> {
+    let mut mis = MEASUREITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: mii.wID, itemWidth: 0, itemHeight: 0, itemData: mii.dwItemData };
+    handle_menu_msg(WM_MEASUREITEM, 0, &mut mis as *mut _ as LPARAM);
+    let (w, h) = (mis.itemWidth.min(800) as i32, mis.itemHeight.min(200) as i32);
+    let normal = draw_item(menu, mii, w, h, 0)?;
+    let hot = draw_item(menu, mii, w, h, ODS_SELECTED)?;
+    Some(Drawn { normal: Pixels { data: normal, w, h }, hot: Pixels { data: hot, w, h } })
+}
+
+/// 請程式把項目畫出來（WM_DRAWITEM）：在黑底與白底各畫一次，由兩次的差算出透明度，不管它用什麼方式畫都對
+unsafe fn draw_item(menu: HMENU, mii: &MENUITEMINFOW, w: i32, h: i32, state: u32) -> Option<Vec<u32>> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let shot = |back: u32| -> Option<Vec<u32>> {
+        let bi = BITMAPINFO::top_down_32(w, h);
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(0, &bi, DIB_RGB_COLORS, &mut bits, 0, 0);
+        if dib == 0 || bits.is_null() {
+            return None;
+        }
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+        pixels.fill(back);
+        let dc = CreateCompatibleDC(0);
+        let old = SelectObject(dc, dib);
+        let mut dis = DRAWITEMSTRUCT {
+            CtlType: ODT_MENU,
+            CtlID: 0,
+            itemID: mii.wID,
+            itemAction: 1,
+            itemState: state,
+            hwndItem: menu,
+            hDC: dc,
+            rcItem: RECT::new(0, 0, w, h),
+            itemData: mii.dwItemData,
+        };
+        handle_menu_msg(WM_DRAWITEM, 0, &mut dis as *mut _ as LPARAM);
+        GdiFlush();
+        let out = pixels.to_vec();
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        DeleteObject(dib);
+        Some(out)
+    };
+    let (black, white) = (shot(0)?, shot(0x00FF_FFFF)?);
+    Some(black.iter().zip(&white).map(|(b, w)| recover_alpha(*b, *w)).collect())
+}
+
 /// 項目的點陣圖讀成預乘 alpha 的圖示。沒有 alpha 的舊格式：和左上角同色的當成透明
-unsafe fn bitmap_image(bitmap: HBITMAP, px: i32) -> Option<popup::Image> {
+unsafe fn bitmap_image(bitmap: HBITMAP, px: i32) -> Option<Pixels> {
     let mut bm: BITMAP = std::mem::zeroed();
     if GetObjectW(bitmap, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as *mut c_void) == 0 {
         return None;
@@ -714,55 +1054,23 @@ unsafe fn bitmap_image(bitmap: HBITMAP, px: i32) -> Option<popup::Image> {
         key_out(&mut bits);
     }
     let (dw, dh) = fit(w, h, px);
-    popup::Image::new(&resample(&bits, w as usize, h as usize, dw as usize, dh as usize), dw, dh)
+    Some(Pixels { data: resample(&bits, w as usize, h as usize, dw as usize, dh as usize), w: dw, h: dh })
 }
 
-/// 程式自己畫圖示（HBMMENU_CALLBACK，例如「新增 ▸」裡各種檔案的圖示）：在黑底與白底各畫一次，
-/// 由兩次的差算出透明度，不管它用什麼方式畫都對
-unsafe fn callback_image(menu: HMENU, mii: &MENUITEMINFOW, px: i32) -> Option<popup::Image> {
+/// 程式自己畫圖示（HBMMENU_CALLBACK，例如「新增 ▸」裡各種檔案的圖示）
+unsafe fn callback_image(menu: HMENU, mii: &MENUITEMINFOW, px: i32) -> Option<Pixels> {
     let mut mis = MEASUREITEMSTRUCT { CtlType: ODT_MENU, CtlID: 0, itemID: mii.wID, itemWidth: 0, itemHeight: 0, itemData: mii.dwItemData };
     handle_menu_msg(WM_MEASUREITEM, 0, &mut mis as *mut _ as LPARAM)?;
     let (w, h) = (mis.itemWidth as i32, mis.itemHeight as i32);
     if !(1..=128).contains(&w) || !(1..=128).contains(&h) {
         return None;
     }
-    let shot = |back: u32| -> Option<Vec<u32>> {
-        let bi = BITMAPINFO::top_down_32(w, h);
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let dib = CreateDIBSection(0, &bi, DIB_RGB_COLORS, &mut bits, 0, 0);
-        if dib == 0 || bits.is_null() {
-            return None;
-        }
-        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-        pixels.fill(back);
-        let dc = CreateCompatibleDC(0);
-        let old = SelectObject(dc, dib);
-        let mut dis = DRAWITEMSTRUCT {
-            CtlType: ODT_MENU,
-            CtlID: 0,
-            itemID: mii.wID,
-            itemAction: 1,
-            itemState: 0,
-            hwndItem: menu,
-            hDC: dc,
-            rcItem: RECT::new(0, 0, w, h),
-            itemData: mii.dwItemData,
-        };
-        handle_menu_msg(WM_DRAWITEM, 0, &mut dis as *mut _ as LPARAM);
-        GdiFlush();
-        let out = pixels.to_vec();
-        SelectObject(dc, old);
-        DeleteDC(dc);
-        DeleteObject(dib);
-        Some(out)
-    };
-    let (black, white) = (shot(0)?, shot(0x00FF_FFFF)?);
-    let bits: Vec<u32> = black.iter().zip(&white).map(|(b, w)| recover_alpha(*b, *w)).collect();
+    let bits = draw_item(menu, mii, w, h, 0)?;
     if bits.iter().all(|p| *p == 0) {
         return None;
     }
     let (dw, dh) = fit(w, h, px);
-    popup::Image::new(&resample(&bits, w as usize, h as usize, dw as usize, dh as usize), dw, dh)
+    Some(Pixels { data: resample(&bits, w as usize, h as usize, dw as usize, dh as usize), w: dw, h: dh })
 }
 
 /// 同一個像素畫在黑底與白底的顏色 → 預乘 alpha 的顏色

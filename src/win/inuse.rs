@@ -173,7 +173,7 @@ fn named(item: &msaa::Item, words: &[&str]) -> bool {
 /// 檔案總管的對話方塊裡寫的檔名：在桌面（自己的與「公用」的）找得到的那一個。路徑裡不能有冒號，
 /// 「類型: …」「修改日期: …」這類文字自然不算
 fn find_path(items: &[msaa::Item]) -> Option<String> {
-    let folders: Vec<String> = [&super::fs::FOLDERID_DESKTOP, &FOLDERID_PUBLIC_DESKTOP].into_iter().filter_map(super::fs::known_folder).collect();
+    let folders: Vec<String> = [&super::fs::FOLDERID_DESKTOP, &super::fs::FOLDERID_PUBLIC_DESKTOP].into_iter().filter_map(super::fs::known_folder).collect();
     for item in items.iter().filter(|i| matches!(i.role, msaa::ROLE_STATICTEXT | msaa::ROLE_TEXT)) {
         let name = item.name.trim();
         if name.is_empty() || name.len() > 255 || !paths::valid_name(name) {
@@ -188,8 +188,6 @@ fn find_path(items: &[msaa::Item]) -> Option<String> {
     }
     None
 }
-
-const FOLDERID_PUBLIC_DESKTOP: GUID = GUID::from_u128(0xC4AA340D_F20F_4863_AFEF_F87EF2E6BA25);
 
 struct Found<'a> {
     retry: Option<&'a msaa::Item>,

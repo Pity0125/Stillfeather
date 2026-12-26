@@ -372,7 +372,7 @@ pub fn close(state: &mut State, owner: HWND) {
     }
     state.target = None;
     state.pending = None;
-    state.generation += 1;
+    state.generation = next_generation();
     set_content(state, Content::Loading);
     if state.popup != 0 {
         show(state.popup, false);
@@ -385,6 +385,52 @@ pub fn reposition(state: &mut State, area: RECT) {
         state.area = area;
         place(state);
     }
+}
+
+/// 載入序號：快速預覽和右側的預覽窗格各有一個 [`State`]，共用同一個序號，結果才不會認錯
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// 這個結果是不是這一個在等的
+pub(super) fn wants(state: &State, generation: u64) -> bool {
+    state.generation == generation && state.target.is_some()
+}
+
+/// 內容區要畫的是什麼（預覽窗格排版用）
+pub(super) enum Shape {
+    Empty,
+    Loading,
+    /// 影像與它的大小
+    Image(i32, i32),
+    /// 文字、文件、試算表：給它多高都用得上
+    Text,
+    Message,
+}
+
+pub(super) fn shape(state: &State) -> Shape {
+    if state.target.is_none() {
+        return Shape::Empty;
+    }
+    match &state.content {
+        Content::Loading => Shape::Loading,
+        Content::Image { w, h, .. } => Shape::Image(*w, *h),
+        Content::Text { .. } | Content::Document { .. } | Content::Sheet { .. } => Shape::Text,
+        Content::Message(_) => Shape::Message,
+    }
+}
+
+/// 不顯示了：停掉載入、放掉影像
+pub(super) fn clear(state: &mut State) {
+    if let Some(c) = state.cancel.take() {
+        c.store(true, Ordering::Relaxed);
+    }
+    state.target = None;
+    state.pending = None;
+    state.generation = next_generation();
+    set_content(state, Content::Loading);
 }
 
 fn set_content(state: &mut State, content: Content) {
@@ -408,19 +454,24 @@ fn set_content(state: &mut State, content: Content) {
 
 /// 開始載入某個項目（取消前一個）。
 fn start(state: &mut State, target: Target) {
+    // 依置中時的大小產生影像，懸停後按住空白鍵放大時不必重新載入
+    let (cw, ch) = center_box(state);
+    load_into(state, target, cw.max(ch).min(MAX_EDGE));
+}
+
+/// 在背景載入 `target`（影像邊長 `edge`），結果以 [`WorkerMsg::Preview`] 送回
+pub(super) fn load_into(state: &mut State, target: Target, edge: i32) {
     if let Some(c) = state.cancel.take() {
         c.store(true, Ordering::Relaxed);
     }
-    state.generation += 1;
+    state.generation = next_generation();
     let generation = state.generation;
     // 換項目時保留目前的視窗大小，內容載好再調整，避免閃動
     set_content(state, Content::Loading);
     state.target = Some(target.clone());
     let cancel = Arc::new(AtomicBool::new(false));
     state.cancel = Some(cancel.clone());
-    // 依置中時的大小產生影像，懸停後按住空白鍵放大時不必重新載入
-    let (cw, ch) = center_box(state);
-    let edge = cw.max(ch).min(MAX_EDGE);
+    let edge = edge.min(MAX_EDGE);
     let opts = state.opts;
     mark("預覽：開始載入");
     std::thread::spawn(move || {
@@ -438,15 +489,29 @@ fn start(state: &mut State, target: Target) {
 }
 
 pub fn on_result(state: &mut State, generation: u64, path: &str, result: Result<Loaded, FsError>) {
-    if generation != state.generation || state.target.as_ref().map(|t| t.path.as_str()) != Some(path) {
+    let visible = unsafe { IsWindowVisible(state.popup) } != 0;
+    if !apply_result(state, generation, path, result) {
         return;
+    }
+    if visible {
+        place(state);
+    } else {
+        // 懸停的預覽在內容載好時才出現
+        reveal(state, false);
+    }
+    mark("預覽：結果處理完成");
+}
+
+/// 背景載好的內容是這一個在等的就換上（`true`）
+pub(super) fn apply_result(state: &mut State, generation: u64, path: &str, result: Result<Loaded, FsError>) -> bool {
+    if generation != state.generation || state.target.as_ref().map(|t| t.path.as_str()) != Some(path) {
+        return false;
     }
     state.cancel = None;
     crumb("預覽：收到結果");
-    let visible = unsafe { IsWindowVisible(state.popup) } != 0;
     let t = app::theme();
     let content = match result {
-        Err(FsError::Cancelled) => return,
+        Err(FsError::Cancelled) => return false,
         Err(FsError::Message(m)) => Content::Message(m.text),
         Ok(Loaded::Message(m)) => Content::Message(m),
         Ok(Loaded::Image(img)) => Content::Image { bitmap: make_bitmap(&img, t.pal.surface), w: img.width, h: img.height, caption: img.caption },
@@ -464,13 +529,7 @@ pub fn on_result(state: &mut State, generation: u64, path: &str, result: Result<
         mark("預覽：取得圖示");
         state.icon = file_icon(path, state.target.as_ref().is_some_and(|t| t.is_dir));
     }
-    if visible {
-        place(state);
-    } else {
-        // 懸停的預覽在內容載好時才出現
-        reveal(state, false);
-    }
-    mark("預覽：結果處理完成");
+    true
 }
 
 // ---------------------------------------------------------------- 版面
@@ -726,6 +785,63 @@ fn paint_text(state: &mut State, dc: HDC, body: &RECT) {
     }
 }
 
+/// 內容區（`body`）畫目前的內容；回傳內容的說明（影像尺寸、行數…）
+pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
+    let t = app::theme();
+    let p = &t.pal;
+    let f = &t.fonts;
+    match &state.content {
+        Content::Loading => {
+            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            String::new()
+        }
+        Content::Message(m) => {
+            mark("預覽：paint 訊息");
+            let icon_size = s(48);
+            let mut text_top = body.top + body.height() / 2 - s(10);
+            if state.icon != 0 {
+                let iy = body.top + body.height() / 2 - icon_size - s(14);
+                unsafe {
+                    DrawIconEx(dc, body.left + (body.width() - icon_size) / 2, iy, state.icon, icon_size, icon_size, 0, 0, DI_NORMAL);
+                }
+                text_top = iy + icon_size + s(14);
+            }
+            let tr = RECT { left: body.left + s(24), top: text_top, right: body.right - s(24), bottom: body.bottom };
+            theme::draw_text(dc, m, &tr, f.ui, p.muted, DT_CENTER | DT_TOP | DT_WORDBREAK);
+            String::new()
+        }
+        Content::Image { bitmap, w, h, caption } => {
+            mark("預覽：paint 圖片");
+            let ib = RECT { top: body.top + s(PAD) / 2, ..*body };
+            let scale = (ib.width() as f32 / *w as f32).min(ib.height() as f32 / *h as f32).min(1.0);
+            let (dw, dh) = ((*w as f32 * scale).round() as i32, (*h as f32 * scale).round() as i32);
+            let x = ib.left + (ib.width() - dw) / 2;
+            let y = ib.top + (ib.height() - dh) / 2;
+            blit(dc, *bitmap, *w, *h, x, y, dw, dh);
+            caption.clone()
+        }
+        Content::Document { caption, .. } => {
+            let caption = caption.clone();
+            mark("預覽：paint 文件");
+            paint_document(state, dc, body);
+            caption
+        }
+        Content::Sheet { caption, .. } => {
+            let caption = caption.clone();
+            mark("預覽：paint 試算表");
+            paint_sheet(state, dc, body);
+            caption
+        }
+        Content::Text { caption, .. } => {
+            let caption = caption.clone();
+            mark("預覽：paint 文字");
+            paint_text(state, dc, body);
+            mark("預覽：paint 文字完成");
+            caption
+        }
+    }
+}
+
 fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     mark("預覽：paint 開始");
     let rect = client_rect(hwnd);
@@ -757,56 +873,7 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     // 內容
     let body = body_rect(&rect);
     mark("預覽：paint 內容");
-    let caption = match &state.content {
-        Content::Loading => {
-            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…"), &body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            String::new()
-        }
-        Content::Message(m) => {
-            mark("預覽：paint 訊息");
-            let icon_size = s(48);
-            let mut text_top = body.top + body.height() / 2 - s(10);
-            if state.icon != 0 {
-                let iy = body.top + body.height() / 2 - icon_size - s(14);
-                unsafe {
-                    DrawIconEx(dc, body.left + (body.width() - icon_size) / 2, iy, state.icon, icon_size, icon_size, 0, 0, DI_NORMAL);
-                }
-                text_top = iy + icon_size + s(14);
-            }
-            let tr = RECT { left: body.left + s(24), top: text_top, right: body.right - s(24), bottom: body.bottom };
-            theme::draw_text(dc, m, &tr, f.ui, p.muted, DT_CENTER | DT_TOP | DT_WORDBREAK);
-            String::new()
-        }
-        Content::Image { bitmap, w, h, caption } => {
-            mark("預覽：paint 圖片");
-            let ib = RECT { top: body.top + s(PAD) / 2, ..body };
-            let scale = (ib.width() as f32 / *w as f32).min(ib.height() as f32 / *h as f32).min(1.0);
-            let (dw, dh) = ((*w as f32 * scale).round() as i32, (*h as f32 * scale).round() as i32);
-            let x = ib.left + (ib.width() - dw) / 2;
-            let y = ib.top + (ib.height() - dh) / 2;
-            blit(dc, *bitmap, *w, *h, x, y, dw, dh);
-            caption.clone()
-        }
-        Content::Document { caption, .. } => {
-            let caption = caption.clone();
-            mark("預覽：paint 文件");
-            paint_document(state, dc, &body);
-            caption
-        }
-        Content::Sheet { caption, .. } => {
-            let caption = caption.clone();
-            mark("預覽：paint 試算表");
-            paint_sheet(state, dc, &body);
-            caption
-        }
-        Content::Text { caption, .. } => {
-            let caption = caption.clone();
-            mark("預覽：paint 文字");
-            paint_text(state, dc, &body);
-            mark("預覽：paint 文字完成");
-            caption
-        }
-    };
+    let caption = paint_content(state, dc, &body);
     mark("預覽：paint 底部");
     // 底部：操作提示與內容說明
     let foot = RECT { left: rect.left + s(PAD) + s(4), top: rect.bottom - s(FOOTER), right: rect.right - s(PAD) - s(4), bottom: rect.bottom };
@@ -842,12 +909,11 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     mark("預覽：paint 完成");
 }
 
-fn scroll_by(state: &mut State, hwnd: HWND, lines: i64) {
+fn scroll_by(state: &mut State, hwnd: HWND, body: &RECT, lines: i64) {
     let total = match &state.content {
         Content::Text { doc, .. } => doc.lines.len(),
         _ => return,
     };
-    let body = body_rect(&client_rect(hwnd));
     let (lh, _) = text_metrics(state);
     let page = (body.height() / lh.max(1)).max(1) as usize;
     let max_top = total.saturating_sub(page.saturating_sub(1));
@@ -864,24 +930,35 @@ pub fn wheel(state: &mut State, delta: i32) {
         return;
     }
     let popup = state.popup;
+    wheel_in(state, popup, &body_rect(&client_rect(popup)), delta);
+}
+
+/// `hwnd` 上內容區是 `body` 時的滾輪
+pub(super) fn wheel_in(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
     let lines = -(delta as i64) * 3 / 120;
     match state.content {
-        Content::Sheet { .. } if unsafe { GetKeyState(VK_SHIFT) } < 0 => scroll_sheet(state, popup, 0, -notches(delta)),
-        Content::Sheet { .. } => scroll_sheet(state, popup, lines, 0),
+        Content::Sheet { .. } if unsafe { GetKeyState(VK_SHIFT) } < 0 => scroll_sheet(state, hwnd, body, 0, -notches(delta)),
+        Content::Sheet { .. } => scroll_sheet(state, hwnd, body, lines, 0),
         // 文件依像素捲動（觸控板的細微捲動也有反應），一格約三行
         Content::Document { .. } => {
             let line = app::theme().fonts.ui_height + s(7);
-            scroll_document(state, popup, -(delta as i64) * 3 * line as i64 / 120);
+            scroll_document(state, hwnd, body, -(delta as i64) * 3 * line as i64 / 120);
         }
-        _ => scroll_by(state, popup, lines),
+        _ => scroll_by(state, hwnd, body, lines),
     }
 }
 
 /// 水平滾輪（觸控板左右滑動、滾輪左右撥）：試算表左右捲動
 pub fn hwheel(state: &mut State, delta: i32) {
-    if is_open(state) && matches!(state.content, Content::Sheet { .. }) {
+    if is_open(state) {
         let popup = state.popup;
-        scroll_sheet(state, popup, 0, notches(delta));
+        hwheel_in(state, popup, &body_rect(&client_rect(popup)), delta);
+    }
+}
+
+pub(super) fn hwheel_in(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
+    if matches!(state.content, Content::Sheet { .. }) {
+        scroll_sheet(state, hwnd, body, 0, notches(delta));
     }
 }
 
@@ -1020,14 +1097,18 @@ fn make_bitmap(img: &Image, bg: COLORREF) -> HBITMAP {
 }
 
 /// 資訊卡用的 48 像素圖示：系統的，壓縮檔則和清單一樣（見 [`own_archive_icon`]）。
-fn file_icon(path: &str, is_dir: bool) -> HICON {
+pub(super) fn file_icon(path: &str, is_dir: bool) -> HICON {
     unsafe {
         if !is_dir && own_archive_icon(&paths::extension_lower(path)) {
             return archive_icon(app::theme().s(48));
         }
         let w = wide(path);
+        // 雲端尚未下載的檔案：只依副檔名取圖示。讀檔案本身的圖示（程式、捷徑）會觸發下載
+        let attrs = GetFileAttributesW(w.as_ptr());
+        let cloud = !is_dir && attrs != INVALID_FILE_ATTRIBUTES && attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0;
+        let (as_attrs, flags) = if cloud { (FILE_ATTRIBUTE_NORMAL, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES) } else { (0, SHGFI_SYSICONINDEX) };
         let mut info: SHFILEINFOW = std::mem::zeroed();
-        if SHGetFileInfoW(w.as_ptr(), 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX) == 0 {
+        if SHGetFileInfoW(w.as_ptr(), as_attrs, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, flags) == 0 {
             return 0;
         }
         let mut list: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -1329,9 +1410,9 @@ fn paint_document(state: &mut State, dc: HDC, body: &RECT) {
 }
 
 /// 文件捲動 `delta` 像素（需要時往下排版）。
-fn scroll_document(state: &mut State, hwnd: HWND, delta: i64) {
+fn scroll_document(state: &mut State, hwnd: HWND, body: &RECT, delta: i64) {
     let fonts = doc_fonts(state);
-    let inner = doc_inner(&body_rect(&client_rect(hwnd)));
+    let inner = doc_inner(body);
     let want = (state.scroll as i64 + delta).clamp(0, i32::MAX as i64 / 2) as i32;
     let Content::Document { doc, cover, layout, .. } = &mut state.content else { return };
     unsafe {
@@ -1459,9 +1540,9 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
 }
 
 /// 試算表捲動 `rows` 列、`cols` 欄（最後一列、最右邊的欄完整顯示時就停）。
-fn scroll_sheet(state: &mut State, hwnd: HWND, rows: i64, cols: i64) {
+fn scroll_sheet(state: &mut State, hwnd: HWND, body: &RECT, rows: i64, cols: i64) {
     let Content::Sheet { book, cols: widths, gutter, .. } = &state.content else { return };
-    let grid = sheet_grid(&body_rect(&client_rect(hwnd)));
+    let grid = sheet_grid(body);
     let rh = sheet_row_height().max(1);
     let visible = ((grid.height() - rh) / rh).max(1) as usize;
     let max_top = book.table.rows.len().saturating_sub(visible);

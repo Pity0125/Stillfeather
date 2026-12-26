@@ -96,6 +96,7 @@ const FOS_ALLNONSTORAGEITEMS: u32 = 0x80;
 const FOS_ALLOWMULTISELECT: u32 = 0x200;
 const FOS_FILEMUSTEXIST: u32 = 0x1000;
 const FOS_NOREADONLYRETURN: u32 = 0x8000;
+const FOS_NODEREFERENCELINKS: u32 = 0x10_0000;
 const FOS_FORCESHOWHIDDEN: u32 = 0x1000_0000;
 /// 開啟檔案視窗的預設選項（FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST）
 const FOS_OPEN_DEFAULT: u32 = 0x1808;
@@ -844,6 +845,7 @@ unsafe fn run_picker(d: &Dialog, owner: HWND, options: u32) -> Outcome {
         host: host_name(),
         out: out_path.clone(),
         no_system: false,
+        no_deref: options & FOS_NODEREFERENCELINKS != 0,
     };
     if std::fs::write(&request_path, request.to_text()).is_err() {
         return Outcome::UseSystem;

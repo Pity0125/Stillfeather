@@ -268,6 +268,10 @@ impl App {
         if self.folder_size_touched {
             self.refresh_footer_quietly();
         }
+        // 預覽窗格的「大小」（只有選一個資料夾時會顯示算出來的大小）
+        if self.selected_count(self.active_side()) == 1 {
+            self.sync_inspector();
+        }
     }
 
     /// 改名、搬移、刪除之前（確認視窗關掉之後）：取消和 `paths` 有關的計算，等背景放開資料夾

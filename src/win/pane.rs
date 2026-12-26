@@ -2,6 +2,7 @@
 
 use super::anim;
 use super::shellmenu::{self, Cmd, Part, Pick};
+use super::shellworker::Source;
 
 /// 選取項目的 Windows 右鍵選單中，Stillfeather 已經有同樣命令的項目（藏起來，避免重複）。
 pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "powershell"];
@@ -10,6 +11,32 @@ pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindo
 pub(super) const NETWORK_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "copyaspath", "powershell", "pintohome"];
 /// 資料夾空白處的 Windows 右鍵選單中，Stillfeather 已經有的項目。
 pub(super) const BACKGROUND_HIDDEN_VERBS: &[&str] = &["paste", "properties", "refresh", "powershell"];
+
+/// Stillfeather 的右鍵命令在精簡右鍵選單裡的代號（見 feather_core::menufilter::BUILTINS）
+pub(super) fn menu_key(cmd: u16) -> &'static str {
+    match cmd {
+        id::OPEN => "open",
+        id::OPEN_NEW_TAB => "newtab",
+        id::OPEN_POWERSHELL => "powershell",
+        id::OPEN_LOCATION => "location",
+        id::QUICKLOOK => "preview",
+        id::CUT => "cut",
+        id::COPY => "copy",
+        id::PASTE => "paste",
+        id::RENAME => "rename",
+        id::DELETE => "delete",
+        id::ADD_FAVORITE | id::REMOVE_FAVORITE => "pin",
+        id::EDIT_NOTE => "note",
+        id::MOVE_TO_NEW_FOLDER => "tofolder",
+        id::COPY_PATH => "copypath",
+        id::PROPERTIES => "properties",
+        id::UNDO => "undo",
+        id::REFRESH => "refresh",
+        id::NEW_FOLDER => "newfolder",
+        id::SELECT_ALL => "selectall",
+        _ => "",
+    }
+}
 use super::app::{self, id, App, NavKind, TIMER_SELECTION, WM_APP_RENAME, WM_APP_SELECTION};
 use super::preview;
 use super::sys::*;
@@ -17,6 +44,7 @@ use super::theme::{self, glyph};
 use super::util::*;
 use feather_core::entry::Entry;
 use feather_core::folderviews;
+use feather_core::menufilter;
 use feather_core::format::format_size;
 use feather_core::keymap;
 use feather_core::paths;
@@ -1834,7 +1862,7 @@ impl App {
             }
             organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C"), glyph::LINK));
             let paths: Vec<String> = entries.iter().map(Entry::full_path).collect();
-            let shell = shellmenu::ShellMenu::for_items(self.hwnd, &paths);
+            let shell = Some(Source::Items(paths));
             let last = vec![Cmd::new(id::PROPERTIES, tr!("內容\tAlt+Enter", "Properties\tAlt+Enter"), glyph::PROPERTIES)];
             ([Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)], shell, ITEM_HIDDEN_VERBS)
         } else {
@@ -1853,25 +1881,24 @@ impl App {
             if !tab_search && !folder.is_empty() && !device {
                 organize.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
-            let shell = (!tab_search && !folder.is_empty()).then(|| shellmenu::ShellMenu::for_background(self.hwnd, &folder)).flatten();
+            let shell = (!tab_search && !folder.is_empty()).then(|| Source::Background(folder.clone()));
             let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)];
             ([Part::Ours(view), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)], shell, BACKGROUND_HIDDEN_VERBS)
         };
         let default = (!entries.is_empty()).then_some(id::OPEN);
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), !entries.is_empty(), hide, default, pt);
+        // 精簡右鍵選單（按住 Shift 直接開完整的，和檔案總管相同）
+        let picked = if self.settings.compact_menu && !key_down(VK_SHIFT) {
+            let (show, hidden) = (self.settings.compact_show.clone(), self.settings.compact_hide.clone());
+            let compact = self.compact_parts(&parts, !entries.is_empty(), &show, &hidden);
+            shellmenu::popup_compact(self.hwnd, compact, &parts, (show, hidden), shell, !entries.is_empty(), hide, default, pt)
+        } else {
+            shellmenu::popup(self.hwnd, &parts, shell, !entries.is_empty(), hide, default, pt)
+        };
         match picked {
             None => {}
-            Some(Pick::Shell(cmd)) => {
-                if let Some(sm) = &shell {
-                    // Windows 的命令可能改名、搬移或刪除：先停下資料夾大小的計算
-                    let targets: Vec<String> = if entries.is_empty() { vec![folder.clone()] } else { entries.iter().map(Entry::full_path).collect() };
-                    self.sizes_hold(&targets);
-                    if let Err(e) = sm.invoke(self.hwnd, cmd, &folder, pt) {
-                        self.show_error(&e);
-                    }
-                    self.sizes_release(&app::changed_folders(targets.iter().map(String::as_str).chain([folder.as_str()])));
-                }
-                self.after_shell_command();
+            Some(Pick::Shell(menu, cmd)) => {
+                let targets: Vec<String> = if entries.is_empty() { vec![folder.clone()] } else { entries.iter().map(Entry::full_path).collect() };
+                self.run_shell_command(&menu, cmd, targets, &folder, pt);
             }
             Some(Pick::Ours(id::ADD_FAVORITE)) => self.add_favorites(unpinned),
             Some(Pick::Ours(id::REMOVE_FAVORITE)) => self.remove_favorites(&pinned),
@@ -1881,8 +1908,23 @@ impl App {
         }
     }
 
+    /// 精簡右鍵選單：和完整版同樣的分段，只留使用者要的命令。空白處最上面多「檢視」「排序方式」
+    /// （接著重新整理），復原移到貼上那一段（和檔案總管相同）
+    fn compact_parts<'a>(&self, full: &[Part<'a>], on_items: bool, show: &[String], hidden: &[String]) -> Vec<Part<'a>> {
+        let keep = |cmds: &[Cmd<'a>]| shellmenu::keep_cmds(cmds, menu_key, show, hidden);
+        let mut out: Vec<Part> = full.iter().map(|p| match p { Part::Ours(c) => Part::Ours(keep(c)), _ => Part::Shell }).collect();
+        if let (false, [Part::Ours(view), Part::Ours(edit), ..]) = (on_items, full) {
+            let (mut second, rest): (Vec<Cmd>, Vec<Cmd>) = view.iter().copied().partition(|c| c.id == id::UNDO);
+            second.extend(edit.iter().copied());
+            let on = |k: &str| menufilter::shown(k, menufilter::builtin_default(k), show, hidden);
+            out[0] = Part::Custom(self.compact_submenus(on("view"), on("sort")), keep(&rest));
+            out[1] = Part::Ours(keep(&second));
+        }
+        out
+    }
+
     /// 快速預覽的對象：清單的焦點項目（若有選取），否則第一個選取的項目。
-    fn quicklook_target(&self, side: Side) -> Option<preview::Target> {
+    pub(super) fn quicklook_target(&self, side: Side) -> Option<preview::Target> {
         let list = self.lists[side.index()];
         let focused = next_item(list, -1, LVNI_FOCUSED);
         let focused_selected = focused >= 0 && send(list, LVM_GETITEMSTATE, focused as usize, LVIS_SELECTED as LPARAM) as u32 & LVIS_SELECTED != 0;

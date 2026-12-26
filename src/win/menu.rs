@@ -68,6 +68,12 @@ fn entries(items: &[Owned]) -> Vec<Entry> {
         .collect()
 }
 
+/// 接在別的選單裡的子選單（精簡右鍵選單的「檢視」「排序方式」）
+pub fn submenu(text: &str, glyph: char, items: &[Item]) -> Entry {
+    let items = own(items);
+    Entry { glyph: Some(glyph), submenu: Some(Box::new(move || entries(&items))), ..Entry::new(0, text) }
+}
+
 /// 在按鈕下方顯示選單（不蓋住按鈕、至少和按鈕一樣寬；選單開著時按鈕維持按下的樣子），回傳選到的命令。
 pub fn drop_down(owner: HWND, button: HWND, items: &[Item]) -> Option<u16> {
     let mut r = RECT::default();

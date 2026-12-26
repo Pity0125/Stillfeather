@@ -876,6 +876,8 @@ pub const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub const GW_HWNDPREV: u32 = 3;
 pub const GW_OWNER: u32 = 4;
 pub const SWP_NOCOPYBITS: u32 = 0x0100;
+pub const RDW_ALLCHILDREN: u32 = 0x0080;
+pub const RDW_UPDATENOW: u32 = 0x0100;
 
 pub const GWLP_USERDATA: i32 = -21;
 pub const GWL_STYLE: i32 = -16;
@@ -957,6 +959,8 @@ pub const MFS_CHECKED: u32 = 0x0008;
 pub const MF_SEPARATOR: u32 = 0x0800;
 pub const MF_POPUP: u32 = 0x0010;
 pub const MF_BYPOSITION: u32 = 0x0400;
+pub const MF_BYCOMMAND: u32 = 0x0000;
+pub const MF_STRING: u32 = 0x0000;
 pub const WM_DRAWITEM: u32 = 0x002B;
 pub const WM_MEASUREITEM: u32 = 0x002C;
 pub const WM_INITMENUPOPUP: u32 = 0x0117;
@@ -1462,6 +1466,9 @@ pub const DBT_DEVICEARRIVAL: usize = 0x8000;
 /// OpenProcess：只用來等它結束
 pub const SYNCHRONIZE: u32 = 0x0010_0000;
 pub const WAIT_OBJECT_0: u32 = 0;
+/// MsgWaitForMultipleObjectsEx／PeekMessage：別的執行緒用 SendMessage 送來的訊息
+pub const QS_SENDMESSAGE: u32 = 0x0040;
+pub const PM_NOREMOVE: u32 = 0;
 pub const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
 
 // COM
@@ -1495,6 +1502,8 @@ extern "system" {
 #[cfg_attr(windows, link(name = "kernel32", kind = "raw-dylib"))]
 extern "system" {
     pub fn GetUserDefaultUILanguage() -> u16;
+    /// 這裡只用來產生排序鍵（`LCMAP_SORTKEY`，`dest` 實際是位元組陣列，見 collate.rs）
+    pub fn LCMapStringEx(locale: *const u16, flags: u32, src: *const u16, src_len: i32, dest: *mut u16, dest_len: i32, version: *const c_void, reserved: *const c_void, handle: isize) -> i32;
     pub fn GetModuleHandleW(name: *const u16) -> HMODULE;
     pub fn LoadLibraryW(name: *const u16) -> HMODULE;
     pub fn GetProcAddress(module: HMODULE, name: *const u8) -> *const c_void;
@@ -1502,6 +1511,8 @@ extern "system" {
     pub fn FormatMessageW(flags: u32, source: *const c_void, id: u32, lang: u32, buf: *mut u16, size: u32, args: *const c_void) -> u32;
     pub fn CreateMutexW(attrs: *const c_void, initial: BOOL, name: *const u16) -> HANDLE;
     pub fn CloseHandle(h: HANDLE) -> BOOL;
+    pub fn CreateEventW(attrs: *const c_void, manual: BOOL, initial: BOOL, name: *const u16) -> HANDLE;
+    pub fn SetEvent(h: HANDLE) -> BOOL;
     pub fn FindFirstFileExW(name: *const u16, level: i32, data: *mut WIN32_FIND_DATAW, op: i32, filter: *const c_void, flags: u32) -> HANDLE;
     pub fn FindNextFileW(h: HANDLE, data: *mut WIN32_FIND_DATAW) -> BOOL;
     pub fn FindClose(h: HANDLE) -> BOOL;
@@ -1584,6 +1595,7 @@ extern "system" {
     pub fn DefWindowProcW(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT;
     pub fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> BOOL;
     pub fn PeekMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32, remove: u32) -> BOOL;
+    pub fn MsgWaitForMultipleObjectsEx(count: u32, handles: *const HANDLE, timeout: u32, wake: u32, flags: u32) -> u32;
     pub fn PostThreadMessageW(thread: u32, msg: u32, w: WPARAM, l: LPARAM) -> BOOL;
     pub fn RegisterWindowMessageW(name: *const u16) -> u32;
     pub fn TranslateMessage(msg: *const MSG) -> BOOL;
@@ -1595,6 +1607,7 @@ extern "system" {
     pub fn PostQuitMessage(code: i32);
     pub fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
     pub fn UpdateWindow(hwnd: HWND) -> BOOL;
+    pub fn RedrawWindow(hwnd: HWND, rect: *const RECT, region: HGDIOBJ, flags: u32) -> BOOL;
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
     pub fn SetWindowRgn(hwnd: HWND, rgn: HGDIOBJ, redraw: BOOL) -> i32;
@@ -1781,6 +1794,8 @@ extern "system" {
     pub fn SHGetImageList(kind: i32, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHGetStockIconInfo(id: i32, flags: u32, info: *mut SHSTOCKICONINFO) -> HRESULT;
     pub fn SHCreateDataObject(folder: *const c_void, count: u32, items: *const *const c_void, inner: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    /// 多個項目合在一起的「內容」（`data` 是 IDataObject）
+    pub fn SHMultiFileProperties(data: *mut c_void, flags: u32) -> HRESULT;
     pub fn DragQueryFileW(drop: HANDLE, index: u32, buf: *mut u16, len: u32) -> u32;
 }
 
@@ -1825,6 +1840,8 @@ extern "system" {
 #[cfg_attr(windows, link(name = "dwmapi", kind = "raw-dylib"))]
 extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const c_void, size: u32) -> HRESULT;
+    /// 等到下一次畫面合成完成
+    pub fn DwmFlush() -> HRESULT;
 }
 
 /// NetShareEnum level 1

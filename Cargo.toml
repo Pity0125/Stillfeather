@@ -2,7 +2,7 @@
 name = "feather-files"
 # 只修小地方時用四段版本號：寫成 0.2.3+1，程式、安裝程式、update.json 與 Releases 標籤都會是 0.2.3.1
 # （build.rs 的 STILLFEATHER_VERSION、build.ps1）。Cargo 的版本號只能有三段，第四段只能寫在 + 後面。
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 description = "Stillfeather：Windows 11 輕量檔案管理（Rust／原生 Win32 版）"
 license = "GPL-3.0-or-later"

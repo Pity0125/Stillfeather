@@ -45,7 +45,7 @@ use feather_core::searchquery::{format_bytes, parse_size, DateSpec, Filter, Quer
 use feather_core::sorting;
 use feather_core::session::{Session, SideTabs};
 use feather_core::typeahead::TypeAhead;
-use feather_core::settings::{clean_startup_folders, SecondPane, Settings, Startup, ICON_SIZE_MAX, ICON_SIZE_MIN, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN};
+use feather_core::settings::{clean_startup_folders, NewTab, SecondPane, Settings, Startup, ICON_SIZE_MAX, ICON_SIZE_MIN, PANE_MAX, PANE_MIN, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_MAX, SPLIT_MIN};
 use feather_core::view::ViewMode;
 use feather_core::workspace::{CloseResult, DualChange, Side, TabId, Workspace};
 use std::collections::{HashMap, HashSet};
@@ -72,6 +72,7 @@ mod tabmgr;
 mod detach;
 pub(super) use detach::run_detached;
 mod drivespage;
+mod inspect;
 mod winproc;
 
 pub(super) use tab::{Baked, HistoryView, Tab, ViewState, HISTORY_SELECT_MAX};
@@ -97,6 +98,8 @@ pub const WM_APP_FEEDBACK: u32 = WM_APP + 24;
 pub const WM_APP_RENAME_NEXT: u32 = WM_APP + 25;
 /// 點了路徑列建議清單的一列（wparam＝第幾列）
 pub const WM_APP_SUGGEST: u32 = WM_APP + 26;
+/// 側欄兩個釘選組成新標籤：問名稱（見 tree.rs）
+pub const WM_APP_PIN_GROUP: u32 = WM_APP + 29;
 
 /// 快速前往的來源：最近去過的（新到舊）、釘選的（路徑, 名稱）
 type QuickSources = (Vec<String>, Vec<(String, String)>);
@@ -130,6 +133,9 @@ pub const TIMER_SCROLLBAR: usize = 25;
 pub const TIMER_NOTES: usize = 26;
 /// 「網路」頁開著時隔一陣子重讀（裝置是陸續找到的）
 pub const TIMER_NETWORK: usize = 27;
+/// 背景的 Windows 右鍵命令太久沒回報（見 app/config.rs 的 `run_shell_command`）
+pub const TIMER_SHELL_HOLD: usize = 28;
+const SHELL_HOLD_MS: u32 = 60_000;
 const SPACE_MS: u32 = 3000;
 /// 網路磁碟的剩餘空間最多隔這麼久讀一次
 const REMOTE_SPACE_SECS: u64 = 30;
@@ -198,6 +204,8 @@ pub mod id {
     pub const SCOPE_HERE: u16 = 138;
     pub const SCOPE_SUBFOLDERS: u16 = 139;
     pub const SCOPE_COMPUTER: u16 = 140;
+    /// 右上角的「預覽窗格」按鈕（Alt+P），也在「檢視 › 顯示」裡
+    pub const PREVIEW_PANE: u16 = 141;
     pub const LIST_LEFT: u16 = 150;
     pub const LIST_RIGHT: u16 = 151;
     pub const TREE: u16 = 152;
@@ -224,11 +232,15 @@ pub mod id {
     pub const MAP_DRIVE: u16 = 214;
     pub const DISCONNECT_DRIVE: u16 = 215;
     pub const SHARING_SETTINGS: u16 = 216;
+    /// 精簡右鍵選單的「顯示其他選項」
+    pub const MORE_OPTIONS: u16 = 217;
     pub const TAB_NEW: u16 = 220;
     pub const TAB_DUPLICATE: u16 = 221;
     pub const TAB_MOVE_LEFT: u16 = 222;
     pub const TAB_MOVE_RIGHT: u16 = 223;
     pub const TAB_CLOSE: u16 = 224;
+    /// 分頁右鍵的「複製路徑」：複製那個分頁的資料夾（不掛 Ctrl+Shift+C，那個快速鍵複製的是選取的項目）
+    pub const TAB_COPY_PATH: u16 = 225;
     /// 檢視模式：VIEW_FIRST + 0～7（順序同 feather_core::view::ALL）
     pub const VIEW_FIRST: u16 = 240;
     pub const SORT_NAME: u16 = 250;
@@ -304,7 +316,7 @@ pub(super) fn shortcut_command(id: u16) -> Option<keymap::Cmd> {
         id::SIDEBAR => ToggleSidebar, id::TOOLBAR => ToggleToolbar, id::BACK => Back, id::FORWARD => Forward, id::UP => Up, id::REFRESH => Refresh, id::SEARCH => Search, id::DUAL => ToggleDual,
         id::SETTINGS => Settings, id::UNDO => Undo, id::OPEN => Open, id::COPY => Copy, id::CUT => Cut, id::PASTE => Paste,
         id::DELETE => Delete, id::RENAME => Rename, id::NEW_FOLDER => NewFolder, id::COPY_PATH => CopyPath,
-        id::PROPERTIES => Properties, id::SELECT_ALL => SelectAll, id::HELP => Help, id::QUICKLOOK => Preview,
+        id::PROPERTIES => Properties, id::SELECT_ALL => SelectAll, id::HELP => Help, id::QUICKLOOK => Preview, id::PREVIEW_PANE => PreviewPane,
         c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => View((c - id::VIEW_FIRST + 1) as u8),
         _ => return None,
     })
@@ -567,6 +579,9 @@ pub(super) struct Layout {
     pub lists: [RECT; 2],
     pub hbar: [bool; 2],
     pub pane_splitter: Option<RECT>,
+    /// 右側的預覽窗格（卡片，沒開或放不下時是空的）和它左邊可以拖寬度的縫
+    pub inspector: RECT,
+    pub inspector_splitter: Option<RECT>,
     /// 底部的單行狀態列（選擇器是檔名欄與按鈕）
     pub footer: RECT,
     /// 狀態列右邊的檢視按鈕（沒有要顯示的按鈕時是空的；「本機」頁上收起來）
@@ -617,6 +632,8 @@ fn move_windows(pos: &[(HWND, RECT, bool)]) {
 enum Drag {
     Sidebar,
     Split,
+    /// 預覽窗格左邊的分隔線
+    Inspector,
 }
 
 /// 底部狀態列左側：主要文字（項目數或「已選取 N 個項目」）與細節。
@@ -755,6 +772,10 @@ pub struct App {
     pub(super) layout: Layout,
     drag: Option<Drag>,
     pub(super) preview: preview::State,
+    /// 右側的預覽窗格（見 inspector.rs、app/inspect.rs）
+    pub(super) inspector: super::inspector::Inspector,
+    /// 右上角的「預覽窗格」按鈕
+    pane_btn: HWND,
     /// 麵包屑的子資料夾選單
     pub(super) crumb_menu: crumbmenu::State,
     /// 更新提醒（上次檢查、略過的版本、等待提醒的新版本）
@@ -819,6 +840,8 @@ pub struct App {
     pub(super) section_drag: Option<super::tree::SectionDrag>,
     /// 在側欄拖曳資料夾釘選或換位置（見 tree.rs）
     pub(super) pin_drag: Option<super::tree::PinDrag>,
+    /// 側欄拖到另一個釘選上、等著問新標籤名稱的兩個資料夾（目標, 拖的）
+    pub(super) pin_group_request: Option<(String, String)>,
     /// 復原紀錄（Ctrl+Z）
     pub(super) history: feather_core::undo::History,
     /// 進行中的移動／刪除：完成後依結果寫入復原紀錄
@@ -830,6 +853,9 @@ pub struct App {
     pub(super) renaming: Option<(TabId, String)>,
     /// 改名時按了 Tab：接著要改的項目（完整路徑）
     pub(super) rename_next: Option<String>,
+    /// 背景執行緒上還沒做完的 Windows 右鍵命令：（編號, 做完要放開、重算資料夾大小的範圍）
+    shell_running: Vec<(u64, Option<feather_core::foldersize::Affected>)>,
+    shell_token: u64,
     /// 名稱被拒絕、重新打開編輯框時的（原路徑, 打的字）：沒改就離開時直接放棄改名，不再跳錯誤
     pub(super) rename_rejected: Option<(String, String)>,
     /// 改名編輯框是按 Enter 結束的
@@ -1231,6 +1257,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     crumbmenu::register(hinst);
     super::drives::register(hinst);
     preview::register(hinst);
+    super::inspector::register(hinst);
     settings_dialog::register(hinst);
     super::batchrename::register(hinst);
     super::colorpick::register(hinst);
@@ -1399,6 +1426,8 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         layout: Layout::default(),
         drag: None,
         preview: preview::State::new(),
+        inspector: super::inspector::Inspector::new(),
+        pane_btn: 0,
         crumb_menu: crumbmenu::State::new(0),
         updates: super::update::Ui::load(),
         hover: Default::default(),
@@ -1436,11 +1465,14 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         pending_tree_delete: None,
         section_drag: None,
         pin_drag: None,
+        pin_group_request: None,
         history: feather_core::undo::History::default(),
         op_pending: None,
         undo_select: Vec::new(),
         renaming: None,
         rename_next: None,
+        shell_running: Vec::new(),
+        shell_token: 0,
         rename_rejected: None,
         rename_enter: false,
         rename_shown: String::new(),
@@ -1660,8 +1692,9 @@ impl App {
         // 右上角的圓形按鈕：雙欄、設定（深淺色與主題在設定裡）。不顯示側欄的圖示與名稱時，說明按鈕也放在這裡
         self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"));
         self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane"));
+        self.pane_btn = round(id::PREVIEW_PANE, glyph::PREVIEW_PANE, tr!("預覽窗格", "Preview pane"));
         let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings"));
-        self.top_buttons = vec![self.help_top, self.dual_btn, settings];
+        self.top_buttons = vec![self.help_top, self.pane_btn, self.dual_btn, settings];
 
         // 標題列右側：主要動作是膠囊按鈕，其餘是圓形圖示按鈕
         let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder"), Surface::Page, false);
@@ -1697,6 +1730,7 @@ impl App {
         self.drive_views = [super::drives::create(hwnd, Side::Left), super::drives::create(hwnd, Side::Right)];
         self.pane_status = [create_static(hwnd), create_static(hwnd)];
         self.preview.popup = preview::create_popup(hwnd);
+        self.inspector.hwnd = super::inspector::create(hwnd);
         self.crumb_menu.popup = crumbmenu::create_popup(hwnd);
 
         unsafe {
@@ -2226,18 +2260,34 @@ impl App {
             l.welcome = RECT { left: cl, top: cards_bottom - card_h, right: cr, bottom: cards_bottom };
             cards_bottom = l.welcome.top - s(10);
         }
+        // 右側的預覽窗格：清單卡片右邊、寬度可以拖；清單至少留一定寬度，放不下就先收起來（選擇器沒有）
+        let mut list_right = cr;
+        if self.settings.preview_pane && !pick {
+            let gap = s(12);
+            let min_list = s(if self.ws.dual { 520 } else { 320 });
+            let width = s(self.settings.preview_pane_width).min(cr - cl - gap - min_list);
+            if width >= s(PANE_MIN) {
+                list_right = cr - width - gap;
+                l.inspector = RECT { left: cr - width, top: cards_top, right: cr, bottom: cards_bottom };
+                l.inspector_splitter = Some(RECT { left: list_right, top: cards_top, right: cr - width, bottom: cards_bottom });
+            }
+        }
         if self.ws.dual {
             let gap = s(16);
-            let left_w = ((cr - cl - gap) * self.settings.split_percent / 100).max(1);
+            let left_w = ((list_right - cl - gap) * self.settings.split_percent / 100).max(1);
             l.panes[0] = RECT { left: cl, top: cards_top, right: cl + left_w, bottom: cards_bottom };
             let split = RECT { left: l.panes[0].right, top: strip_top, right: l.panes[0].right + gap, bottom: cards_bottom };
-            l.panes[1] = RECT { left: split.right, top: cards_top, right: cr, bottom: cards_bottom };
+            l.panes[1] = RECT { left: split.right, top: cards_top, right: list_right, bottom: cards_bottom };
             l.pane_splitter = Some(split);
         } else {
-            l.panes[0] = RECT { left: cl, top: cards_top, right: cr, bottom: cards_bottom };
+            l.panes[0] = RECT { left: cl, top: cards_top, right: list_right, bottom: cards_bottom };
         }
         l.strips[0] = RECT { left: cl, top: strip_top, right: l.panes[0].right, bottom: strip_top + strip_h };
-        l.strips[1] = RECT { left: l.panes[1].left, top: strip_top, right: cr, bottom: strip_top + strip_h };
+        l.strips[1] = RECT { left: l.panes[1].left, top: strip_top, right: list_right, bottom: strip_top + strip_h };
+        let side_margin = s(super::inspector::SHADOW_SIDE);
+        let card = l.inspector;
+        let window = RECT { left: card.left - side_margin, top: card.top, right: card.right + side_margin, bottom: card.bottom + s(super::inspector::SHADOW_BOTTOM) };
+        pos.push((self.inspector.hwnd, window, card.width() > 0));
         pos.push((self.strips[0], l.strips[0], !pick));
         pos.push((self.strips[1], l.strips[1], self.ws.dual && !pick));
         // 單欄時清單直接填滿卡片（項目數、選取資訊都在底部狀態列）；雙欄時每張卡片底部各有一行自己的狀態
@@ -2263,6 +2313,7 @@ impl App {
             pos.push((self.pane_status[i], status, visible && pane_status));
         }
         let sidebar_resized = l.sidebar.width() != self.layout.sidebar.width();
+        let inspector_toggled = (l.inspector.width() > 0) != (self.layout.inspector.width() > 0);
         self.layout = l;
         // 工具列圖示的大小換了（設定改了，或視窗變窄、變寬而放大縮小）：換工具列按鈕的圖示字型，重畫這一列
         if fit != self.theme.icon_size {
@@ -2289,6 +2340,11 @@ impl App {
         }
         for bar in 0..super::scrollbar::BARS {
             self.bar_reset(bar);
+        }
+        invalidate(self.inspector.hwnd);
+        // 窗格出現或收起來（視窗拉寬拉窄、單雙欄）：跟上目前的選取
+        if inspector_toggled {
+            self.sync_inspector();
         }
     }
 
@@ -2549,6 +2605,11 @@ impl App {
                         let bar = RECT { left: c - s(2), top: l.panes[0].top + s(20), right: c + s(2), bottom: l.panes[0].bottom - s(20) };
                         theme::round_rect(dc, &bar, s(4), Some(p.accent), None);
                     }
+                }
+                if let Some(sp) = l.inspector_splitter.filter(|_| self.drag == Some(Drag::Inspector)) {
+                    let c = sp.left + sp.width() / 2;
+                    let bar = RECT { left: c - s(2), top: sp.top + s(20), right: c + s(2), bottom: sp.bottom - s(20) };
+                    theme::round_rect(dc, &bar, s(4), Some(p.accent), None);
                 }
                 if self.drag == Some(Drag::Sidebar) {
                     let c = l.sidebar_splitter.left + l.sidebar_splitter.width() / 2;
@@ -2856,6 +2917,7 @@ impl App {
         self.sync_sidebar_selection();
         show(self.clear_btn, self.clear_shown());
         controls::set_checked(self.dual_btn, self.ws.dual);
+        controls::set_checked(self.pane_btn, self.settings.preview_pane);
         if !self.op_busy && !self.footer_sticky {
             let where_ = if !self.ws.dual {
                 tr!("單欄", "Single pane")
@@ -2884,6 +2946,7 @@ impl App {
         // 顯示的資料夾換了（導覽、切換分頁、雙欄、搜尋）：自動重新整理改監看新的資料夾
         self.sync_watches();
         self.sync_crumb_menu();
+        self.sync_inspector();
     }
 
     /// 清單卡片的外框顏色（分頁列上選取的分頁也用同一個顏色描邊）：拖放到這一欄、或雙欄時作用中的一欄是重點色
@@ -2927,6 +2990,7 @@ impl App {
         if self.set_footer_info(info) {
             self.invalidate_footer();
         }
+        self.sync_inspector();
     }
 
     fn compute_footer_info(&mut self, side: Side) -> FooterInfo {
@@ -2972,26 +3036,30 @@ impl App {
                 return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected").to_string(), detail: parts.join(" · "), link: false };
             }
         }
-        let detail = if count <= 5_000 {
-            // 直接看清單上的項目，不複製（框選時每 0.1 秒就算一次）
-            let (mut bytes, mut folders, mut files) = (0u64, 0usize, 0usize);
-            if let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) {
-                for i in self.list_selected_indices(self.lists[side.index()]) {
-                    match tab.row(i) {
-                        Some(e) if e.is_dir => folders += 1,
-                        Some(e) => {
-                            files += 1;
-                            bytes += e.size;
-                        }
-                        None => {}
+        let detail = self.selection_detail(side, count);
+        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64)), detail, link: false }
+    }
+
+    /// 選了好幾個時的說明（狀態列和預覽窗格）：幾個資料夾、幾個檔案、合計大小
+    fn selection_detail(&self, side: Side, count: usize) -> String {
+        if count > 5_000 {
+            return tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)").to_string();
+        }
+        // 直接看清單上的項目，不複製（框選時每 0.1 秒就算一次）
+        let (mut bytes, mut folders, mut files) = (0u64, 0usize, 0usize);
+        if let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) {
+            for i in self.list_selected_indices(self.lists[side.index()]) {
+                match tab.row(i) {
+                    Some(e) if e.is_dir => folders += 1,
+                    Some(e) => {
+                        files += 1;
+                        bytes += e.size;
                     }
+                    None => {}
                 }
             }
-            trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", folders, files, format_size(Some(bytes)))
-        } else {
-            tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)").to_string()
-        };
-        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64)), detail, link: false }
+        }
+        trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", folders, files, format_size(Some(bytes)))
     }
 
     /// 選取一個資料夾時狀態列的大小：算好的（一分鐘內、之後沒有檔案作業改過）直接用，否則在背景算
@@ -3180,6 +3248,8 @@ impl App {
         }
         if renamed || changed {
             self.sync_drive_views();
+            // 預覽窗格上「本機」選到的磁碟：容量或名稱換了
+            self.sync_inspector();
         }
     }
 
@@ -3354,6 +3424,7 @@ impl App {
             // 按住 Shift 點「刪除」（按鈕或右鍵選單）是永久刪除，和檔案總管相同
             id::DELETE => self.delete_selection(key_down(VK_SHIFT)),
             id::DUAL => self.toggle_dual(),
+            id::PREVIEW_PANE => self.toggle_preview_pane(),
             id::COPY_ACROSS => self.copy_across(),
             id::HIDDEN => self.toggle_hidden(),
             id::PROPERTIES => self.properties(),
@@ -3476,6 +3547,29 @@ impl App {
         self.navigate(id, &target.clone(), NavKind::Normal, select);
     }
 
+    /// 路徑列按右鍵：複製那一層的路徑；按在空白處或「…」時是目前的資料夾
+    pub(super) fn crumb_context_menu(&mut self, pt: POINT) {
+        self.close_crumb_menu();
+        // 「最近使用的檔案」「資源回收筒」沒有資料夾路徑
+        if self.active_tab().is_none_or(|t| t.recent || t.recycle.is_some()) {
+            return;
+        }
+        let segments = crumb_model();
+        let pointed = crumbs::segment_at(self.crumbs, pt).and_then(|i| segments.get(i));
+        let Some(path) = pointed.or_else(|| segments.last()).map(|s| s.1.clone()).filter(|p| has_folder_path(p)) else { return };
+        if popup_menu(self.hwnd, &[(id::COPY_PATH, tr!("複製路徑", "Copy path"), true)], pt).is_some() {
+            self.copy_folder_path(&path);
+        }
+    }
+
+    /// 路徑列、分頁右鍵的「複製路徑」
+    pub(super) fn copy_folder_path(&mut self, path: &str) {
+        match super::clipboard::set_text(self.hwnd, &paths::friendly(path)) {
+            Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied").into()),
+            Err(e) => self.show_error(&e),
+        }
+    }
+
     /// 說明頁（? 按鈕、F1）：獨立的視窗，快速鍵一覽從快速鍵表產生（見 help.rs）。
     /// 正在搜尋（搜尋框開著或顯示搜尋結果）時直接開在「搜尋」那一頁。
     pub(super) fn show_help(&mut self) {
@@ -3517,6 +3611,9 @@ impl App {
         if self.layout.pane_splitter.is_some_and(|r| r.inflate(grow, 0).contains(x, y)) {
             return Some(Drag::Split);
         }
+        if self.layout.inspector_splitter.is_some_and(|r| r.inflate(grow, 0).contains(x, y)) {
+            return Some(Drag::Inspector);
+        }
         None
     }
 
@@ -3526,19 +3623,41 @@ impl App {
                 let w = ((x - self.layout.sidebar.left) * 96 / self.theme.dpi as i32).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
                 if w != self.settings.sidebar_width {
                     self.settings.sidebar_width = w;
-                    self.relayout();
+                    self.relayout_while_dragging();
                 }
             }
             Some(Drag::Split) => {
                 let area_left = self.layout.content_left;
-                let area_w = (self.layout.content_right - area_left).max(1);
+                // 兩欄清單佔的範圍（開著預覽窗格時右緣在窗格左邊）
+                let area_w = (self.layout.panes[1].right - area_left).max(1);
                 let pct = ((x - area_left) * 100 / area_w).clamp(SPLIT_MIN, SPLIT_MAX);
                 if pct != self.settings.split_percent {
                     self.settings.split_percent = pct;
-                    self.relayout();
+                    self.relayout_while_dragging();
+                }
+            }
+            Some(Drag::Inspector) => {
+                // 窗格的右緣固定在內容區右緣，左緣跟著滑鼠（游標在縫的中間）
+                let px = self.layout.content_right - x - self.s(6);
+                let w = (px * 96 / self.theme.dpi as i32).clamp(PANE_MIN, PANE_MAX);
+                if w != self.settings.preview_pane_width {
+                    self.settings.preview_pane_width = w;
+                    self.relayout_while_dragging();
                 }
             }
             None => {}
+        }
+    }
+
+    /// 拖分隔線時的重新排版：等畫面合成完才移動子視窗，移完立刻把整個視窗畫好。只等 WM_PAINT 的話，
+    /// 滑鼠一直移動時主視窗的底圖會落後子視窗，各部分位置對不齊、看起來像果凍一樣晃（Win10 特別明顯）
+    fn relayout_while_dragging(&mut self) {
+        unsafe {
+            DwmFlush();
+        }
+        self.relayout();
+        unsafe {
+            RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_UPDATENOW | RDW_ALLCHILDREN);
         }
     }
 
@@ -3549,6 +3668,14 @@ impl App {
                 unsafe {
                     ShowWindow(self.sidebar_btn, SW_SHOWNA);
                 }
+            }
+            if drag == Drag::Inspector {
+                // 放不下的寬度不記下來（下次從看到的寬度開始拖）
+                if self.layout.inspector.width() > 0 {
+                    self.settings.preview_pane_width = (self.layout.inspector.width() * 96 / self.theme.dpi as i32).clamp(PANE_MIN, PANE_MAX);
+                }
+                self.inspector.resized();
+                self.sync_inspector();
             }
             invalidate(self.hwnd);
             if let Err(e) = write_settings(&self.settings) {
@@ -3625,6 +3752,11 @@ pub(super) fn popup_menu(owner: HWND, items: &[(u16, &str, bool)], pt: POINT) ->
         })
         .collect();
     menu::popup_at(owner, pt, &items)
+}
+
+/// 有路徑可以複製的位置：「本機」「網路」這類總覽頁不是資料夾
+pub(super) fn has_folder_path(path: &str) -> bool {
+    !path.is_empty() && path != paths::DRIVES_PAGE && path != paths::NETWORK_PAGE
 }
 
 // ---------------------------------------------------------------- 視窗程序

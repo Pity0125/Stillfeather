@@ -1,6 +1,7 @@
 //! 使用者設定（`%LOCALAPPDATA%\Stillfeather\settings.json`）。欄位格式與 C# 雛形的
 //! `%LOCALAPPDATA%\FeatherFiles\settings.json` 相容（舊版用的就是那一份，新版啟動時搬過來）。
 
+use crate::menufilter;
 use crate::json::{self, Value};
 use crate::paths;
 use crate::recent::{self, RecentSearch};
@@ -110,6 +111,97 @@ impl Startup {
     }
 }
 
+/// 按「+」、Ctrl+T 開的新分頁要開哪裡（Rust 版專用；設定 › 起始畫面）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NewTab {
+    /// 和目前的分頁同一個資料夾
+    #[default]
+    Current,
+    /// 「本機」
+    ThisPc,
+    /// 起始資料夾（`Settings::start_folder`）
+    Start,
+}
+
+impl NewTab {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NewTab::Current => "Current",
+            NewTab::ThisPc => "ThisPC",
+            NewTab::Start => "Start",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<NewTab> {
+        match s {
+            "Current" => Some(NewTab::Current),
+            "ThisPC" => Some(NewTab::ThisPc),
+            "Start" => Some(NewTab::Start),
+            _ => None,
+        }
+    }
+}
+
+/// 預覽窗格裡可以開關的內容（Rust 版專用；設定 › 預覽），照窗格由上到下的順序
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneItem {
+    /// 檔案內容的預覽（圖片、影片、PDF、文字、文件）；關掉時只放大圖示
+    Content,
+    Type,
+    Size,
+    Modified,
+    Created,
+    /// 圖片、影片的尺寸
+    Dimensions,
+    /// 影片、音樂的長度
+    Duration,
+    /// 相片的拍攝日期
+    Taken,
+    /// 所在位置
+    Location,
+    Note,
+}
+
+impl PaneItem {
+    pub const ALL: [PaneItem; 10] = [
+        PaneItem::Content,
+        PaneItem::Type,
+        PaneItem::Size,
+        PaneItem::Modified,
+        PaneItem::Created,
+        PaneItem::Dimensions,
+        PaneItem::Duration,
+        PaneItem::Taken,
+        PaneItem::Location,
+        PaneItem::Note,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PaneItem::Content => "Content",
+            PaneItem::Type => "Type",
+            PaneItem::Size => "Size",
+            PaneItem::Modified => "Modified",
+            PaneItem::Created => "Created",
+            PaneItem::Dimensions => "Dimensions",
+            PaneItem::Duration => "Duration",
+            PaneItem::Taken => "Taken",
+            PaneItem::Location => "Location",
+            PaneItem::Note => "Note",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PaneItem> {
+        PaneItem::ALL.into_iter().find(|i| i.as_str().eq_ignore_ascii_case(s))
+    }
+}
+
+/// 整理不顯示的項目：照 [`PaneItem::ALL`] 的順序、不重複
+pub fn clean_pane_hidden(items: impl IntoIterator<Item = PaneItem>) -> Vec<PaneItem> {
+    let chosen: Vec<PaneItem> = items.into_iter().collect();
+    PaneItem::ALL.into_iter().filter(|i| chosen.contains(i)).collect()
+}
+
 /// 開啟雙欄時第二欄的位置（Rust 版專用；設定 › 檔案瀏覽）
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SecondPane {
@@ -173,6 +265,10 @@ pub const SIDEBAR_MIN: i32 = 130;
 pub const SIDEBAR_MAX: i32 = 500;
 pub const SPLIT_MIN: i32 = 25;
 pub const SPLIT_MAX: i32 = 75;
+/// 預覽窗格的寬度（邏輯像素）
+pub const PANE_MIN: i32 = 220;
+pub const PANE_MAX: i32 = 900;
+pub const PANE_DEFAULT: i32 = 300;
 pub const MAX_FAVORITES: usize = 100;
 /// 文字大小（百分比）：檔名、欄位、側欄與狀態列的字跟著放大；100 是標準大小（9 點）
 pub const TEXT_SIZES: [u32; 4] = [100, 115, 130, 150];
@@ -281,6 +377,19 @@ pub struct Settings {
     pub second_pane: SecondPane,
     /// `SecondPane::Folder` 時的資料夾
     pub second_pane_folder: Option<String>,
+    /// 新分頁開哪裡（Rust 版專用）
+    pub new_tab: NewTab,
+    /// 右側的預覽窗格開著（Rust 版專用）
+    pub preview_pane: bool,
+    /// 預覽窗格的寬度（邏輯像素）
+    pub preview_pane_width: i32,
+    /// 預覽窗格裡不顯示的項目
+    pub preview_pane_hidden: Vec<PaneItem>,
+    /// 右鍵只顯示常用的項目（精簡右鍵選單，見 [`crate::menufilter`]；Rust 版專用）
+    pub compact_menu: bool,
+    /// 精簡選單裡使用者打開、關掉的項目代號（和預設一樣的不記）
+    pub compact_show: Vec<String>,
+    pub compact_hide: Vec<String>,
     /// 收合側欄的圖示大小（百分比，Rust 版專用；見 [`RAIL_SIZES`]）。只是外觀：看不懂就用預設值
     pub rail_icon_size: u32,
     /// 側欄、分頁與「本機」頁的位置圖示改用 Windows 的圖示（Rust 版專用；關著是 Stillfeather 自己畫的簡約圖示）。
@@ -367,6 +476,13 @@ impl Default for Settings {
             toolbar_collapsed: false,
             second_pane: SecondPane::Last,
             second_pane_folder: None,
+            new_tab: NewTab::Current,
+            preview_pane: false,
+            preview_pane_width: PANE_DEFAULT,
+            preview_pane_hidden: Vec::new(),
+            compact_menu: false,
+            compact_show: Vec::new(),
+            compact_hide: Vec::new(),
             rail_icon_size: 100,
             windows_icons: false,
             status_views: STATUS_VIEWS_DEFAULT.to_vec(),
@@ -420,6 +536,20 @@ fn string_lists(root: &Value, key: &str) -> Result<Vec<(String, Vec<String>)>, S
         }).collect::<Result<Vec<_>, _>>()?;
         Ok((name.clone(), strings))
     }).collect()
+}
+
+fn encode_strings(list: &[String]) -> String {
+    format!("[{}]", list.iter().map(|v| json::quote(v)).collect::<Vec<_>>().join(", "))
+}
+
+/// 精簡選單的項目代號清單：只是外觀，看不懂的部分略過
+fn menu_keys(root: &Value, key: &str) -> Vec<String> {
+    let Some(Value::Arr(items)) = root.get(key) else { return Vec::new() };
+    let keys = items.iter().filter_map(|v| match v {
+        Value::Str(v) if !v.is_empty() && v.chars().count() <= menufilter::MAX_LEN + 2 => Some(v.clone()),
+        _ => None,
+    });
+    keys.take(menufilter::MAX_KNOWN).collect()
 }
 
 fn encode_lists(entries: &[(String, Vec<String>)]) -> String {
@@ -533,6 +663,42 @@ impl Settings {
         if let Some((_, members)) = group.and_then(|g| self.bookmark_groups.get_mut(g)) {
             members.push(path.to_string());
         }
+    }
+
+    /// 把 `folders`（例如檔案總管「快速存取」裡釘選的）照順序加到常用位置的最後面，已經釘選的略過。
+    /// 回傳（加進去的, 因為滿了沒加的數目）
+    pub fn add_pins(&mut self, folders: &[String]) -> (Vec<String>, usize) {
+        let (mut added, mut full) = (Vec::new(), 0);
+        for folder in folders {
+            let path = paths::trim_end_sep(folder);
+            if !(paths::is_fully_qualified(path) || paths::unc_server(path).is_some()) || self.favorites.iter().any(|f| paths::eq_ignore_case(paths::trim_end_sep(f), path)) {
+                continue;
+            }
+            if self.favorites.len() >= MAX_FAVORITES {
+                full += 1;
+                continue;
+            }
+            self.favorites.push(path.to_string());
+            added.push(path.to_string());
+        }
+        (added, full)
+    }
+
+    /// 側欄把一個資料夾拖到常用位置的另一個釘選上：兩個組成一個新標籤（放在常用位置下面），`target` 在上
+    pub fn group_pins(&mut self, name: &str, target: &str, dragged: &str) -> Result<usize, String> {
+        if paths::eq_ignore_case(target, dragged) {
+            return Err(tr!("要兩個不同的資料夾才能組成標籤。", "A section needs two different folders.").to_string());
+        }
+        let mut next = self.clone();
+        let index = next.add_group(name, Some(Section::Favorites))?;
+        for path in [target, dragged] {
+            sidebar::place_pin(&mut next.favorites, &mut next.bookmark_groups, path, Some(index), usize::MAX);
+        }
+        if next.favorites.len() > MAX_FAVORITES {
+            return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed."));
+        }
+        *self = next;
+        Ok(index)
     }
 
     /// 資料夾在哪個自訂標籤裡（None：在「常用位置」或沒有釘選）
@@ -744,6 +910,19 @@ impl Settings {
         if let Some(Value::Str(v)) = root.get("SecondPane") {
             s.second_pane = SecondPane::parse(v).unwrap_or_default();
         }
+        if let Some(Value::Str(v)) = root.get("NewTab") {
+            s.new_tab = NewTab::parse(v).unwrap_or_default();
+        }
+        s.preview_pane = matches!(root.get("PreviewPane"), Some(Value::Bool(true)));
+        if let Some(n) = int("PreviewPaneWidth") {
+            s.preview_pane_width = n.clamp(PANE_MIN as i64, PANE_MAX as i64) as i32;
+        }
+        if let Some(Value::Arr(items)) = root.get("PreviewPaneHidden") {
+            s.preview_pane_hidden = clean_pane_hidden(items.iter().filter_map(|v| match v {
+                Value::Str(v) => PaneItem::parse(v),
+                _ => None,
+            }));
+        }
         if let Some(Value::Str(v)) = root.get("SecondPaneFolder") {
             if !v.trim().is_empty() {
                 s.second_pane_folder = Some(v.clone());
@@ -765,6 +944,9 @@ impl Settings {
                 s.last_version = Some(v.trim().to_string());
             }
         }
+        s.compact_menu = matches!(root.get("CompactMenu"), Some(Value::Bool(true)));
+        s.compact_show = menu_keys(&root, "CompactMenuShow");
+        s.compact_hide = menu_keys(&root, "CompactMenuHide");
         s.shortcuts = string_lists(&root, "Shortcuts")?;
         s.validate()?;
         Ok(s)
@@ -776,6 +958,7 @@ impl Settings {
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let views = format!("[{}]", self.status_views.iter().map(|m| json::quote(m.as_str())).collect::<Vec<_>>().join(", "));
         let hidden = format!("[{}]", self.hidden_columns.iter().filter_map(|c| sorting::column_key(*c)).map(json::quote).collect::<Vec<_>>().join(", "));
+        let pane_hidden = format!("[{}]", self.preview_pane_hidden.iter().map(|i| json::quote(i.as_str())).collect::<Vec<_>>().join(", "));
         let opt = |v: &Option<String>| v.as_deref().map(json::quote).unwrap_or_else(|| "null".to_string());
         let favorites = if self.favorites.is_empty() {
             "[]".to_string()
@@ -784,7 +967,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -812,6 +995,10 @@ impl Settings {
             self.toolbar_collapsed,
             json::quote(self.second_pane.as_str()),
             opt(&self.second_pane_folder),
+            json::quote(self.new_tab.as_str()),
+            self.preview_pane,
+            self.preview_pane_width,
+            pane_hidden,
             self.rail_icon_size,
             self.windows_icons,
             views,
@@ -840,6 +1027,9 @@ impl Settings {
             sidebar_order,
             collapsed,
             recent::to_json(&self.recent_searches),
+            self.compact_menu,
+            encode_strings(&self.compact_show),
+            encode_strings(&self.compact_hide),
             encode_lists(&self.shortcuts),
             favorites
         )
@@ -892,6 +1082,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn copying_explorer_pins() {
+        let mut s = Settings { favorites: vec![r"C:\Users\a\Desktop".into()], ..Settings::default() };
+        let (added, full) = s.add_pins(&[r"c:\users\a\desktop".into(), r"C:\Users\a\可憐\".into(), r"D:\".into(), r"\\nas\share".into(), "::{20D04FE0}".into(), r"d:\".into()]);
+        assert_eq!(added, [r"C:\Users\a\可憐", r"D:\", r"\\nas\share"]);
+        assert_eq!(full, 0);
+        assert_eq!(s.favorites.len(), 4);
+        // 滿了就不再加，回報沒加幾個
+        s.favorites = (0..MAX_FAVORITES - 1).map(|i| format!(r"C:\p{i}")).collect();
+        let (added, full) = s.add_pins(&[r"C:\x".into(), r"C:\y".into(), r"C:\z".into()]);
+        assert_eq!((added.len(), full), (1, 2));
+        assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn dragging_a_pin_onto_another_makes_a_section() {
+        let mut s = Settings::default();
+        s.favorites = vec![r"C:\a".into(), r"C:\b".into(), r"C:\c".into()];
+        s.add_group("舊的", None).unwrap();
+        sidebar::place_pin(&mut s.favorites, &mut s.bookmark_groups, r"C:\c", Some(0), usize::MAX);
+        // 常用位置的 c（舊的標籤裡）拖到 a 上：新標籤在常用位置下面，a 在上
+        let index = s.group_pins("新標籤", r"C:\a", r"C:\c").unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(s.bookmark_groups[1], ("新標籤".to_string(), vec![r"C:\a".to_string(), r"C:\c".to_string()]));
+        assert!(s.bookmark_groups[0].1.is_empty());
+        assert_eq!(sidebar::pins_in(&s.favorites, &s.bookmark_groups, Some(1)), [r"C:\a", r"C:\c"]);
+        assert_eq!(sidebar::pins_in(&s.favorites, &s.bookmark_groups, None), [r"C:\b"]);
+        assert_eq!(s.sidebar_sections()[..2], [Section::Favorites, Section::Group(1)]);
+        assert!(s.validate().is_ok());
+        // 還沒釘選的資料夾拖上去：一起釘選
+        s.group_pins("又一個", r"C:\b", r"C:\new").unwrap();
+        assert!(s.favorites.iter().any(|f| f == r"C:\new"));
+        // 名稱重複、同一個資料夾：什麼都不改
+        let before = s.clone();
+        assert!(s.group_pins("新標籤", r"C:\x", r"C:\y").is_err());
+        assert!(s.group_pins("第三個", r"C:\x", r"c:\X").is_err());
+        assert_eq!(s, before);
+    }
+
+    #[test]
     fn defaults_roundtrip() {
         let s = Settings::default();
         let back = Settings::from_json(&s.to_json()).unwrap();
@@ -939,6 +1168,13 @@ mod tests {
             toolbar_collapsed: true,
             second_pane: SecondPane::Folder,
             second_pane_folder: Some(paths::DRIVES_PAGE.into()),
+            new_tab: NewTab::ThisPc,
+            preview_pane: true,
+            preview_pane_width: 420,
+            preview_pane_hidden: vec![PaneItem::Created, PaneItem::Note],
+            compact_menu: true,
+            compact_show: vec!["note".into(), "n:\"a\"".into()],
+            compact_hide: vec!["copy".into()],
             rail_icon_size: 150,
             windows_icons: true,
             status_views: vec![ViewMode::Medium, ViewMode::Tiles],
@@ -1055,6 +1291,35 @@ mod tests {
         let s = Settings::from_json(r#"{"SidebarDriveSpace": 0, "DrivesCollapsed": "yes", "ToolbarCollapsed": "yes", "SecondPane": "Nope", "SecondPaneFolder": "  "}"#).unwrap();
         assert!(s.sidebar_drive_space && !s.drives_collapsed && !s.toolbar_collapsed);
         assert_eq!((s.second_pane, s.second_pane_folder), (SecondPane::Last, None));
+    }
+
+    #[test]
+    fn preview_pane_settings_are_lenient() {
+        let s = Settings::from_json("{}").unwrap();
+        assert!(!s.preview_pane);
+        assert_eq!((s.preview_pane_width, s.preview_pane_hidden.len()), (PANE_DEFAULT, 0));
+        let s = Settings::from_json("{\"PreviewPane\": true, \"PreviewPaneWidth\": 5000, \"PreviewPaneHidden\": [\"note\", \"Content\", \"Bogus\", 3, \"Note\"]}").unwrap();
+        assert!(s.preview_pane);
+        assert_eq!(s.preview_pane_width, PANE_MAX);
+        assert_eq!(s.preview_pane_hidden, [PaneItem::Content, PaneItem::Note]);
+        let s = Settings::from_json("{\"PreviewPane\": 1, \"PreviewPaneWidth\": 10, \"PreviewPaneHidden\": \"all\"}").unwrap();
+        assert!(!s.preview_pane);
+        assert_eq!((s.preview_pane_width, s.preview_pane_hidden.len()), (PANE_MIN, 0));
+        for item in PaneItem::ALL {
+            assert_eq!(PaneItem::parse(item.as_str()), Some(item));
+        }
+    }
+
+    #[test]
+    fn new_tab_setting_is_lenient() {
+        // 舊的設定檔沒有這一項：和以前一樣開目前的資料夾
+        assert_eq!(Settings::from_json("{}").unwrap().new_tab, NewTab::Current);
+        for mode in [NewTab::Current, NewTab::ThisPc, NewTab::Start] {
+            assert_eq!(NewTab::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(Settings::from_json(r#"{"NewTab": "ThisPC"}"#).unwrap().new_tab, NewTab::ThisPc);
+        assert_eq!(Settings::from_json(r#"{"NewTab": "Nope"}"#).unwrap().new_tab, NewTab::Current);
+        assert_eq!(Settings::from_json(r#"{"NewTab": 3}"#).unwrap().new_tab, NewTab::Current);
     }
 
     #[test]

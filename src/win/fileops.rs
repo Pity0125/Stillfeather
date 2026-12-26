@@ -749,6 +749,17 @@ pub fn open_powershell(owner: HWND, folder: &str) -> Result<(), String> {
     Err(trf!("無法開啟 PowerShell：{e}", "Couldn't open PowerShell: {e}"))
 }
 
+/// 好幾個項目合在一起的「內容」對話方塊（檔案總管多選時的那一個）：屬性勾選套用到全部。
+/// 開不起來（例如手機上的項目）時回傳 false。
+pub fn show_multi_properties(owner: HWND, paths: &[String]) -> bool {
+    let Some(data) = super::dragdrop::data_object(owner, paths) else { return false };
+    unsafe {
+        let hr = SHMultiFileProperties(data, 0);
+        super::shellmenu::release(data);
+        hr >= 0
+    }
+}
+
 /// 顯示 Windows 的「內容」對話方塊。
 pub fn show_properties(owner: HWND, path: &str) {
     let verb = wide("properties");

@@ -1,5 +1,5 @@
 //! Stillfeather 自己畫的選單視窗：下拉選單（menu.rs）與右鍵選單（shellmenu.rs）都用它，樣子跟著主題
-//! （卡片底色、圓角的反白、重點色的勾號），打開時從按鈕（或滑鼠）的位置展開。
+//! （卡片底色、圓角的反白、重點色的勾號）。按鈕的下拉選單打開時從按鈕展開；右鍵選單直接完整出現。
 //!
 //! 不用 Windows 的 TrackPopupMenuEx：它的外框、動畫與別的程式加的項目都是 Windows 畫的，沒辦法照主題。
 //! 這裡和它一樣是「顯示、等使用者選、回傳」：[`track`] 自己跑訊息迴圈，期間所有滑鼠與鍵盤訊息都由選單處理，
@@ -11,7 +11,8 @@
 //! - 滑鼠停在有子選單的項目上約 0.2 秒展開；往子選單斜著移動時不會馬上換掉。
 //! - 鍵盤：方向鍵、Home、End、Enter、空白鍵、Esc，以及底線字母或第一個字。輸入法開著時取回原本的按鍵。
 //! - 螢幕閱讀器：選單視窗的角色是選單項目，名稱是目前反白的項目，換項目時發出焦點事件（見 access.rs）。
-//! - 項目太多、超過螢幕高度時可以用滾輪與方向鍵捲動。
+//! - 列距：Windows 11 照它的寬鬆列距；Windows 10 用接近它原本選單的緊湊列距。放不下整個螢幕高度時自動
+//!   再縮緊，還是放不下時可以用滾輪與方向鍵捲動。
 //!
 //! 每一層的項目建立後就不再變動，會變的（反白、捲動、展開到哪裡）放在 `Cell`：展開時 Windows 會直接呼叫
 //! 視窗程序重畫，不會和迴圈搶同一份可變的資料。
@@ -70,7 +71,7 @@ impl Image {
         }
     }
 
-    unsafe fn draw(&self, hdc: HDC, x: i32, y: i32, alpha: u8) {
+    pub(super) unsafe fn draw(&self, hdc: HDC, x: i32, y: i32, alpha: u8) {
         let mem = CreateCompatibleDC(hdc);
         let old = SelectObject(mem, self.bitmap);
         let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 1 };
@@ -92,6 +93,8 @@ impl Drop for Image {
 pub type Lazy = Box<dyn Fn() -> Vec<Entry>>;
 /// 由別的程式自己畫的項目（沒有文字的 MFT_OWNERDRAW）：在 DC 的這個範圍畫，bool 是有沒有反白
 pub type Painter = Box<dyn Fn(HDC, &RECT, bool)>;
+/// 「載入中…」的項目：有結果時回傳整層的新項目
+pub type Poll = Box<dyn Fn() -> Option<Vec<Entry>>>;
 
 pub struct Entry {
     /// 0 是分隔線或只用來開子選單
@@ -111,6 +114,8 @@ pub struct Entry {
     pub mnemonic: Option<char>,
     pub submenu: Option<Lazy>,
     pub paint: Option<(i32, i32, Painter)>,
+    /// 子選單裡還在等的項目（見 [`Poll`]）
+    pub wait: Option<Poll>,
 }
 
 impl Entry {
@@ -131,12 +136,18 @@ impl Entry {
             mnemonic: None,
             submenu: None,
             paint: None,
+            wait: None,
         }
     }
 
     pub fn separator() -> Entry {
         Entry { separator: true, enabled: false, ..Entry::new(0, "") }
     }
+}
+
+/// 子選單是空的
+pub fn empty() -> Entry {
+    Entry { enabled: false, ..Entry::new(0, tr!("（沒有項目）", "(Empty)")) }
 }
 
 /// 選單文字的「&」：回傳（顯示的文字, 底線字母）。「&&」是一個「&」
@@ -160,6 +171,7 @@ pub fn split_mnemonic(text: &str) -> (String, Option<char>) {
 }
 
 /// 選單出現的位置（螢幕座標）
+#[derive(Clone, Copy)]
 pub enum Place {
     /// 按鈕的下方（放不下時在上方）；`fill`：至少和按鈕一樣寬
     Below { anchor: RECT, fill: bool },
@@ -190,8 +202,40 @@ impl Style {
         px(v, self.pct, self.dpi)
     }
 
+    /// 預覽、捲動用的一列高度（這個系統平常的列距）
     fn row(&self) -> i32 {
-        self.line + self.m(14)
+        self.line + self.m(densities()[0].row)
+    }
+
+    fn height(&self, e: &Entry, d: Density) -> i32 {
+        if e.separator {
+            return self.m(d.separator);
+        }
+        let row = self.line + self.m(d.row);
+        e.paint.as_ref().map_or(row, |(_, h, _)| row.max(*h))
+    }
+}
+
+/// 列距的鬆緊（都經 [`Style::m`] 換算）：一列在文字行高之外多高、分隔線、上下留白
+#[derive(Clone, Copy)]
+struct Density {
+    row: i32,
+    separator: i32,
+    pad: i32,
+}
+
+const ROOMY: Density = Density { row: 14, separator: 9, pad: 6 };
+/// Windows 10：接近它原本選單的列距
+const COMPACT: Density = Density { row: 8, separator: 7, pad: 4 };
+/// 還是放不下整個螢幕時再縮一點（之後才捲動）
+const TIGHT: Density = Density { row: 4, separator: 5, pad: 3 };
+
+/// 由鬆到緊：用第一個放得下的
+fn densities() -> &'static [Density] {
+    if windows_build() >= feather_core::winver::WINDOWS_11 {
+        &[ROOMY, COMPACT, TIGHT]
+    } else {
+        &[COMPACT, TIGHT]
     }
 }
 
@@ -247,10 +291,15 @@ struct Level {
     content: i32,
     /// 往上展開（在按鈕上方）
     up: bool,
+    at: Place,
+    /// 打開時播展開動畫（按鈕的下拉選單；右鍵選單不播）
+    animate: bool,
     /// 父選單的第幾項
     parent: usize,
     has_mark: bool,
     has_icon: bool,
+    /// 內容上下的留白（依列距）
+    pad: i32,
     sel: Cell<Option<usize>>,
     scroll: Cell<i32>,
     opened: f64,
@@ -371,36 +420,43 @@ impl Level {
         unsafe { &*self.style }
     }
 
-    unsafe fn open(owner: HWND, style: &Style, entries: Vec<Entry>, at: Place, parent: usize) -> Option<Box<Level>> {
+    unsafe fn open(owner: HWND, style: &Style, entries: Vec<Entry>, at: Place, parent: usize, animate: bool) -> Option<Box<Level>> {
         if entries.is_empty() {
             return None;
         }
-        let pad = style.m(6);
         let has_mark = entries.iter().any(|e| e.mark != Mark::None);
         let has_icon = entries.iter().any(|e| e.glyph.is_some() || e.image.is_some());
         let hdc = GetDC(0);
         let (mut text_w, mut accel_w, mut custom_w) = (0, 0, 0);
         let mut has_sub = false;
-        let mut y = pad;
-        let mut rows = Vec::with_capacity(entries.len());
-        for e in entries {
-            let h = if e.separator {
-                style.m(9)
-            } else if let Some((w, h, _)) = &e.paint {
+        for e in entries.iter().filter(|e| !e.separator) {
+            if let Some((w, _, _)) = &e.paint {
                 custom_w = custom_w.max(*w);
-                style.row().max(*h)
             } else {
                 text_w = text_w.max(theme::text_width(hdc, &e.text, if e.bold { style.bold } else { style.text }));
                 if !e.accel.is_empty() {
                     accel_w = accel_w.max(theme::text_width(hdc, &e.accel, style.text));
                 }
-                style.row()
-            };
+            }
             has_sub |= e.submenu.is_some();
+        }
+        ReleaseDC(0, hdc);
+        let near = match &at {
+            Place::Below { anchor, .. } => POINT { x: anchor.left, y: anchor.bottom },
+            Place::At(p) => POINT { x: p.x, y: p.y },
+            Place::Beside(r) => POINT { x: r.left, y: r.top },
+        };
+        let work = work_area(near);
+        let fits = |d: &Density| 2 * style.m(d.pad) + entries.iter().map(|e| style.height(e, *d)).sum::<i32>() <= work.height() - style.m(4);
+        let density = densities().iter().copied().find(|d| fits(d)).unwrap_or(TIGHT);
+        let pad = style.m(density.pad);
+        let mut y = pad;
+        let mut rows = Vec::with_capacity(entries.len());
+        for e in entries {
+            let h = style.height(&e, density);
             rows.push(Row { e, y, h });
             y += h;
         }
-        ReleaseDC(0, hdc);
         let content = y + pad;
         let mut w = lead(style, has_mark, has_icon) + text_w + style.m(18);
         if accel_w > 0 {
@@ -413,16 +469,12 @@ impl Level {
         if let Place::Below { anchor, fill: true } = &at {
             w = w.max(anchor.width());
         }
-        let near = match &at {
-            Place::Below { anchor, .. } => POINT { x: anchor.left, y: anchor.bottom },
-            Place::At(p) => POINT { x: p.x, y: p.y },
-            Place::Beside(r) => POINT { x: r.left, y: r.top },
-        };
-        let (rect, up) = place(&at, w, content, &work_area(near), style.m(4));
+        let (rect, up) = place(&at, w, content, &work, style.m(4));
 
         let class = wide(CLASS);
+        let layered = if animate { WS_EX_LAYERED } else { 0 };
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | layered,
             class.as_ptr(),
             std::ptr::null(),
             WS_POPUP,
@@ -445,18 +497,26 @@ impl Level {
             rect,
             content,
             up,
+            at,
+            animate,
             parent,
             has_mark,
             has_icon,
+            pad,
             sel: Cell::new(None),
             scroll: Cell::new(0),
             opened: anim::now(),
-            settled: Cell::new(false),
+            settled: Cell::new(!animate),
             framed: Cell::new(false),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*level as *const Level as isize);
         access::set_role(hwnd, access::ROLE_MENUITEM);
         level.framed.set(!round_corner(hwnd));
+        if !animate {
+            // Windows 自己的淡入也關掉，按下去馬上就在
+            let off: u32 = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const u32 as *const std::ffi::c_void, 4);
+        }
         level.grow();
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         UpdateWindow(hwnd);
@@ -513,7 +573,7 @@ impl Level {
         if let Some(i) = sel {
             let r = &self.rows[i];
             if reveal {
-                let pad = self.style().m(6);
+                let pad = self.pad;
                 let over = r.y + r.h + pad - (self.scroll.get() + self.rect.height());
                 let under = r.y - pad - self.scroll.get();
                 self.scroll_by(if under < 0 { under } else { over.max(0) });
@@ -693,13 +753,13 @@ impl Popup {
             let Some(fill) = e.submenu.as_ref().filter(|_| e.enabled) else { return };
             let mut entries = fill();
             if entries.is_empty() {
-                entries.push(Entry { enabled: false, ..Entry::new(0, tr!("（沒有項目）", "(Empty)")) });
+                entries.push(empty());
             }
             let mut r = l.row_rect(row);
-            let pad = self.style.m(6);
+            let pad = l.pad;
             (r.left, r.right) = (r.left + pad / 2, r.right - pad / 2);
             r.top -= pad;
-            if let Some(sub) = unsafe { Level::open(self.owner, &self.style, entries, Place::Beside(r), row) } {
+            if let Some(sub) = unsafe { Level::open(self.owner, &self.style, entries, Place::Beside(r), row, l.animate) } {
                 self.levels.push(sub);
             }
         }
@@ -830,11 +890,32 @@ impl Popup {
                 }
             }
         }
+        self.fill_waiting();
     }
 
-    /// 有動畫或等著展開時計時器走快一點
+    /// 子選單裡等的結果到了：用新的項目重開那一層（最上層的選單不會有「載入中…」）
+    fn fill_waiting(&mut self) {
+        for k in 1..self.levels.len() {
+            let Some(entries) = self.levels[k].rows.iter().find_map(|r| r.e.wait.as_ref().and_then(|poll| poll())) else { continue };
+            let old = &self.levels[k];
+            let (at, parent, animate, selected) = (old.at, old.parent, old.animate, old.sel.get().is_some());
+            if let Some(level) = unsafe { Level::open(self.owner, &self.style, entries, at, parent, animate) } {
+                self.levels.truncate(k);
+                self.levels.push(level);
+                self.hover = None;
+                if selected {
+                    let l = &self.levels[k];
+                    l.select(step(None, None, l.rows.len(), Move::Down, |i| l.selectable(i)), true);
+                }
+            }
+            break;
+        }
+    }
+
+    /// 有動畫、等著展開或等項目時計時器走快一點
     fn pace(&mut self) {
-        let fast = self.hover.is_some() || self.levels.iter().any(|l| !l.settled.get());
+        let waiting = |l: &Level| l.rows.iter().any(|r| r.e.wait.is_some());
+        let fast = self.hover.is_some() || self.levels.iter().any(|l| !l.settled.get() || waiting(l));
         if fast != self.fast {
             self.fast = fast;
             unsafe {
@@ -870,7 +951,8 @@ pub fn track(owner: HWND, entries: Vec<Entry>, at: Place, pct: u32) -> Option<u3
         _ => None,
     };
     let style = Box::new(Style::new(pct));
-    let first = unsafe { Level::open(owner, &style, entries, at, 0)? };
+    let animate = matches!(at, Place::Below { .. });
+    let first = unsafe { Level::open(owner, &style, entries, at, 0, animate)? };
     let mut p = Popup { owner, levels: vec![first], style, pressed: false, last: cursor_pos(), hover: None, fast: true };
     let root = p.root();
     let mut outside: Option<(u32, WPARAM, POINT)> = None;

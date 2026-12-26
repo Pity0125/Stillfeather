@@ -3,14 +3,14 @@
 
 use super::sys::*;
 use super::util::*;
-use feather_core::entry::Entry;
+use feather_core::entry::{is_listed, Entry};
 use feather_core::category::Category;
 use feather_core::foldersize::{Item, Lister, Step, Walk};
 pub use feather_core::foldersize::FolderSize;
 use feather_core::searchquery::Filter;
 use feather_core::{paths, sorting};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 pub const SEARCH_MAX_RESULTS: usize = 50_000;
@@ -118,6 +118,17 @@ pub fn attributes_size_modified(path: &str) -> Option<(u32, u64, u64)> {
         let modified = ((data.ftLastWriteTime.dwHighDateTime as u64) << 32) | data.ftLastWriteTime.dwLowDateTime as u64;
         Some((data.dwFileAttributes, size, modified))
     }
+}
+
+/// 建立時間（FILETIME）。預覽窗格的「建立日期」
+pub fn creation_time(path: &str) -> Option<u64> {
+    let w = wide(&paths::to_long_path(path));
+    let mut data: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileAttributesExW(w.as_ptr(), GET_FILE_EX_INFO_STANDARD, &mut data) } == 0 {
+        return None;
+    }
+    let t = ((data.ftCreationTime.dwHighDateTime as u64) << 32) | data.ftCreationTime.dwLowDateTime as u64;
+    (t != 0).then_some(t)
 }
 
 /// 是否為「連結」型的重新解析點（junction、符號連結）。GetFileAttributes 只看得出有重新解析點，
@@ -374,13 +385,44 @@ pub fn read_dir_or_file(path: &str, show_hidden: bool, sort_col: usize, desc: bo
     list_dir(path, show_hidden, sort_col, desc, folders_on_top, cancel).map(Some)
 }
 
+/// 列桌面時要一起列出的「公用」桌面（只有選擇器打開，見 [`merge_public_desktop`]）
+static PUBLIC_DESKTOP: OnceLock<(String, String)> = OnceLock::new();
+
+/// 之後列出自己的桌面時，把「公用」桌面的項目也列進來（和 Windows 的開啟視窗、桌面畫面相同）。
+/// 選擇器是自己的一個程序，開始時呼叫一次。
+pub fn merge_public_desktop() {
+    if let (Some(own), Some(public)) = (known_folder(&FOLDERID_DESKTOP), known_folder(&FOLDERID_PUBLIC_DESKTOP)) {
+        let _ = PUBLIC_DESKTOP.set((own, public));
+    }
+}
+
 fn list_dir(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_on_top: bool, cancel: &AtomicBool) -> Result<Listing, FsError> {
-    let dir: Arc<str> = Arc::from(path);
     let mut entries = Vec::new();
     let skipped = 0usize;
+    collect_dir(path, show_hidden, cancel, &mut entries)?;
+    if let Some((_, public)) = PUBLIC_DESKTOP.get().filter(|(own, _)| paths::same_path(own, path)) {
+        // 「公用」桌面讀不到不影響自己的桌面
+        if let Err(FsError::Cancelled) = collect_dir(public, show_hidden, cancel, &mut entries) {
+            return Err(FsError::Cancelled);
+        }
+    }
+    sorting::sort_entries(&mut entries, sort_col, desc, folders_on_top);
+    Ok(Listing { entries, skipped })
+}
+
+/// 要不要連受保護的作業系統檔案一起列：看檔案總管資料夾選項的「隱藏保護的作業系統檔案」
+/// （取消勾選時 ShowSuperHidden 是 1；沒有這個值＝隱藏）。每次列舉讀一次，在檔案總管改了按 F5 就跟上
+fn show_protected() -> bool {
+    super::shellreg::read_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowSuperHidden") == Some(1)
+}
+
+/// 把資料夾裡的項目接到 `entries` 後面（每一項記著自己所在的資料夾）
+fn collect_dir(path: &str, show_hidden: bool, cancel: &AtomicBool, entries: &mut Vec<Entry>) -> Result<(), FsError> {
+    let dir: Arc<str> = Arc::from(path);
     let Some(mut f) = Finder::open(path).map_err(FsError::win32)? else {
-        return Ok(Listing { entries, skipped });
+        return Ok(());
     };
+    let protected = show_protected();
     let mut count = 0usize;
     loop {
         match f.next() {
@@ -392,10 +434,7 @@ fn list_dir(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_
         if count % 512 == 0 && cancel.load(Ordering::Relaxed) {
             return Err(FsError::Cancelled);
         }
-        if f.is_dots() {
-            continue;
-        }
-        if !show_hidden && f.attrs() & FILE_ATTRIBUTE_HIDDEN != 0 {
+        if f.is_dots() || !is_listed(f.attrs(), show_hidden, protected) {
             continue;
         }
         entries.push(f.entry(&dir));
@@ -403,8 +442,7 @@ fn list_dir(path: &str, show_hidden: bool, sort_col: usize, desc: bool, folders_
     if cancel.load(Ordering::Relaxed) {
         return Err(FsError::Cancelled);
     }
-    sorting::sort_entries(&mut entries, sort_col, desc, folders_on_top);
-    Ok(Listing { entries, skipped })
+    Ok(())
 }
 
 pub struct SearchSummary {
@@ -460,6 +498,7 @@ struct Shared<'a> {
     category: Option<Category>,
     recursive: bool,
     show_hidden: bool,
+    show_protected: bool,
     computer: bool,
     /// 只搜尋單一資料夾時，根目錄讀不到要回報錯誤（整台電腦時讀不到的磁碟只算略過）
     strict_root: bool,
@@ -567,7 +606,7 @@ fn search_dir(sh: &Shared, dir: &str, depth: u16, subdirs: &mut Vec<(String, u16
             }
         }
         let a = finder.attrs();
-        if !sh.show_hidden && a & FILE_ATTRIBUTE_HIDDEN != 0 {
+        if !is_listed(a, sh.show_hidden, sh.show_protected) {
             continue;
         }
         let is_dir = a & FILE_ATTRIBUTE_DIRECTORY != 0;
@@ -637,6 +676,7 @@ pub fn search(
         category,
         recursive,
         show_hidden,
+        show_protected: show_protected(),
         computer,
         strict_root: !computer,
         scanned: Default::default(),
@@ -740,6 +780,7 @@ pub fn child_folders(path: &str, show_hidden: bool, cancel: &AtomicBool) -> Resu
     let Some(mut f) = Finder::open(path).map_err(FsError::win32)? else {
         return Ok(FolderListing { folders, truncated });
     };
+    let protected = show_protected();
     loop {
         match f.next() {
             Next::End => break,
@@ -750,10 +791,7 @@ pub fn child_folders(path: &str, show_hidden: bool, cancel: &AtomicBool) -> Resu
             return Err(FsError::Cancelled);
         }
         let a = f.attrs();
-        if f.is_dots() || a & FILE_ATTRIBUTE_DIRECTORY == 0 {
-            continue;
-        }
-        if !show_hidden && a & FILE_ATTRIBUTE_HIDDEN != 0 {
+        if f.is_dots() || a & FILE_ATTRIBUTE_DIRECTORY == 0 || !is_listed(a, show_hidden, protected) {
             continue;
         }
         if folders.len() >= TREE_MAX_CHILDREN {
@@ -763,7 +801,7 @@ pub fn child_folders(path: &str, show_hidden: bool, cancel: &AtomicBool) -> Resu
         let name = f.name();
         folders.push(ChildFolder { path: paths::join(path, &name), name, is_link: f.is_link() });
     }
-    folders.sort_by(|a, b| sorting::natural_cmp(&a.name, &b.name));
+    sorting::sort_by_name(&mut folders, |e| &e.name);
     Ok(FolderListing { folders, truncated })
 }
 
@@ -802,6 +840,7 @@ pub fn menu_folders(path: &str, show_hidden: bool, sort_col: usize, desc: bool, 
     let Some(mut f) = Finder::open(path).map_err(FsError::win32)? else {
         return Ok(MenuFolders { folders, truncated });
     };
+    let protected = show_protected();
     loop {
         match f.next() {
             Next::End => break,
@@ -812,10 +851,7 @@ pub fn menu_folders(path: &str, show_hidden: bool, sort_col: usize, desc: bool, 
             return Err(FsError::Cancelled);
         }
         let a = f.attrs();
-        if f.is_dots() || a & FILE_ATTRIBUTE_DIRECTORY == 0 {
-            continue;
-        }
-        if !show_hidden && a & FILE_ATTRIBUTE_HIDDEN != 0 {
+        if f.is_dots() || a & FILE_ATTRIBUTE_DIRECTORY == 0 || !is_listed(a, show_hidden, protected) {
             continue;
         }
         if folders.len() >= MENU_MAX_FOLDERS {
@@ -847,6 +883,8 @@ pub fn drives() -> Vec<(String, u32)> {
 
 pub const FOLDERID_PROFILE: GUID = GUID::from_u128(0x5E6C858F_0E22_4760_9AFE_EA3317B67173);
 pub const FOLDERID_DESKTOP: GUID = GUID::from_u128(0xB4BFCC3A_DB2C_424C_B029_7FE99A87C641);
+/// 「公用」桌面：裝好程式後常在這裡放捷徑，Windows 的桌面畫面是它和自己的桌面合起來的
+pub const FOLDERID_PUBLIC_DESKTOP: GUID = GUID::from_u128(0xC4AA340D_F20F_4863_AFEF_F87EF2E6BA25);
 pub const FOLDERID_DOCUMENTS: GUID = GUID::from_u128(0xFDD39AD0_238F_46AF_ADB4_6C85480369C7);
 pub const FOLDERID_DOWNLOADS: GUID = GUID::from_u128(0x374DE290_123F_4565_9164_39C4925E467B);
 pub const FOLDERID_PICTURES: GUID = GUID::from_u128(0x33E28130_4E1E_4676_835A_98395C3BC3BB);
@@ -1050,4 +1088,32 @@ pub fn reparse_in_tree(root: &str) -> Result<Option<String>, String> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_desktop_is_merged_into_own_desktop() {
+        let base = std::env::temp_dir().join(format!("stillfeather-merge-{}", std::process::id()));
+        let (own, public) = (base.join("own"), base.join("public"));
+        std::fs::create_dir_all(own.join("資料夾")).unwrap();
+        std::fs::create_dir_all(public.join("共用資料夾")).unwrap();
+        std::fs::write(own.join("a.txt"), "x").unwrap();
+        std::fs::write(public.join("b.lnk"), "x").unwrap();
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let _ = PUBLIC_DESKTOP.set((text(&own), text(&public)));
+
+        let cancel = AtomicBool::new(false);
+        let list = |dir: &std::path::Path| read_dir(&text(dir), false, 0, false, true, &cancel).ok().unwrap().entries;
+        let merged = list(&own);
+        let names: Vec<&str> = merged.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["共用資料夾", "資料夾", "a.txt", "b.lnk"]);
+        // 每一項記著自己所在的資料夾，完整路徑指向真正的檔案
+        assert!(merged.iter().all(|e| std::path::Path::new(&e.full_path()).exists()));
+        // 其他資料夾照舊
+        assert_eq!(list(&public).len(), 2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -732,6 +732,8 @@ pub mod glyph {
     pub const NOTE: char = '\u{E70B}';
     pub const DELETE: char = '\u{E74D}';
     pub const DUAL: char = '\u{E89F}';
+    /// 右側的預覽窗格（視窗右邊多一塊）
+    pub const PREVIEW_PANE: char = '\u{E90D}';
     pub const COPY_ACROSS: char = '\u{E8AB}';
     pub const HIDDEN: char = '\u{E890}';
     pub const SETTINGS: char = '\u{E713}';
@@ -773,6 +775,7 @@ pub mod glyph {
     /// 右鍵拖曳選單的「移動到這裡」
     pub const MOVE_TO: char = '\u{E8DE}';
     pub const SELECT_ALL: char = '\u{E8B3}';
+    pub const MENU_LIST: char = '\u{E9D5}';
     pub const UNDO: char = '\u{E7A7}';
     pub const PREVIEW: char = '\u{E8FF}';
     /// 地球：設定的介面語言
@@ -808,6 +811,8 @@ pub mod glyph {
     pub const NETWORK: char = '\u{E968}';
     /// 「本機」頁
     pub const THIS_PC: char = '\u{E977}';
+    /// 三個點（右鍵選單的「其他程式的項目」）
+    pub const MORE: char = '\u{E712}';
     /// 收合、展開側欄
     pub const SIDEBAR: char = '\u{E700}';
     pub const USB: char = '\u{E88E}';

@@ -191,7 +191,7 @@ impl App {
     }
 
     /// 改備註並存檔，接著更新畫面
-    fn notes_change(&mut self, change: impl FnOnce(&mut Notes) -> bool) -> Result<bool, String> {
+    pub(in crate::win) fn notes_change(&mut self, change: impl FnOnce(&mut Notes) -> bool) -> Result<bool, String> {
         let path = notes_path()?;
         let (notes, changed) = update_file(&path, change)?;
         self.note_store.mark = mark_of(&path);
@@ -262,6 +262,8 @@ impl App {
                 }
             }
         }
+        // 預覽窗格的「備註」
+        self.sync_inspector();
     }
 
     /// 右鍵「新增備註／編輯備註」：選了多個時寫同一則

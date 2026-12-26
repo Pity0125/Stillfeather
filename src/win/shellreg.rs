@@ -50,6 +50,17 @@ pub fn read_string(key: &str, name: &str) -> Option<String> {
     }
 }
 
+/// 讀取 DWORD 值；不存在或不是 DWORD 時回傳 None（只有主程式用到）。
+#[allow(dead_code)]
+pub fn read_dword(key: &str, name: &str) -> Option<u32> {
+    let k = w(key);
+    let n = w(name);
+    let mut data = 0u32;
+    let mut size = 4u32;
+    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, k.as_ptr(), name_ptr(&n), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut data as *mut u32).cast(), &mut size) };
+    (rc == 0).then_some(data)
+}
+
 fn create(key: &str) -> Result<HKEY, String> {
     let k = w(key);
     let mut h: HKEY = 0;

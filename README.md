@@ -35,7 +35,7 @@
   <tr><td align="center">08</td><td><a href="#preview"><b>Quick preview</b></a></td><td>Look without opening, even without Office</td></tr>
   <tr><td align="center">09</td><td><a href="#clipboard"><b>Drag, copy and clipboard</b></a></td><td>Right-drag to extract; paste as a file</td></tr>
   <tr><td align="center">10</td><td><a href="#files"><b>Create, rename, delete, undo</b></a></td><td>Batch rename, Recycle Bin, Ctrl+Z</td></tr>
-  <tr><td align="center">11</td><td><a href="#personalize"><b>Make it yours</b></a></td><td>Your logo, colors, sizes, keys and language</td></tr>
+  <tr><td align="center">11</td><td><a href="#personalize"><b>Make it yours</b></a></td><td>Your logo, colors, sizes, keys, language and moving PCs</td></tr>
   <tr><td align="center">12</td><td><a href="#performance"><b>Performance</b></a></td><td>How fast, how light</td></tr>
 </table>
 
@@ -112,12 +112,12 @@ Keep several tabs in one window, split it in two when you want to compare, and d
 
 | Do this | What happens |
 |---|---|
-| Ctrl+T, Ctrl+N, the **+** button, or double-click an empty part of the tab bar | New tab |
+| Ctrl+T, Ctrl+N, the **+** button, or double-click an empty part of the tab bar | New tab, showing the current folder; **Settings › On startup** can make it open This PC or your start folder instead |
 | Ctrl+W, middle-click a tab, or its **×** | Close tab |
 | Ctrl+Tab, Ctrl+PgUp / PgDn, or scroll the wheel on the tab bar | Switch tabs |
 | Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+T | Reopen the tab you just closed (up to 20, with its place, history and selection) |
-| Right-click a tab | New, duplicate, move left, move right, close |
+| Right-click a tab | New, duplicate, copy path, move left, move right, close |
 | Middle-click a folder (list, sidebar or path bar) | Open it in a background tab (hold Shift to switch to it) |
 | Select several items and press Enter | Files open in their default apps, each folder in its own tab (asks first above 15) |
 
@@ -175,6 +175,7 @@ User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive
 | Do this | What happens |
 |---|---|
 | Right-click empty space or any heading › **New section…** | Adds a heading on the same level as Favorites and Drives (up to 50, names up to 40 characters) |
+| Drag one pin onto the middle of another (it is outlined and shows “+ New section”) and let go | Name it, and both become a new section |
 | Right-click a heading › **Rename section…** | Renames it |
 | Right-click a heading › **Delete section (folders go back to Favorites)** | Removes the heading; its pins move back to Favorites and the folders stay put |
 | Drag a heading, or right-click › **Move up** / **Move down** | Reorders sections (Favorites and Drives too) |
@@ -225,6 +226,7 @@ A few letters take you to the folders you use, and the path bar takes commands a
 | Right-click Back or Forward | The folders you've been to (up to 15); click one to jump there |
 | Go back to a folder | Scroll position and selection come back too |
 | Click a part of the path, or the arrow after it | Go there, or list its subfolders (type to pick; ← → move to the neighboring level) |
+| Right-click a part of the path | Copy that level's path (right-click the blank area for the current folder) |
 | Ctrl+E, Alt+D, or click the last part | Type a path, with suggestions; Tab completes |
 
 ### What the path bar understands
@@ -387,6 +389,14 @@ Rest the pointer on a file and a preview appears beside it, without opening anyt
 
 Office documents are read for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, choose **Preview with a key** under **Settings › Preview** (only while the key is held), or turn them off. The preview key is Space by default; change it under **Settings › Keyboard shortcuts**.
 
+### Preview pane
+
+To keep the contents in view, press the **Preview pane** button at the top right, or **Alt+P**: the selected item's contents and details stay to the right of the list, like in File Explorer.
+
+- Drag its left edge to resize it; in dual-pane mode it follows the active pane
+- Several items show a count and total size; the This PC page shows drive capacity
+- Choose which details to show (size, date modified, dimensions, date taken, location, note and more) in **Settings › Preview**
+
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
 <a name="clipboard"></a>
@@ -480,7 +490,8 @@ Batch rename shows every name before and after as you type, flags duplicates and
 
 ### Right-click menu
 
-- Windows' items and ones added by other programs (7-Zip, Git, Send to…) sit in the same menu, with no "Show more options"
+- Windows' items and ones added by other programs (7-Zip, Git, Send to…) sit in the same menu by default, with no "Show more options"
+- **Want it shorter?** Settings › Right-click menu › "Use the compact right-click menu" shows only the items you check (common ones are pre-checked, and other programs' items can be checked too). "Show more options" at the bottom opens the full menu; Shift+right-click goes straight to it
 - **Open PowerShell window here** (PowerShell 7 if you have it)
 - Alt+Enter opens Properties; Shift+F10 opens the menu from the keyboard
 
@@ -528,6 +539,18 @@ An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Ro
 - **Settings › Keyboard shortcuts**: click a command and press the keys you want; clashes are pointed out, and you can turn keys off or reset them. The quick preview key is there too, and pressing Space twice assigns “Space ×2” to a command
 - F1 opens help (including What's new); three tips greet new users, and after an update you're told what changed
 - Custom-drawn buttons have names, so screen readers can read them
+
+### Moving to another PC, or over from File Explorer
+
+No need to set everything up again. It's all in Settings › Import & export:
+
+| Button | What it does |
+|---|---|
+| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes and your sidebar picture to one file |
+| Import settings… | Brings them back on another PC, matching Desktop, Documents, Downloads and so on to that PC; your previous settings are kept as `before-import.json` |
+| Copy File Explorer's pins | Adds the folders pinned in File Explorer to Favorites, skipping ones you have; File Explorer isn't changed |
+
+Windows integration options (taking over File Explorer and so on) aren't carried over; turn them on there.
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
@@ -675,6 +698,7 @@ Press `F1` to see your current keys (during a search, `F1` opens the syntax guid
 |---|---|
 | Hold Space | Enlarged preview, release to close (arrow keys change items while held) |
 | Tap Space | Enlarged preview that stays open; press again or Esc to close |
+| Alt+P | Show or hide the preview pane |
 | F12, Ctrl+, | Settings |
 | F1 | Help |
 

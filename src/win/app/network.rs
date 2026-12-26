@@ -4,6 +4,7 @@
 use super::*;
 use crate::win::network;
 use crate::win::shellmenu::{self, Cmd, Part, Pick};
+use crate::win::shellworker::Source;
 use feather_core::entry::Entry;
 
 /// 頁面開著時重讀的間隔（毫秒）：剛開時找得快，之後拉長。裝置是 Windows 陸續找到的
@@ -160,19 +161,12 @@ impl App {
         }
         let targets: Vec<String> = entries.iter().map(Entry::full_path).collect();
         // Windows 與裝置驅動的項目（搜尋電腦、裝置網頁、內容…）
-        let shell = shellmenu::ShellMenu::for_items(self.hwnd, &targets);
+        let shell = Some(Source::Items(targets));
         let parts = [Part::Ours(open), Part::Ours(organize), Part::Shell];
-        let picked = shellmenu::popup(self.hwnd, &parts, shell.as_ref(), true, crate::win::pane::NETWORK_HIDDEN_VERBS, Some(id::OPEN), pt);
+        let picked = shellmenu::popup(self.hwnd, &parts, shell, true, crate::win::pane::NETWORK_HIDDEN_VERBS, Some(id::OPEN), pt);
         match picked {
             None => {}
-            Some(Pick::Shell(cmd)) => {
-                if let Some(sm) = &shell {
-                    if let Err(e) = sm.invoke(self.hwnd, cmd, "", pt) {
-                        self.show_error(&e);
-                    }
-                    self.after_shell_command();
-                }
-            }
+            Some(Pick::Shell(menu, cmd)) => self.run_shell_command(&menu, cmd, Vec::new(), "", pt),
             Some(Pick::Ours(id::ADD_FAVORITE)) => self.add_favorites(unpinned),
             Some(Pick::Ours(id::REMOVE_FAVORITE)) => self.remove_favorites(&pinned),
             Some(Pick::Ours(cmd)) => unsafe {

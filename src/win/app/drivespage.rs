@@ -242,6 +242,13 @@ impl App {
         Some(FooterInfo { title: d.title, detail: parts.join(" · "), link: false })
     }
 
+    /// 「本機」頁選到的磁碟或裝置用哪個圖示（和側欄一樣）
+    pub(super) fn drive_mark(&self, side: Side) -> char {
+        let root = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).and_then(|t| t.drive_cursor.as_deref());
+        let drive = root.and_then(|root| self.drive_list().into_iter().find(|d| paths::same_path(&d.root, root)));
+        drive.map_or(theme::glyph::HARD_DRIVE, |d| d.place.style(0).0)
+    }
+
     /// 磁碟卡片送來的動作（見 drives::WM_APP_DRIVES）
     pub(super) fn drive_action(&mut self, wparam: WPARAM, lparam: LPARAM) {
         let side = Side::from_index(wparam & 0xF);

@@ -1,10 +1,9 @@
-Network, phones and startup folders:
-• New “Network” in the sidebar: computers and devices on your network, like File Explorer; open shared folders and map network drives
-• Phones connected with USB (choose “File transfer”) appear under Drives, so you can browse and copy their files
-• Settings › On startup: always open a set of folders (like Chrome's startup pages), or continue where you left off
-• Change the quick preview key in Settings › Shortcuts (Space by default); press Space twice quickly to go up a level (Alt+↑ still works)
-• Hide the filters and buttons above the file list with the small arrow under them
-• This PC in the sidebar has an arrow that tucks away the drives and phones under it
-• Settings › Browsing: choose where the second pane opens, or hide the free space under sidebar drives
-• Without an archive program, archives get their own icon instead of looking like folders
-• Fixed sorting and view changes made in another app's file dialog (LINE, for example) being lost the next time, and drive free space covering the icon and name in a narrow sidebar
+Preview pane, a shorter right-click menu and settings export:
+• Preview pane: the contents and details of the selected item on the right of the list (the button at the top right or Alt+P)
+• A shorter right-click menu: turn it on in Settings › Right-click menu to see only the items you tick
+• The right-click menu opens instantly, and items added by other apps no longer make the window stop responding
+• Export and import your settings when moving to another PC (Settings › Import & export), and bring over File Explorer's pinned folders
+• Drag a pin onto the middle of another pin in the sidebar to put both in a new section
+• Settings › On startup: new tabs can always open This PC or your start folder
+• Sorting by name now matches File Explorer, and protected system files stay hidden even with Hidden items on
+• Fixed Properties opening only the first of several selected items, the right-click menu being too tall on Windows 10, and tearing while dragging dividers

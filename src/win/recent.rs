@@ -54,6 +54,12 @@ unsafe fn vtbl<T>(obj: *mut c_void) -> &'static T {
 /// 捷徑（.lnk）指向資料夾時回傳那個資料夾：在原分頁打開它，不交給 Windows 另開視窗。
 /// 指向檔案、「本機」之類沒有路徑的位置、或指向的資料夾不在時回傳 None（照一般捷徑開啟）
 pub fn folder_target(lnk: &str) -> Option<String> {
+    shortcut_target(lnk).filter(|(_, folder)| *folder).map(|(target, _)| target)
+}
+
+/// 捷徑（.lnk）指向的完整路徑，以及它是不是資料夾。不是捷徑、讀不到，或指向「本機」之類沒有路徑的
+/// 位置時回傳 None
+pub fn shortcut_target(lnk: &str) -> Option<(String, bool)> {
     if paths::extension_lower(paths::file_name(lnk)) != "lnk" {
         return None;
     }
@@ -80,7 +86,7 @@ pub fn folder_target(lnk: &str) -> Option<String> {
         let (target, attributes) = target.filter(|(t, _)| paths::is_fully_qualified(t))?;
         // 網路上的目標不在這裡檢查（離線時要等 SMB 逾時、視窗凍住）：照捷徑裡記的屬性，讀取交給背景
         let folder = if fs::on_local_drive(&target) { fs::is_dir(&target) } else { attributes & FILE_ATTRIBUTE_DIRECTORY != 0 };
-        folder.then_some(target)
+        Some((target, folder))
     }
 }
 

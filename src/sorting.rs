@@ -1,10 +1,78 @@
-//! 清單排序：資料夾和檔案分開排，名稱採與檔案總管相近的自然排序（file2 < file10）。
+//! 清單排序：資料夾和檔案分開排，名稱照檔案總管的順序（file2 < file10）。
+//!
+//! 名稱比較用 [`NameKey`]：Windows 上啟動時設成系統的地區排序（`win::collate`，簡中依拼音、繁中依筆畫、
+//! 重音字母和原字母排在一起，和檔案總管相同）。沒有設定時（其他平台、單元測試）退回 [`natural_cmp`]。
 //!
 //! 和檔案總管相同：遞增時資料夾在前面，遞減時資料夾在後面（例如依修改日期遞減，最新的檔案排在最上面）。
 //! 「資料夾一律排在最前面」（`folders_on_top`，在排序選單）開著時，不論方向資料夾都在前面。
 
 use crate::entry::Entry;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::sync::OnceLock;
+
+/// 名稱的排序鍵：位元組直接比大小就是要的順序
+pub type NameKey = fn(&str) -> Vec<u8>;
+
+static NAME_KEY: OnceLock<NameKey> = OnceLock::new();
+
+/// 指定名稱的排序鍵（程式啟動時、還沒排任何清單之前呼叫一次）
+pub fn set_name_key(key: NameKey) {
+    let _ = NAME_KEY.set(key);
+}
+
+fn name_key() -> Option<NameKey> {
+    NAME_KEY.get().copied()
+}
+
+/// 兩段文字照名稱的順序比較；鍵用到才算，算過記在 `ka`、`kb`
+fn cmp_text(key: Option<NameKey>, a: &str, ka: &OnceCell<Vec<u8>>, b: &str, kb: &OnceCell<Vec<u8>>) -> Ordering {
+    match key {
+        // 鍵相同（只差大小寫）時逐字比較，順序固定
+        Some(f) => ka.get_or_init(|| f(a)).cmp(kb.get_or_init(|| f(b))).then_with(|| a.cmp(b)),
+        None => natural_cmp(a, b),
+    }
+}
+
+/// 名稱比較（少量比較時用；整批排序用 [`sort_by_name`]）
+pub fn name_cmp(a: &str, b: &str) -> Ordering {
+    cmp_text(name_key(), a, &OnceCell::new(), b, &OnceCell::new())
+}
+
+/// 依名稱排序任意清單（側欄的子資料夾、網路上的電腦…），每個名稱的鍵只算一次
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    sort_by_name_with(name_key(), items, name)
+}
+
+fn sort_by_name_with<T>(key: Option<NameKey>, items: &mut [T], name: impl Fn(&T) -> &str) {
+    let order = {
+        let cached: Vec<(&str, OnceCell<Vec<u8>>)> = items.iter().map(|i| (name(i), OnceCell::new())).collect();
+        sorted_order(cached.len(), |i, j| cmp_text(key, cached[i].0, &cached[i].1, cached[j].0, &cached[j].1))
+    };
+    apply_order(items, &order);
+}
+
+/// 排好後的索引順序（穩定排序）
+fn sorted_order(n: usize, mut compare: impl FnMut(usize, usize) -> Ordering) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| compare(i, j));
+    order
+}
+
+/// 照 `order`（新位置 → 原索引）原地重排
+fn apply_order<T>(items: &mut [T], order: &[usize]) {
+    let mut to = vec![0usize; order.len()];
+    for (new, &old) in order.iter().enumerate() {
+        to[old] = new;
+    }
+    for i in 0..items.len() {
+        while to[i] != i {
+            let j = to[i];
+            items.swap(i, j);
+            to.swap(i, j);
+        }
+    }
+}
 
 pub const COL_NAME: usize = 0;
 pub const COL_SIZE: usize = 1;
@@ -117,44 +185,84 @@ fn raw_extension(e: &Entry) -> &str {
     }
 }
 
-pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on_top: bool) -> Ordering {
-    if a.is_dir != b.is_dir {
-        let folders_first = if a.is_dir { Ordering::Less } else { Ordering::Greater };
+/// 排序中的一個項目：名稱（和所在位置或備註欄）的排序鍵用到才算、只算一次
+struct Item<'a> {
+    e: &'a Entry,
+    /// 搜尋相關性分數（只有 [`COL_RELEVANCE`] 用）
+    score: u32,
+    name: OnceCell<Vec<u8>>,
+    /// 目前排序欄位的第二段文字（所在位置、備註）的鍵
+    extra: OnceCell<Vec<u8>>,
+}
+
+impl<'a> Item<'a> {
+    fn new(e: &'a Entry, score: u32) -> Self {
+        Item { e, score, name: OnceCell::new(), extra: OnceCell::new() }
+    }
+
+    fn cmp_name(&self, other: &Item, key: Option<NameKey>) -> Ordering {
+        cmp_text(key, &self.e.name, &self.name, &other.e.name, &other.name)
+    }
+}
+
+fn compare_items(a: &Item, b: &Item, column: usize, descending: bool, folders_on_top: bool, key: Option<NameKey>) -> Ordering {
+    let (x, y) = (a.e, b.e);
+    if x.is_dir != y.is_dir {
+        let folders_first = if x.is_dir { Ordering::Less } else { Ordering::Greater };
         return if descending && !folders_on_top { folders_first.reverse() } else { folders_first };
     }
     if column == COL_NOTE {
-        match (&a.note, &b.note) {
+        match (&x.note, &y.note) {
             (Some(_), None) => return Ordering::Less,
             (None, Some(_)) => return Ordering::Greater,
-            (None, None) => return natural_cmp(&a.name, &b.name),
+            (None, None) => return a.cmp_name(b, key),
             _ => {}
         }
     }
     if is_media_col(column) {
-        match (media_key(a, column), media_key(b, column)) {
+        match (media_key(x, column), media_key(y, column)) {
             (Some(_), None) => return Ordering::Less,
             (None, Some(_)) => return Ordering::Greater,
             // 都沒有資料：依名稱遞增（不跟著方向）
-            (None, None) => return natural_cmp(&a.name, &b.name),
+            (None, None) => return a.cmp_name(b, key),
             _ => {}
         }
     }
     let primary = match column {
-        COL_SIZE => a.size().cmp(&b.size()),
-        COL_TAKEN | COL_DIMENSIONS | COL_DURATION => media_key(a, column).cmp(&media_key(b, column)),
+        COL_SIZE => x.size().cmp(&y.size()),
+        COL_TAKEN | COL_DIMENSIONS | COL_DURATION => media_key(x, column).cmp(&media_key(y, column)),
         // 不分大小寫比較副檔名，不為每次比較建立小寫字串
-        COL_TYPE => cmp_ignore_case(raw_extension(a), raw_extension(b)),
-        COL_MODIFIED => a.modified.cmp(&b.modified),
-        COL_LOCATION => natural_cmp(&a.dir, &b.dir),
-        COL_NOTE => natural_cmp(a.note.as_deref().unwrap_or(""), b.note.as_deref().unwrap_or("")),
+        COL_TYPE => cmp_ignore_case(raw_extension(x), raw_extension(y)),
+        COL_MODIFIED => x.modified.cmp(&y.modified),
+        COL_LOCATION => cmp_text(key, &x.dir, &a.extra, &y.dir, &b.extra),
+        COL_NOTE => cmp_text(key, x.note.as_deref().unwrap_or(""), &a.extra, y.note.as_deref().unwrap_or(""), &b.extra),
         _ => Ordering::Equal,
     };
-    let ord = primary.then_with(|| natural_cmp(&a.name, &b.name));
+    let ord = primary.then_with(|| a.cmp_name(b, key));
     if descending {
         ord.reverse()
     } else {
         ord
     }
+}
+
+fn compare_scored_items(a: &Item, b: &Item, column: usize, descending: bool, folders_on_top: bool, key: Option<NameKey>) -> Ordering {
+    if column != COL_RELEVANCE {
+        return compare_items(a, b, column, descending, folders_on_top, key);
+    }
+    let (x, y) = (a.e, b.e);
+    if folders_on_top && x.is_dir != y.is_dir {
+        return if x.is_dir { Ordering::Less } else { Ordering::Greater };
+    }
+    a.score
+        .cmp(&b.score)
+        .then_with(|| y.modified.cmp(&x.modified))
+        .then_with(|| a.cmp_name(b, key))
+        .then_with(|| cmp_text(key, &x.dir, &a.extra, &y.dir, &b.extra))
+}
+
+pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on_top: bool) -> Ordering {
+    compare_items(&Item::new(a, 0), &Item::new(b, 0), column, descending, folders_on_top, name_key())
 }
 
 /// 欄位在 `folder-views.json` 裡的名稱（相關性只用在搜尋結果，不記）
@@ -185,63 +293,90 @@ pub fn default_desc(column: usize) -> bool {
 }
 
 pub fn sort_entries(entries: &mut [Entry], column: usize, descending: bool, folders_on_top: bool) {
-    entries.sort_by(|a, b| compare(a, b, column, descending, folders_on_top));
+    sort_entries_with(name_key(), entries, column, descending, folders_on_top);
+}
+
+fn sort_entries_with(key: Option<NameKey>, entries: &mut [Entry], column: usize, descending: bool, folders_on_top: bool) {
+    let order = {
+        let items: Vec<Item> = entries.iter().map(|e| Item::new(e, 0)).collect();
+        sorted_order(items.len(), |i, j| compare_items(&items[i], &items[j], column, descending, folders_on_top, key))
+    };
+    apply_order(entries, &order);
 }
 
 /// 帶相關性分數比較（搜尋結果）。相關性：分數小的在前（等級、路徑深度），同分時新的在前，再比名稱；
 /// 不分資料夾與檔案（同檔案總管），「資料夾一律排在最前面」開著時才把資料夾放前面。其他欄位同 [`compare`]。
 pub fn compare_scored(a: (&Entry, u32), b: (&Entry, u32), column: usize, descending: bool, folders_on_top: bool) -> Ordering {
-    if column != COL_RELEVANCE {
-        return compare(a.0, b.0, column, descending, folders_on_top);
-    }
-    if folders_on_top && a.0.is_dir != b.0.is_dir {
-        return if a.0.is_dir { Ordering::Less } else { Ordering::Greater };
-    }
-    a.1.cmp(&b.1).then_with(|| b.0.modified.cmp(&a.0.modified)).then_with(|| natural_cmp(&a.0.name, &b.0.name)).then_with(|| natural_cmp(&a.0.dir, &b.0.dir))
+    compare_scored_items(&Item::new(a.0, a.1), &Item::new(b.0, b.1), column, descending, folders_on_top, name_key())
 }
 
 /// 排序項目與和它對齊的分數（搜尋結果）。`scores` 和 `entries` 不一樣長時（沒有分數）只排項目。
 pub fn sort_scored(entries: &mut Vec<Entry>, scores: &mut Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
-    if scores.len() != entries.len() {
-        scores.clear();
-        sort_entries(entries, if column == COL_RELEVANCE { COL_NAME } else { column }, descending, folders_on_top);
-        return;
-    }
-    let mut pairs: Vec<(Entry, u32)> = entries.drain(..).zip(scores.drain(..)).collect();
-    pairs.sort_by(|a, b| compare_scored((&a.0, a.1), (&b.0, b.1), column, descending, folders_on_top));
-    for (e, s) in pairs {
-        entries.push(e);
-        scores.push(s);
-    }
+    sort_scored_with(name_key(), entries, scores, column, descending, folders_on_top);
 }
 
-/// 把一批新的搜尋結果併進已經排好的結果（同一個順序），不必整個重排：先排好這一批，再一次合併。
+fn sort_scored_with(key: Option<NameKey>, entries: &mut [Entry], scores: &mut Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
+    if scores.len() != entries.len() {
+        scores.clear();
+        sort_entries_with(key, entries, if column == COL_RELEVANCE { COL_NAME } else { column }, descending, folders_on_top);
+        return;
+    }
+    let order = {
+        let items: Vec<Item> = entries.iter().zip(scores.iter()).map(|(e, &s)| Item::new(e, s)).collect();
+        sorted_order(items.len(), |i, j| compare_scored_items(&items[i], &items[j], column, descending, folders_on_top, key))
+    };
+    apply_order(entries, &order);
+    apply_order(scores, &order);
+}
+
+/// 把一批新的搜尋結果併進已經排好的結果（同一個順序），不必整個重排：先排好這一批，再用二分搜尋找
+/// 每一個要插在哪裡（原本的項目只有比到的那幾個需要算排序鍵）。
 pub fn merge_scored(entries: &mut Vec<Entry>, scores: &mut Vec<u32>, batch: Vec<Entry>, batch_scores: Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
+    merge_scored_with(name_key(), entries, scores, batch, batch_scores, column, descending, folders_on_top);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_scored_with(key: Option<NameKey>, entries: &mut Vec<Entry>, scores: &mut Vec<u32>, mut batch: Vec<Entry>, mut batch_scores: Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
     if batch.is_empty() {
         return;
     }
     if scores.len() != entries.len() || batch_scores.len() != batch.len() {
         entries.extend(batch);
         scores.clear();
-        sort_scored(entries, scores, column, descending, folders_on_top);
+        sort_scored_with(key, entries, scores, column, descending, folders_on_top);
         return;
     }
-    let mut new: Vec<(Entry, u32)> = batch.into_iter().zip(batch_scores).collect();
-    new.sort_by(|a, b| compare_scored((&a.0, a.1), (&b.0, b.1), column, descending, folders_on_top));
+    sort_scored_with(key, &mut batch, &mut batch_scores, column, descending, folders_on_top);
+    // 每個新項目插在第幾個原本的項目前面（新的已經排好，位置只會往後）
+    let at: Vec<usize> = {
+        let old: Vec<Item> = entries.iter().zip(scores.iter()).map(|(e, &s)| Item::new(e, s)).collect();
+        let mut from = 0;
+        batch
+            .iter()
+            .zip(&batch_scores)
+            .map(|(e, &s)| {
+                let new = Item::new(e, s);
+                // 同分時原本的在前：已經看到的項目不會被新的擠下去
+                from += old[from..].partition_point(|o| compare_scored_items(o, &new, column, descending, folders_on_top, key) != Ordering::Greater);
+                from
+            })
+            .collect()
+    };
     let old: Vec<(Entry, u32)> = entries.drain(..).zip(scores.drain(..)).collect();
-    entries.reserve(old.len() + new.len());
-    scores.reserve(old.len() + new.len());
-    let mut a = old.into_iter().peekable();
-    let mut b = new.into_iter().peekable();
-    loop {
-        // 同分時原本的在前：已經看到的項目不會被新的擠下去
-        let take_old = match (a.peek(), b.peek()) {
-            (Some(x), Some(y)) => compare_scored((&x.0, x.1), (&y.0, y.1), column, descending, folders_on_top) != Ordering::Greater,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => break,
-        };
-        let (e, s) = if take_old { a.next() } else { b.next() }.expect("peeked");
+    entries.reserve(old.len() + batch.len());
+    scores.reserve(old.len() + batch.len());
+    let mut old = old.into_iter();
+    let mut taken = 0;
+    for ((e, s), pos) in batch.into_iter().zip(batch_scores).zip(at) {
+        for (e, s) in old.by_ref().take(pos - taken) {
+            entries.push(e);
+            scores.push(s);
+        }
+        taken = pos;
+        entries.push(e);
+        scores.push(s);
+    }
+    for (e, s) in old {
         entries.push(e);
         scores.push(s);
     }
@@ -406,6 +541,79 @@ mod tests {
             for b in &words {
                 assert_eq!(natural_cmp(a, b), reference(a, b), "{a:?} vs {b:?}");
             }
+        }
+    }
+
+    /// 測試用的排序鍵：模擬系統的拼音排序（阿 a、波 b、中 z），英文不分大小寫
+    fn pinyin(s: &str) -> Vec<u8> {
+        s.chars()
+            .flat_map(|c| match c {
+                '阿' => "a1".to_string(),
+                '波' => "b1".to_string(),
+                '中' => "z1".to_string(),
+                c => c.to_lowercase().collect(),
+            }
+            .into_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn names_follow_the_system_key_when_set() {
+        let key = Some(pinyin as NameKey);
+        // 逐字碼位是「中 < 阿」，系統排序是「阿 < 波 < 中」
+        assert_eq!(natural_cmp("中", "阿"), Ordering::Less);
+        let mut v = vec![sample("中.txt", false, 1, 1), sample("波.txt", false, 1, 1), sample("阿.txt", false, 1, 1), sample("Cat.txt", false, 1, 1), sample("中", true, 0, 1), sample("阿", true, 0, 1)];
+        sort_entries_with(key, &mut v, COL_NAME, false, true);
+        assert_eq!(names(&v), ["阿", "中", "阿.txt", "波.txt", "Cat.txt", "中.txt"]);
+        sort_entries_with(key, &mut v, COL_NAME, true, true);
+        assert_eq!(names(&v), ["中", "阿", "中.txt", "Cat.txt", "波.txt", "阿.txt"]);
+        // 其他欄位同值時也用同一套名稱順序
+        sort_entries_with(key, &mut v, COL_SIZE, false, true);
+        assert_eq!(names(&v), ["阿", "中", "阿.txt", "波.txt", "Cat.txt", "中.txt"]);
+        // 備註欄照系統順序，沒有備註的排最後
+        v[2].note = Some("中".into());
+        v[3].note = Some("阿".into());
+        sort_entries_with(key, &mut v, COL_NOTE, false, true);
+        assert_eq!(names(&v)[2..4], ["波.txt", "阿.txt"]);
+        // 任意清單
+        let mut list = vec!["中", "b10", "阿", "B2"];
+        sort_by_name_with(key, &mut list, |s| s);
+        assert_eq!(list, ["阿", "b10", "B2", "中"]);
+        sort_by_name_with(None, &mut list, |s| s);
+        assert_eq!(list, ["B2", "b10", "中", "阿"]);
+    }
+
+    #[test]
+    fn merging_with_the_system_key_matches_a_full_sort() {
+        let key = Some(pinyin as NameKey);
+        let words = ["阿", "波", "中", "a", "B", "c"];
+        let mut state = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for column in [COL_NAME, COL_SIZE, COL_RELEVANCE, COL_LOCATION] {
+            let (mut entries, mut scores) = (Vec::new(), Vec::new());
+            let mut all: Vec<(Entry, u32)> = Vec::new();
+            for batch in 0..12 {
+                let n = (next() % 30) as usize;
+                let items: Vec<Entry> = (0..n)
+                    .map(|i| {
+                        let mut e = sample(&format!("{}{batch}_{i}", words[(next() % 6) as usize]), next() % 4 == 0, next() % 5, next() % 3);
+                        e.dir = words[(next() % 6) as usize].into();
+                        e
+                    })
+                    .collect();
+                let s: Vec<u32> = (0..n).map(|_| (next() % 3) as u32).collect();
+                all.extend(items.iter().cloned().zip(s.iter().copied()));
+                merge_scored_with(key, &mut entries, &mut scores, items, s, column, false, false);
+            }
+            let (mut full, mut full_scores): (Vec<Entry>, Vec<u32>) = all.into_iter().unzip();
+            sort_scored_with(key, &mut full, &mut full_scores, column, false, false);
+            assert_eq!(names(&entries), names(&full), "column {column}");
+            assert_eq!(scores, full_scores, "column {column}");
         }
     }
 

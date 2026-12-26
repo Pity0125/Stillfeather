@@ -28,6 +28,14 @@ fn find_group(groups: &[&str], name: &str) -> Option<usize> {
     groups.iter().position(|g| *g == name).or_else(|| groups.iter().position(|g| g.to_lowercase() == name.to_lowercase()))
 }
 
+/// 新標籤預設的名稱：`base`，已經有了就在後面加 2、3…
+pub fn free_name(base: &str, groups: &[&str]) -> String {
+    (1..)
+        .map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") })
+        .find(|name| find_group(groups, name).is_none())
+        .unwrap_or_else(|| base.to_string())
+}
+
 /// 側欄由上到下的大標籤：照 `order`，沒列到的補上——常用位置放最前面，自訂標籤放在磁碟前面，磁碟放最後。
 pub fn sections(order: &[String], groups: &[&str]) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::new();
@@ -203,6 +211,13 @@ pub fn split_drive_letter(name: &str) -> (&str, &str) {
 mod tests {
     use super::*;
     use Section::*;
+
+    #[test]
+    fn default_section_names_do_not_repeat() {
+        assert_eq!(free_name("新標籤", &[]), "新標籤");
+        assert_eq!(free_name("New section", &["new section"]), "New section 2");
+        assert_eq!(free_name("新標籤", &["新標籤", "新標籤 2"]), "新標籤 3");
+    }
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

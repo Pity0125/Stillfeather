@@ -220,7 +220,7 @@ impl App {
         let pill = RECT::new(cx - side / 2, cy - side / 2, side, side);
         let (sv, hv) = self.tree_fx.observe(item, selected, hot, anim::now(), anim::dur(anim::ROW_MS), anim::dur(anim::HOVER_MS));
         let fill = anim::mix(anim::mix(p.sidebar, p.sidebar_hover, hv), p.sidebar_selected, sv);
-        if drop_target {
+        if drop_target || self.pin_merging(item) {
             theme::round_rect(hdc, &pill, self.s(14), Some(theme::blend(p.accent, p.sidebar, 0.16)), Some(p.accent));
         } else if fill != p.sidebar {
             let border = (!p.dark && sv > 0.0).then(|| theme::blend(p.sidebar_ink, fill, 0.08 * sv));

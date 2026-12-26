@@ -90,6 +90,8 @@ pub enum Cmd {
     ToggleToolbar,
     /// 快速預覽：按住看、放開關閉，輕點留著（懸停預覽時放大懸停的項目）
     Preview,
+    /// 顯示或隱藏右側的預覽窗格（和檔案總管一樣是 Alt+P）
+    PreviewPane,
     /// 舊的切換雙欄快速鍵（Ctrl+Shift+D）：什麼都不做，只提示改成 Ctrl+\。保留一兩個版本後拿掉
     OldDualShortcut,
     /// 切換檢視（1 超大圖示…8 內容）
@@ -124,7 +126,7 @@ pub enum Cmd {
 impl Cmd {
     /// 只有主視窗有的功能（分頁、雙欄、設定）：選擇器（其他程式的開檔視窗）裡按了什麼都不做
     pub fn main_window_only(self) -> bool {
-        matches!(self, NewTab | CloseTab | NextTab | PrevTab | GoToTab(_) | MoveTabLeft | MoveTabRight | ReopenTab | ToggleDual | OldDualShortcut | ToggleToolbar | Settings)
+        matches!(self, NewTab | CloseTab | NextTab | PrevTab | GoToTab(_) | MoveTabLeft | MoveTabRight | ReopenTab | ToggleDual | OldDualShortcut | ToggleToolbar | PreviewPane | Settings)
     }
 
     /// 可以自訂的命令（舊快速鍵的提示不算）
@@ -149,6 +151,7 @@ impl Cmd {
         ToggleSidebar,
         ToggleToolbar,
         Preview,
+        PreviewPane,
         View(1),
         View(2),
         View(3),
@@ -215,6 +218,7 @@ impl Cmd {
             ToggleSidebar => "toggle-sidebar",
             ToggleToolbar => "toggle-toolbar",
             Preview => "quick-preview",
+            PreviewPane => "preview-pane",
             OldDualShortcut => "old-dual-pane-shortcut",
             View(n) => return format!("view-{n}"),
             Settings => "settings",
@@ -320,6 +324,7 @@ pub const BINDINGS: &[Binding] = &[
     b(digit(8), true, true, false, Global, View(8)),
     b(letter(b'B'), true, false, false, Global, ToggleSidebar),
     b(SPACE, false, false, false, List, Preview),
+    b(letter(b'P'), false, false, true, Global, PreviewPane),
     b(letter(b'E'), true, false, false, Global, EditPath),
     quiet(letter(b'L'), true, false, false, Global, OldPathShortcut),
     b(letter(b'D'), false, false, true, Global, EditPath),
@@ -569,6 +574,7 @@ fn group(cmd: Cmd) -> u8 {
         Preview => 27,
         Up => 28,
         ToggleToolbar => 29,
+        PreviewPane => 30,
     }
 }
 
@@ -585,7 +591,7 @@ pub enum Section {
 fn section_of(group: u8) -> Section {
     match group {
         1..=7 => Section::Tabs,
-        8 | 26 | 27 | 29 => Section::View,
+        8 | 26 | 27 | 29 | 30 => Section::View,
         9..=13 | 28 => Section::Navigate,
         14..=23 => Section::Files,
         _ => Section::Other,
@@ -634,6 +640,7 @@ fn group_text(group: u8) -> &'static str {
         27 => tr!("快速預覽（按住看、輕點留著）", "Quick preview (hold or tap)"),
         28 => tr!("上一層", "Up one level"),
         29 => tr!("收合或展開上方功能列", "Collapse or expand the toolbar"),
+        30 => tr!("顯示或隱藏預覽窗格", "Show or hide the preview pane"),
         _ => tr!("說明（這一頁）", "Help (this page)"),
     }
 }

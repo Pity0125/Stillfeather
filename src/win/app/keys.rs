@@ -306,6 +306,7 @@ impl App {
             }
             Cmd::ReopenTab => self.reopen_closed_tab(),
             Cmd::ToggleDual => self.toggle_dual(),
+            Cmd::PreviewPane => self.toggle_preview_pane(),
             Cmd::ToggleToolbar => self.toggle_toolbar(),
             // 按住和輕點在 handle_key 分辨
             Cmd::Preview => {}
@@ -398,6 +399,11 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
                 }
                 return true;
             }
+        }
+        // 滑鼠在右側的預覽窗格上：捲動窗格裡的內容
+        if a.inspector.contains(msg.pt) && unsafe { WindowFromPoint(msg.pt) } == a.inspector.hwnd {
+            a.inspector.wheel(((msg.wParam >> 16) & 0xFFFF) as u16 as i16 as i32, horizontal);
+            return true;
         }
         if horizontal {
             a.reset_hover();

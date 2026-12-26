@@ -7,6 +7,7 @@ use super::app::{default_sort, id, write_folder_views, write_settings, App};
 use super::controls::{self, Kind, Surface};
 use super::dialog::{self, Icon};
 use super::menu::{self, Item, Mark};
+use super::popup::Entry;
 use super::sys::*;
 use super::theme::glyph;
 use feather_core::folderviews;
@@ -85,6 +86,42 @@ impl App {
     /// 目前分頁的排序欄位與方向
     fn current_sort(&self) -> (usize, bool) {
         self.active_tab().map(|t| (t.sort_col, t.desc)).unwrap_or((0, false))
+    }
+
+    /// 精簡右鍵選單空白處的「檢視」「排序方式」子選單（`view`、`sort`：使用者要不要顯示）
+    pub(super) fn compact_submenus(&self, view: bool, sort: bool) -> Box<dyn Fn() -> Vec<Entry>> {
+        let current = self.view[self.active_side().index()];
+        let (col, desc) = self.current_sort();
+        let (hidden, extensions) = (self.show_hidden, self.settings.show_extensions);
+        let labels: Vec<String> = view::ALL.iter().map(|m| self.keymap.with_hint(m.label(), feather_core::keymap::Cmd::View(m.digit()), "\t")).collect();
+        Box::new(move || {
+            let mut out = Vec::new();
+            if view {
+                let mut items: Vec<Item> = view::ALL
+                    .iter()
+                    .zip(labels.iter())
+                    .enumerate()
+                    .map(|(i, (m, label))| Item::radio(id::VIEW_FIRST + i as u16, label, *m == current).with_glyph(view_glyph(*m)))
+                    .collect();
+                items.push(Item::Separator);
+                items.push(Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions"), extensions));
+                items.push(Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), hidden));
+                out.push(menu::submenu(tr!("檢視", "View"), glyph::VIEW_MEDIUM, &items));
+            }
+            if sort {
+                let items = [
+                    Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME),
+                    Item::radio(id::SORT_DATE, tr!("修改日期", "Date modified"), col == sorting::COL_MODIFIED),
+                    Item::radio(id::SORT_SIZE, tr!("大小", "Size"), col == sorting::COL_SIZE),
+                    Item::radio(id::SORT_TYPE, tr!("類型", "Type"), col == sorting::COL_TYPE),
+                    Item::Separator,
+                    Item::radio(id::SORT_ASC, tr!("遞增", "Ascending"), !desc),
+                    Item::radio(id::SORT_DESC, tr!("遞減", "Descending"), desc),
+                ];
+                out.push(menu::submenu(tr!("排序方式", "Sort by"), glyph::SORT, &items));
+            }
+            out
+        })
     }
 
     pub(super) fn sort_menu(&mut self) {
@@ -232,8 +269,10 @@ impl App {
             Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), self.show_hidden),
         ];
         // 選擇器視窗的大小欄不寫資料夾大小
+        let pane_label = self.keymap.with_hint(tr!("預覽窗格", "Preview pane"), feather_core::keymap::Cmd::PreviewPane, "\t");
         if !self.picker_mode() {
             show.push(Item::check(id::SHOW_FOLDER_SIZES, tr!("資料夾大小", "Folder sizes"), self.settings.show_folder_sizes));
+            show.push(Item::check(id::PREVIEW_PANE, &pane_label, self.settings.preview_pane));
         }
         show.push(Item::Separator);
         show.push(Item::check(id::SHOW_MEDIA_ICONS, tr!("相片資料夾用大圖示", "Large icons for photo folders"), self.settings.media_folder_icons));
@@ -257,6 +296,7 @@ impl App {
             id::SHOW_EXTENSIONS => self.toggle_extensions(),
             id::HIDDEN => self.toggle_hidden(),
             id::SHOW_FOLDER_SIZES => self.change_setting(|s| s.show_folder_sizes = !s.show_folder_sizes),
+            id::PREVIEW_PANE => self.toggle_preview_pane(),
             id::SHOW_MEDIA_ICONS => self.toggle_media_icons(),
             c if (id::TEXT_SIZE_FIRST..id::TEXT_SIZE_FIRST + TEXT_SIZES.len() as u16).contains(&c) => self.set_text_size(TEXT_SIZES[(c - id::TEXT_SIZE_FIRST) as usize]),
             id::VIEW_APPLY_ALL => self.apply_view_to_all(),

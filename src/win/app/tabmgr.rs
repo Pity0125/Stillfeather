@@ -94,8 +94,19 @@ impl App {
     }
 
     pub(super) fn new_tab_active(&mut self) {
-        let path = self.active_tab().map(|t| t.display_path()).filter(|p| !p.is_empty()).unwrap_or_else(|| self.start_folder());
-        self.new_tab(self.active_side(), &path);
+        let side = self.active_side();
+        let path = self.new_tab_path(side);
+        self.new_tab(side, &path);
+    }
+
+    /// 「+」、Ctrl+T 開的新分頁要開哪裡（設定 › 起始畫面）
+    fn new_tab_path(&self, side: Side) -> String {
+        match self.settings.new_tab {
+            // 選取視窗沒有分頁（新分頁就是原地重開），也沒有「本機」頁
+            NewTab::ThisPc if !self.picker_mode() => paths::DRIVES_PAGE.into(),
+            NewTab::Start if !self.picker_mode() => self.start_folder(),
+            _ => self.ws.current(side).and_then(|id| self.tabs.get(&id)).map(|t| t.display_path()).filter(|p| !p.is_empty()).unwrap_or_else(|| self.start_folder()),
+        }
     }
 
     pub(in crate::win) fn close_tab(&mut self, side: Side, index: usize) {
@@ -308,13 +319,7 @@ impl App {
             tabs::Action::Close => self.close_tab(side, index),
             tabs::Action::New => {
                 self.activate(side);
-                let path = self
-                    .ws
-                    .current(side)
-                    .and_then(|id| self.tabs.get(&id))
-                    .map(|t| t.display_path())
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or_else(|| self.start_folder());
+                let path = self.new_tab_path(side);
                 self.new_tab(side, &path);
             }
             tabs::Action::Menu => {
@@ -358,9 +363,14 @@ impl App {
         if valid {
             self.select_tab(side, index);
         }
+        // 這個分頁顯示的資料夾（「本機」「最近使用的檔案」「資源回收筒」沒有）
+        let folder = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).filter(|t| !t.recent && t.recycle.is_none()).map(|t| t.display_path()).filter(|p| has_folder_path(p));
         let mut items: Vec<(u16, &str, bool)> = vec![(id::TAB_NEW, tr!("新增分頁\tCtrl+T", "New tab\tCtrl+T"), true)];
         if valid {
             items.push((id::TAB_DUPLICATE, tr!("複製分頁", "Duplicate tab"), true));
+            if folder.is_some() {
+                items.push((id::TAB_COPY_PATH, tr!("複製路徑", "Copy path"), true));
+            }
             items.push((id::TAB_MOVE_LEFT, tr!("向左移\tCtrl+Shift+PgUp", "Move left\tCtrl+Shift+PgUp"), index > 0));
             items.push((id::TAB_MOVE_RIGHT, tr!("向右移\tCtrl+Shift+PgDn", "Move right\tCtrl+Shift+PgDn"), index + 1 < count));
             items.push((0, "", true));
@@ -377,6 +387,11 @@ impl App {
             id::TAB_DUPLICATE => {
                 if let Some(path) = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).map(|t| t.display_path()) {
                     self.new_tab(side, &path);
+                }
+            }
+            id::TAB_COPY_PATH => {
+                if let Some(path) = &folder {
+                    self.copy_folder_path(path);
                 }
             }
             id::TAB_MOVE_LEFT => self.move_tab(side, index, -1),

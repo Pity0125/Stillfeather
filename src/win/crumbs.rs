@@ -193,6 +193,18 @@ pub fn arrow_rect(hwnd: HWND, index: usize) -> Option<RECT> {
     }
 }
 
+/// 右鍵用：螢幕座標下是哪一段（名稱或它右邊的箭頭）。
+pub fn segment_at(hwnd: HWND, screen: POINT) -> Option<usize> {
+    let mut p = screen;
+    unsafe {
+        ScreenToClient(hwnd, &mut p);
+        match current_hit(hwnd, p.x, p.y) {
+            (Hit::Segment(i) | Hit::Arrow(i), _) => Some(i),
+            _ => None,
+        }
+    }
+}
+
 /// 拖放用：螢幕座標下的段落索引（含最後一段，也就是目前的資料夾）。
 pub fn drop_hit(hwnd: HWND, screen: POINT) -> Option<usize> {
     let mut p = screen;

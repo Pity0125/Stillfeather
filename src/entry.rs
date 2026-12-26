@@ -73,6 +73,16 @@ impl Entry {
     }
 }
 
+/// 清單、側欄和搜尋要不要列出這個項目（`attrs` 是 Win32 的 FILE_ATTRIBUTE_*），規則和檔案總管相同：
+/// 隱藏的項目要開「顯示隱藏的項目」才列；同時是隱藏和系統的（受保護的作業系統檔案，例如
+/// pagefile.sys、System Volume Information）還要在檔案總管的資料夾選項取消「隱藏保護的作業系統檔案」
+/// （`show_protected`）。
+pub fn is_listed(attrs: u32, show_hidden: bool, show_protected: bool) -> bool {
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    attrs & HIDDEN == 0 || (show_hidden && (attrs & SYSTEM == 0 || show_protected))
+}
+
 #[cfg(test)]
 pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entry {
     Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None, note: None }
@@ -81,6 +91,22 @@ pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_system_files_stay_hidden() {
+        const NORMAL: u32 = 0x80;
+        const HIDDEN: u32 = 0x2;
+        const SYSTEM: u32 = 0x4;
+        for show_hidden in [false, true] {
+            for show_protected in [false, true] {
+                // 一般的和只有系統屬性的項目一直都列
+                assert!(is_listed(NORMAL, show_hidden, show_protected));
+                assert!(is_listed(SYSTEM, show_hidden, show_protected));
+                assert_eq!(is_listed(HIDDEN, show_hidden, show_protected), show_hidden);
+                assert_eq!(is_listed(HIDDEN | SYSTEM, show_hidden, show_protected), show_hidden && show_protected);
+            }
+        }
+    }
 
     #[test]
     fn labels() {

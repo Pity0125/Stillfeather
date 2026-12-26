@@ -3,9 +3,12 @@
 pub mod access;
 pub mod anim;
 pub mod app;
+pub mod backup;
 pub mod batchrename;
+pub mod checklist;
 pub mod chips;
 pub mod clipboard;
+pub mod collate;
 pub mod colorpick;
 pub mod crashlog;
 pub mod controls;
@@ -22,6 +25,7 @@ pub mod fileops;
 pub mod foldersize;
 pub mod fs;
 pub mod icons;
+pub mod inspector;
 pub mod instance;
 pub mod keylist;
 pub mod startlist;
@@ -32,6 +36,7 @@ pub mod network;
 pub mod marquee;
 pub mod media;
 pub mod menu;
+pub mod menuitems;
 pub mod menusite;
 pub mod modal;
 pub mod pane;
@@ -40,6 +45,7 @@ pub mod placeicons;
 pub mod picker;
 pub mod popup;
 pub mod preview;
+pub mod quickaccess;
 pub mod recent;
 pub mod recyclebin;
 pub mod suggest;
@@ -49,6 +55,7 @@ pub mod settings_dialog;
 pub mod shellmenu;
 pub mod shellreg;
 pub mod shellwin;
+pub mod shellworker;
 pub mod smooth;
 pub mod sys;
 pub mod tabs;
@@ -164,6 +171,8 @@ fn args_wait_pid() -> Option<u32> {
 
 pub fn entry() -> i32 {
     STARTED.get_or_init(std::time::Instant::now);
+    // 名稱排序和檔案總管相同（之後排任何清單都用它）
+    feather_core::sorting::set_name_key(collate::name_key);
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     // 介面語言（設定的語言，或跟隨 Windows 的顯示語言）：之後的文字都照它。
     // 工作程序也要：它們的錯誤訊息會顯示在預覽裡

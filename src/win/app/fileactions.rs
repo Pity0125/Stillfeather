@@ -956,8 +956,13 @@ impl App {
         if pointed.is_none() && self.refuse_in_recycle() {
             return;
         }
+        // 清單裡選了好幾個：和檔案總管一樣開「全部項目」的內容（隱藏、唯讀等套用到每一個）
+        let selected = if pointed.is_none() { self.selected_paths(side) } else { Vec::new() };
+        if selected.len() > 1 && fileops::show_multi_properties(self.hwnd, &selected) {
+            return;
+        }
         let target = pointed
-            .or_else(|| self.selected_paths(side).into_iter().next())
+            .or_else(|| selected.into_iter().next())
             .or_else(|| self.active_tab().map(|t| t.path.clone()).filter(|p| !p.is_empty()));
         if let Some(p) = target.filter(|p| p != paths::NETWORK_PAGE) {
             fileops::show_properties(self.hwnd, &p);

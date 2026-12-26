@@ -163,11 +163,11 @@ pub fn redirect_after_op(tab_path: &str, kind: OpKind, sources: &[String], dest:
     nearest_existing(tab_path, exists)
 }
 
-/// 重新讀取的結果和畫面上的一樣嗎：名稱、資料夾或檔案、大小、修改時間與連結都相同，順序也相同。
-/// 相同時不必動清單，畫面完全不閃。
+/// 重新讀取的結果和畫面上的一樣嗎：名稱、資料夾或檔案、大小、修改時間、連結和隱藏屬性（隱藏項目
+/// 畫得比較淡）都相同，順序也相同。相同時不必動清單，畫面完全不閃。
 pub fn same_entries(a: &[Entry], b: &[Entry]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.is_dir == y.is_dir && x.size == y.size && x.modified == y.modified && x.is_link == y.is_link)
+        && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.dir == y.dir && x.is_dir == y.is_dir && x.size == y.size && x.modified == y.modified && x.is_link == y.is_link && x.hidden == y.hidden)
 }
 
 /// 側欄子資料夾更新的一步（依新的順序）。
@@ -390,6 +390,14 @@ mod tests {
         e[0].is_link = true;
         assert!(!same_entries(&a, &e));
         assert!(same_entries(&[], &[]));
+        // 只改了隱藏屬性（多選設成隱藏）：要重畫
+        let mut f = a.clone();
+        f[1].hidden = true;
+        assert!(!same_entries(&a, &f));
+        // 名稱一樣但在別的資料夾（資料夾改名、選擇器裡合併的「公用」桌面）
+        let mut g = a.clone();
+        g[0].dir = std::sync::Arc::from("C:\\other");
+        assert!(!same_entries(&a, &g));
     }
 
     #[test]

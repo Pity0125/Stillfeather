@@ -100,5 +100,6 @@ impl App {
                 invalidate(self.lists[side.index()]);
             }
         }
+        self.sync_inspector();
     }
 }

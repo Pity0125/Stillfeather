@@ -2,6 +2,7 @@
 //! DPI 與系統深淺色改變，以及殼層命令（右鍵選單）完成後的重新整理。
 
 use super::*;
+use crate::win::{shellmenu, shellworker};
 
 impl App {
     pub(in crate::win) fn toggle_hidden(&mut self) {
@@ -61,7 +62,18 @@ impl App {
         let result = settings_dialog::show(self.hwnd, &current, was);
         // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
         let original = self.settings_backup.take();
-        if let Some((new, want)) = result {
+        if let Some(settings_dialog::Outcome::Import(package)) = result {
+            // 先改回預覽前的樣子，再整個換成匯入的
+            if let Some(o) = original {
+                self.apply_settings(o);
+            }
+            if current != self.settings {
+                self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values."));
+            } else {
+                self.import_settings(*package);
+            }
+        } else if let Some(settings_dialog::Outcome::Saved(new, want)) = result {
+            let new = *new;
             let lang = new.language.resolve(system_ui_langid());
             if current != *original.as_ref().unwrap_or(&self.settings) {
                 if let Some(o) = original {
@@ -157,7 +169,7 @@ impl App {
     }
 
     /// 問要不要現在重新開啟，套用新的語言。問題用新的語言寫（使用者剛選了它）。
-    fn offer_language_restart(&mut self, lang: feather_core::i18n::Lang) {
+    pub(in crate::win) fn offer_language_restart(&mut self, lang: feather_core::i18n::Lang) {
         let old = feather_core::i18n::lang();
         feather_core::i18n::set_language(lang);
         let body = if self.settings.startup == Startup::Restore {
@@ -260,7 +272,12 @@ impl App {
         self.logo = load_logo(&self.settings);
         self.logo_gen = self.logo_gen.wrapping_add(1);
         self.sync_shortcut_tips(TTM_UPDATETIPTEXTW);
+        let surface = self.theme.pal.surface;
         self.theme.set_palette(&self.settings);
+        // 底色換了：預覽窗格的影像是疊在底色上的，重新載入（下面 update_chrome 會叫它跟上）
+        if self.theme.pal.surface != surface {
+            self.inspector.reload();
+        }
         if text_changed {
             // 字型換了：清單、樹狀圖換新字型，列高跟著文字重算（重建影像清單）
             self.theme.set_text_size(self.settings.text_size);
@@ -310,11 +327,13 @@ impl App {
         self.theme.set_dpi(dpi);
         self.apply_fonts();
         self.rebuild_icons();
+        self.inspector.reload();
         unsafe {
             SetWindowPos(self.hwnd, 0, suggested.left, suggested.top, suggested.width(), suggested.height(), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         self.relayout();
         self.apply_theme_to_controls();
+        self.sync_inspector();
     }
 
     pub(super) fn system_theme_changed(&mut self) {
@@ -322,9 +341,58 @@ impl App {
             let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::THEME_MS);
             self.sync_shortcut_tips(TTM_UPDATETIPTEXTW);
         self.theme.set_palette(&self.settings);
+            self.inspector.reload();
             self.apply_theme_to_controls();
             self.update_chrome();
         }
+    }
+
+    /// 在背景執行緒執行 Windows 右鍵選單的命令（見 shellworker.rs），做完由 [`App::shell_command_done`] 收尾。
+    /// `targets`：命令可能改到的項目；`folder`：目前資料夾
+    pub(in crate::win) fn run_shell_command(&mut self, menu: &shellworker::Menu, cmd: u32, targets: Vec<String>, folder: &str, pt: POINT) {
+        // 命令可能改名、搬移或刪除：先停下資料夾大小的計算，做完（或太久沒做完）再繼續
+        let changed = (!targets.is_empty()).then(|| {
+            self.sizes_hold(&targets);
+            changed_folders(targets.iter().map(String::as_str).chain([folder].into_iter().filter(|f| !f.is_empty())))
+        });
+        self.shell_token += 1;
+        let token = self.shell_token;
+        self.shell_running.push((token, changed));
+        unsafe {
+            SetTimer(self.hwnd, TIMER_SHELL_HOLD, SHELL_HOLD_MS, std::ptr::null());
+        }
+        if !menu.invoke(self.hwnd, cmd, folder, pt, token) {
+            self.shell_command_done(token, None);
+        }
+    }
+
+    /// 背景的 Windows 命令做完了
+    pub(super) fn shell_command_done(&mut self, token: u64, error: Option<u32>) {
+        if let Some(i) = self.shell_running.iter().position(|r| r.0 == token) {
+            if let (_, Some(changed)) = self.shell_running.remove(i) {
+                self.sizes_release(&changed);
+            }
+        }
+        if let Some(hr) = error {
+            self.show_error(&shellmenu::invoke_error(hr));
+        }
+        self.after_shell_command();
+    }
+
+    /// 命令太久沒回報（外掛卡住，或開著自己的對話方塊）：不讓資料夾大小的計算一直停著
+    pub(super) fn release_shell_holds(&mut self) {
+        unsafe {
+            KillTimer(self.hwnd, TIMER_SHELL_HOLD);
+        }
+        let held: Vec<_> = self.shell_running.iter_mut().filter_map(|r| r.1.take()).collect();
+        for changed in held {
+            self.sizes_release(&changed);
+        }
+    }
+
+    /// 還有其他程式的右鍵命令在背景執行緒上跑
+    pub(super) fn shell_command_running(&self) -> bool {
+        !self.shell_running.is_empty()
     }
 
     /// 執行了 Windows 右鍵選單的命令（新增、建立捷徑、解壓縮…）：檔案可能有變動，馬上重新整理一次，
