@@ -9,9 +9,10 @@ use feather_core::foldersize::{Item, Lister, Step, Walk};
 pub use feather_core::foldersize::FolderSize;
 use feather_core::searchquery::Filter;
 use feather_core::{paths, sorting};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const SEARCH_MAX_RESULTS: usize = 50_000;
 pub const SEARCH_BATCH: usize = 128;
@@ -758,6 +759,48 @@ pub struct ChildFolder {
 pub struct FolderListing {
     pub folders: Vec<ChildFolder>,
     pub truncated: bool,
+}
+
+/// 查有沒有子資料夾時最多看幾個項目
+const PROBE_MAX_ENTRIES: usize = 20_000;
+
+/// 側欄要不要畫展開箭頭：`path` 裡有沒有（照顯示設定會列出的）子資料夾。在背景執行緒呼叫。
+/// 不查的回傳 None，箭頭照畫：網路位置、光碟、手機（慢，或會連線）、只在雲端的資料夾（列出內容會下載清單）、
+/// 讀不到、項目太多。
+pub fn has_child_folder(path: &str, show_hidden: bool) -> Option<bool> {
+    if paths::is_device_path(path) || !on_local_drive(path) {
+        return None;
+    }
+    if attributes(path)? & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0 {
+        return None;
+    }
+    let Some(mut f) = Finder::open(path).ok()? else { return Some(false) };
+    let protected = show_protected();
+    for _ in 0..PROBE_MAX_ENTRIES {
+        match f.next() {
+            Next::End => return Some(false),
+            Next::Error(_) => return None,
+            Next::Item => {}
+        }
+        let a = f.attrs();
+        if !f.is_dots() && a & FILE_ATTRIBUTE_DIRECTORY != 0 && is_listed(a, show_hidden, protected) {
+            return Some(true);
+        }
+    }
+    None
+}
+
+/// 逐一查 `todo` 裡的資料夾有沒有子資料夾，查過的拿掉；超過 `budget` 就停。只回傳看得出來的
+pub fn probe_child_folders(todo: &mut VecDeque<String>, show_hidden: bool, budget: Option<Duration>) -> Vec<(String, bool)> {
+    let start = Instant::now();
+    let mut found = Vec::new();
+    while budget.is_none_or(|b| start.elapsed() < b) {
+        let Some(path) = todo.pop_front() else { break };
+        if let Some(has) = has_child_folder(&path, show_hidden) {
+            found.push((path, has));
+        }
+    }
+    found
 }
 
 /// 樹狀側欄展開時才讀取子資料夾，每次最多 2,000 個。

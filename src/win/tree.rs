@@ -27,7 +27,9 @@ use feather_core::paths;
 use feather_core::sidebar::{self, free_label, split_drive_letter, FreeLabel, Section};
 use feather_core::typeahead;
 use feather_core::watch::{self, Step};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 pub(super) const FAVORITES_KEY: &str = "::favorites";
 /// 側欄「最近使用的檔案」節點的 path（不是真的路徑）
@@ -78,6 +80,14 @@ pub(super) struct SectionDrag {
     slot: Option<usize>,
 }
 
+/// 緊湊排列時每一層的縮排（也是展開箭頭的寬度）
+const COMPACT_INDENT: i32 = 10;
+
+/// 比對箭頭檢查結果用的路徑鍵（不分大小寫、不管結尾的反斜線）
+fn arrow_key(path: &str) -> String {
+    paths::trim_end_sep(path).to_lowercase()
+}
+
 impl App {
     pub(super) fn create_tree(&mut self) -> HWND {
         let class = wide("SysTreeView32");
@@ -101,6 +111,7 @@ impl App {
         let ex = TVS_EX_DOUBLEBUFFER;
         send(tree, TVM_SETEXTENDEDSTYLE, ex, ex as LPARAM);
         send(tree, TVM_SETIMAGELIST, TVSIL_NORMAL, self.icons.tree);
+        self.tree_indent_extra = send(tree, TVM_GETINDENT, 0, 0) as i32 - self.icons.tree_slot;
         unsafe {
             // 拖放改由 OLE 拖放目標處理（dragdrop.rs）：放進資料夾或釘選成常用位置
             (comctl().set_window_subclass)(tree, tree_subclass, 0, 0);
@@ -108,7 +119,12 @@ impl App {
         tree
     }
 
-    pub(super) fn style_tree(&self) {
+    /// 「側欄緊湊排列」開著（收合成圖示列時用不到）
+    fn tree_compact(&self) -> bool {
+        self.settings.sidebar_compact && !self.rail()
+    }
+
+    pub(super) fn style_tree(&mut self) {
         let p = self.theme.pal;
         // 樹狀圖底色跟著側欄卡片。
         theme::apply_explorer_theme(self.tree, theme::is_dark_color(p.sidebar));
@@ -118,11 +134,23 @@ impl App {
         // 列高至少容得下內容文字（文字調大時跟著加高）；收合時跟著圖示大小
         let item_h = if self.rail() { self.rail_row_height() } else { self.s(36).max(self.theme.fonts.body_height + self.s(16)) };
         send(self.tree, TVM_SETITEMHEIGHT, item_h as usize, 0);
+        // 「側欄緊湊排列」：每一層只縮排一點，展開箭頭緊貼圖示（像檔案總管）
+        let compact = self.tree_compact();
+        if compact {
+            send(self.tree, TVM_SETINDENT, self.s(COMPACT_INDENT) as usize, 0);
+        } else if self.tree_compacted {
+            send(self.tree, TVM_SETINDENT, (self.icons.tree_slot + self.tree_indent_extra).max(0) as usize, 0);
+        }
+        self.tree_compacted = compact;
+        // 縮排小到最上層的箭頭放不下時，最上層也留一格給它（TVS_LINESATROOT；不畫線，整列是自己畫的）
+        let root_button = compact && (send(self.tree, TVM_GETINDENT, 0, 0) as i32) < self.s(16);
         // 收合時名稱用自己的提示框（rail_hover），關掉樹狀圖內建的那一個
         unsafe {
             let style = GetWindowLongPtrW(self.tree, GWL_STYLE);
-            let bit = TVS_NOTOOLTIPS as isize;
-            let want = if self.rail() { style | bit } else { style & !bit };
+            let tips = TVS_NOTOOLTIPS as isize;
+            let root = TVS_LINESATROOT as isize;
+            let mut want = if self.rail() { style | tips } else { style & !tips };
+            want = if root_button { want | root } else { want & !root };
             if want != style {
                 SetWindowLongPtrW(self.tree, GWL_STYLE, want);
             }
@@ -208,6 +236,12 @@ impl App {
             lParam: 0,
         };
         send_ptr(self.tree, TVM_SETITEMW, 0, &tv);
+        // 只改箭頭時那一列不一定重畫
+        if let Some(r) = self.tree_row_rect(item) {
+            unsafe {
+                InvalidateRect(self.tree, &r, 0);
+            }
+        }
     }
 
     fn insert_header(&mut self, text: &str, key: String) -> HTREEITEM {
@@ -228,6 +262,7 @@ impl App {
     pub(super) fn build_tree(&mut self) {
         send(self.tree, TVM_DELETEITEM, 0, TVI_ROOT);
         self.nodes.clear();
+        self.tree_leaves.clear();
         self.tree_fx.clear();
         self.tree_top = 0;
         // 拖曳標籤或資料夾到一半側欄重建了（例如另一個視窗改了設定）：取消拖曳、放開滑鼠
@@ -286,6 +321,79 @@ impl App {
         self.resync_sidebar_selection();
         self.fit_rail_rows();
         self.bar_reset(super::scrollbar::TREE_BAR);
+        self.probe_root_arrows();
+    }
+
+    /// 釘選的資料夾和磁碟：裡面沒有子資料夾的不畫展開箭頭
+    fn probe_root_arrows(&self) {
+        let paths = self.nodes.values().filter(|n| matches!(n.kind, NodeKind::Favorite { .. } | NodeKind::Drive)).map(|n| n.path.clone()).collect();
+        self.probe_arrows(paths);
+    }
+
+    /// 檔案作業之後：原本沒有子資料夾的可能有了，重查沒畫箭頭的節點
+    pub(super) fn recheck_leaf_arrows(&self) {
+        let paths = self.tree_leaves.iter().filter_map(|h| self.nodes.get(h)).map(|n| n.path.clone()).collect();
+        self.probe_arrows(paths);
+    }
+
+    /// 在背景查這些資料夾有沒有子資料夾（結果交給 `on_tree_arrows`）。收合成圖示列時沒有箭頭，不用查
+    fn probe_arrows(&self, paths: Vec<String>) {
+        if paths.is_empty() || self.rail() {
+            return;
+        }
+        let show_hidden = self.show_hidden;
+        std::thread::spawn(move || {
+            let mut todo: VecDeque<String> = paths.into();
+            let found = fs::probe_child_folders(&mut todo, show_hidden, None);
+            app::post(WorkerMsg::TreeArrows { show_hidden, found });
+        });
+    }
+
+    pub(super) fn on_tree_arrows(&mut self, show_hidden: bool, found: Vec<(String, bool)>) {
+        // 查的途中切換了「隱藏的項目」：那次重建會重查
+        if show_hidden == self.show_hidden && !found.is_empty() {
+            self.apply_arrows(&found.iter().map(|(p, has)| (arrow_key(p), *has)).collect());
+        }
+    }
+
+    /// 剛讀過 `path` 的內容：側欄裡這個資料夾的箭頭跟著有沒有子資料夾
+    pub(super) fn note_tree_folder(&mut self, path: &str, has: bool) {
+        self.apply_arrows(&HashMap::from([(arrow_key(path), has)]));
+    }
+
+    fn apply_arrows(&mut self, found: &HashMap<String, bool>) {
+        if self.rail() {
+            return;
+        }
+        let targets: Vec<(HTREEITEM, bool, bool)> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| matches!(n.kind, NodeKind::Folder | NodeKind::Favorite { .. } | NodeKind::Drive))
+            .filter_map(|(h, n)| found.get(&arrow_key(&n.path)).map(|has| (*h, *has, n.loaded)))
+            .collect();
+        for (item, has, loaded) in targets {
+            if loaded {
+                // 展開過、當時是空的，現在有子資料夾了：放回箭頭，展開時重讀
+                if has && self.children_of(item).is_empty() {
+                    self.reset_tree_node(item);
+                }
+            } else if has {
+                // 只放回自己拿掉的（連結資料夾本來就沒有箭頭）
+                if self.tree_leaves.remove(&item) {
+                    self.set_has_children(item, true);
+                }
+            } else if self.has_arrow(item) {
+                self.set_has_children(item, false);
+                self.tree_leaves.insert(item);
+            }
+        }
+    }
+
+    fn has_arrow(&self, item: HTREEITEM) -> bool {
+        let mut it: TVITEMW = unsafe { std::mem::zeroed() };
+        it.mask = TVIF_CHILDREN | TVIF_HANDLE;
+        it.hItem = item;
+        send(self.tree, TVM_GETITEMW, 0, &mut it as *mut TVITEMW as LPARAM) != 0 && it.cChildren != 0
     }
 
     /// 側欄反白跟著目前的資料夾：清單、路徑列、切換分頁或欄位換了位置，反白跟著換。只標看得到的項目
@@ -525,6 +633,7 @@ impl App {
         crate::win::crashlog::crumb("側欄：磁碟清單變了");
         self.delete_children(root);
         self.fill_drives(root);
+        self.probe_root_arrows();
         // 收起來的「磁碟」標籤維持收起
         if !self.settings.is_collapsed(Section::Drives) {
             send(self.tree, TVM_EXPAND, TVE_EXPAND, root);
@@ -573,6 +682,7 @@ impl App {
                 TVN_DELETEITEMW => {
                     let nm = &*(lparam as *const NMTREEVIEWW);
                     self.nodes.remove(&nm.itemOld.hItem);
+                    self.tree_leaves.remove(&nm.itemOld.hItem);
                     self.tree_fx.forget(nm.itemOld.hItem);
                     0
                 }
@@ -670,7 +780,15 @@ impl App {
         std::thread::spawn(move || {
             let cancel = AtomicBool::new(false);
             let result = fs::child_folders(&path, show_hidden, &cancel);
+            // 子資料夾裡面還有沒有資料夾：先查一小段時間再一起送出，沒有的一開始就不畫箭頭；查不完的隨後補上
+            let mut todo: VecDeque<String> = result.as_ref().map(|l| l.folders.iter().filter(|f| !f.is_link).map(|f| f.path.clone()).collect()).unwrap_or_default();
+            let found = fs::probe_child_folders(&mut todo, show_hidden, Some(Duration::from_millis(100)));
             app::post(WorkerMsg::Tree { item, token, result });
+            app::post(WorkerMsg::TreeArrows { show_hidden, found });
+            if !todo.is_empty() {
+                let found = fs::probe_child_folders(&mut todo, show_hidden, None);
+                app::post(WorkerMsg::TreeArrows { show_hidden, found });
+            }
         });
     }
 
@@ -743,12 +861,16 @@ impl App {
                 self.forget_subtree(children[i]);
             }
             let mut after = TVI_FIRST;
+            let mut added = Vec::new();
             for step in &plan.steps {
                 match *step {
                     Step::Keep(i) => after = children[i],
                     Step::Insert(j) => {
                         let (name, is_link) = sorted[j];
                         let path = if network { format!("\\\\{name}") } else { paths::join(&node_path, name) };
+                        if !*is_link {
+                            added.push(path.clone());
+                        }
                         let node = Node { path, kind: NodeKind::Folder, loaded: false, token: 0 };
                         let h = self.insert_node_after(item, after, name, image, !*is_link, false, node);
                         if h != 0 {
@@ -762,6 +884,7 @@ impl App {
             } else {
                 self.set_has_children(item, !new.is_empty());
             }
+            self.probe_arrows(added);
         }
         self.resync_sidebar_selection();
         // 監看到變動而更新子資料夾：使用者正在捲的細線照常
@@ -787,6 +910,7 @@ impl App {
         }
         send(self.tree, TVM_EXPAND, TVE_COLLAPSE | TVE_COLLAPSERESET, item);
         self.delete_children(item);
+        self.tree_leaves.remove(&item);
         self.set_has_children(item, true);
     }
 
@@ -912,7 +1036,10 @@ impl App {
         it.hItem = item;
         send(self.tree, TVM_GETITEMW, 0, &mut it as *mut TVITEMW as LPARAM);
         if it.cChildren != 0 {
-            let indent = (send(self.tree, TVM_GETINDENT, 0, 0) as i32).max(self.s(16));
+            let mut indent = send(self.tree, TVM_GETINDENT, 0, 0) as i32;
+            if !self.tree_compact() {
+                indent = indent.max(self.s(16));
+            }
             let br = RECT { left: icon.left - indent, top: row.top, right: icon.left, bottom: row.bottom };
             let g = if expanded { glyph::SORT_DOWN } else { glyph::CHEVRON_RIGHT };
             theme::draw_text(hdc, &g.to_string(), &br, f.icon_small, p.sidebar_muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

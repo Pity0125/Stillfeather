@@ -145,8 +145,9 @@ impl Icons {
     }
 
     /// 加入一個檔案自己的小圖示（背景取到的，呼叫端負責 DestroyIcon `icon`），回傳索引。
-    /// 大圖示清單的同一格放這種副檔名的圖示：大圖示檢視仍顯示副檔名的圖示，索引和小圖示清單保持一致。
-    pub fn add_file_icon(&mut self, key: &str, ext: &str, icon: HICON) -> Option<i32> {
+    /// 大圖示清單的同一格放系統影像清單裡的 `system`（這個檔案自己的大圖示，見 [`sized_system_icon`]），
+    /// 沒有的話（-1）放這種副檔名的圖示；索引和小圖示清單保持一致。
+    pub fn add_file_icon(&mut self, key: &str, ext: &str, icon: HICON, system: i32) -> Option<i32> {
         if let Some(i) = self.files.get(key) {
             return Some(*i);
         }
@@ -163,15 +164,16 @@ impl Icons {
         if index < 0 {
             return None;
         }
-        let ext = ext.to_lowercase();
+        // order 記的是大圖示的來源：換大小重建清單時照它重新取
+        let big_key = if system >= 0 { format!("{SYS_PREFIX}{system}") } else { ext.to_lowercase() };
         for slot in 0..2 {
             if self.big[slot] != 0 {
                 unsafe {
-                    add_big(self.big[slot], self.big_px[slot], &ext, false, self.own.contains(&ext));
+                    add_big(self.big[slot], self.big_px[slot], &big_key, false, self.own.contains(&big_key));
                 }
             }
         }
-        self.order.push((ext, false));
+        self.order.push((big_key, false));
         self.files.insert(key.to_string(), index);
         Some(index)
     }
@@ -306,7 +308,7 @@ unsafe fn add_big(list: HIMAGELIST, px: i32, ext: &str, is_dir: bool, own: bool)
 }
 
 /// 系統影像清單中的圖示（依邊長選 16／32／48／256）。
-unsafe fn system_icon(index: i32, source: i32) -> Option<(Vec<u32>, i32, i32)> {
+unsafe fn system_icon(index: i32, source: i32, overlay: u32) -> Option<(Vec<u32>, i32, i32)> {
     let kind = match source {
         16 => SHIL_SMALL,
         32 => SHIL_LARGE,
@@ -318,7 +320,8 @@ unsafe fn system_icon(index: i32, source: i32) -> Option<(Vec<u32>, i32, i32)> {
         return None;
     }
     // IImageList 與 HIMAGELIST 可以互換使用；這份清單由系統持有，不需釋放
-    let icon = (comctl().image_list_get_icon)(list as HIMAGELIST, index, ILD_TRANSPARENT);
+    // 覆蓋圖示的編號放在繪製旗標的第 8 位元起（INDEXTOOVERLAYMASK）
+    let icon = (comctl().image_list_get_icon)(list as HIMAGELIST, index, ILD_TRANSPARENT | (overlay << 8));
     if icon == 0 {
         return None;
     }
@@ -385,15 +388,26 @@ pub(super) unsafe fn archive_icon(px: i32) -> HICON {
 
 /// 系統影像清單裡第 `index` 個圖示做成邊長 `px` 的圖示，做不出來是 0；呼叫端負責 DestroyIcon。
 /// 256 像素版本若只是角落的小圖（舊式圖示），改把 48 像素版本置中，和檔案總管一樣，不把小圖放大到模糊。
+/// `index` 的高 8 位元是覆蓋圖示的編號（捷徑箭頭）；判斷是不是角落的小圖時不含它。
 pub(super) unsafe fn sized_system_icon(index: i32, px: i32) -> HICON {
     // 剛好是小圖示的大小就用系統的小圖示（本來就照這個大小畫的，不必縮放）
     let source = if px == GetSystemMetrics(SM_CXSMICON) { 16 } else { view::source_px(px) };
-    let Some((pixels, sw, sh)) = system_icon(index, source) else { return 0 };
+    let (index, overlay) = (index & 0x00FF_FFFF, (index >> 24) as u32 & 0xF);
+    let Some((pixels, sw, sh)) = system_icon(index, source, 0) else { return 0 };
     let size = sw.min(sh) as usize;
     let square: Vec<u32> = if sw == sh { pixels } else { (0..size * size).map(|i| pixels[(i / size) * sw as usize + i % size]).collect() };
     let pm = premultiply(&square);
-    let out = if size >= 128 && view::is_small_in_big(&pm, size) {
-        match system_icon(index, 48) {
+    let small_in_big = size >= 128 && view::is_small_in_big(&pm, size);
+    // 有覆蓋圖示的再取一次含覆蓋圖示的
+    let pm = match (overlay, small_in_big) {
+        (0, _) | (_, true) => pm,
+        _ => match system_icon(index, source, overlay) {
+            Some((p, w, h)) if w == sw && h == sh && w == h => premultiply(&p),
+            _ => pm,
+        },
+    };
+    let out = if small_in_big {
+        match system_icon(index, 48, overlay) {
             Some((small, w48, h48)) if w48 == h48 => view::center_into(&premultiply(&small), w48 as usize, px as usize),
             _ => view::center_into(&pm, size, px as usize),
         }

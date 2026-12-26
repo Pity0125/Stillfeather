@@ -2265,6 +2265,15 @@ impl App {
         }
     }
 
+    /// 詳細資料檢視：清單自己的懸停列一律清掉（懸停由 [`App::set_list_hot`] 畫）。滑鼠按著移動、捲動時清單
+    /// 還是會記下它，之後收不到滑鼠移動所以一直留著，那一列重畫時只剩底色、沒有圖示和文字。
+    pub(super) fn drop_native_hot(&self, side: Side) {
+        let list = self.lists[side.index()];
+        if self.view[side.index()] == ViewMode::Details && send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
+            send(list, LVM_SETHOTITEM, usize::MAX, 0);
+        }
+    }
+
     /// 依目前的滑鼠位置重新判斷懸停的那一列（捲動、內容換了之後：滑鼠沒動，底下的項目卻換了）
     pub(super) fn refresh_list_hot(&mut self, side: Side) {
         if self.view[side.index()] != ViewMode::Details {
@@ -2710,6 +2719,7 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                     let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
                     let row = a.hover_row(side, pt);
                     a.set_list_hot(side, row);
+                    a.drop_native_hot(side);
                     return 0;
                 }
             }
@@ -2775,7 +2785,18 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             _ => {}
         }
     }
+    // 重畫前、滑鼠和捲動的訊息交給清單之後，清掉清單自己記的懸停列（見 drop_native_hot）
+    if msg == WM_PAINT {
+        if let Some(a) = app::app_opt() {
+            a.drop_native_hot(side);
+        }
+    }
     let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN | WM_CAPTURECHANGED | WM_TIMER) {
+        if let Some(a) = app::app_opt() {
+            a.drop_native_hot(side);
+        }
+    }
     // 不管怎麼捲的（滾輪、鍵盤、打字跳到項目、拖放或框選自動捲動），重畫時看位置變了沒
     if msg == WM_PAINT {
         if let Some(a) = app::app_opt() {
@@ -2789,7 +2810,7 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             a.refresh_list_hot(side);
         }
     }
-    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_PAINT | WM_TIMER | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_KEYDOWN | WM_SETFOCUS | WM_KILLFOCUS) {
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE | WM_PAINT | WM_TIMER | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_VSCROLL | WM_CAPTURECHANGED | WM_KEYDOWN | WM_SETFOCUS | WM_KILLFOCUS) {
         stop_list_animations(hwnd);
     }
     result

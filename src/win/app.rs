@@ -406,6 +406,8 @@ pub enum WorkerMsg {
     DriveSpace { root: String, space: Option<(u64, u64)>, label: Option<String> },
     DriveSpaceDone { remote: bool },
     Tree { item: HTREEITEM, token: u64, result: Result<FolderListing, FsError> },
+    /// 側欄的資料夾有沒有子資料夾（決定畫不畫展開箭頭）
+    TreeArrows { show_hidden: bool, found: Vec<(String, bool)> },
     /// 麵包屑的子資料夾選單讀好了（見 crumbmenu.rs）
     CrumbMenu { token: u64, result: Result<MenuFolders, FsError> },
     Preview { generation: u64, path: String, result: Result<preview::Loaded, FsError> },
@@ -816,6 +818,12 @@ pub struct App {
     pub(super) list_wash: [COLORREF; 2],
     pub(super) tree_fx: RowFx<HTREEITEM>,
     pub(super) tree_top: HTREEITEM,
+    /// 樹狀圖自己決定的縮排比圖示格寬多少（關掉「側欄緊湊排列」時還原用）
+    pub(super) tree_indent_extra: i32,
+    /// 樹狀圖現在是緊湊排列的縮排
+    pub(super) tree_compacted: bool,
+    /// 查過沒有子資料夾、拿掉了展開箭頭的節點（見 `apply_arrows`）
+    pub(super) tree_leaves: std::collections::HashSet<HTREEITEM>,
     /// 側欄反白目前對齊的位置（資料夾路徑或最近使用的檔案；見 `sync_sidebar_selection`）
     pub(super) sidebar_key: Option<String>,
     /// 最後一次在側欄的操作是用鍵盤（用鍵盤瀏覽側欄時，展開節點不把游標拉走）
@@ -1451,6 +1459,9 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         list_wash: [0; 2],
         tree_fx: RowFx::default(),
         tree_top: 0,
+        tree_indent_extra: 0,
+        tree_compacted: false,
+        tree_leaves: Default::default(),
         sidebar_key: None,
         tree_keyboard: false,
         tree_auto: false,
@@ -1717,7 +1728,7 @@ impl App {
         self.status_view_btns = self.create_status_views();
         self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort"), Surface::Page, false);
         self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View"), Surface::Page, false);
-        // 這一列的圖示跟著「工具列圖示大小」（設定 › 文字與語言）
+        // 這一列的圖示跟著「工具列圖示大小」（設定 › 檔案瀏覽）
         for b in self.action_buttons.iter().chain([&self.empty_btn, &self.sort_btn, &self.view_btn]) {
             controls::set_toolbar(*b);
         }
@@ -2762,7 +2773,8 @@ impl App {
         {
             self.whats_new_popup = Some(last);
             unsafe {
-                SetTimer(self.hwnd, TIMER_WHATS_NEW, 900, std::ptr::null());
+                // 主視窗畫好就跳（WM_TIMER 排在重畫之後）
+                SetTimer(self.hwnd, TIMER_WHATS_NEW, 30, std::ptr::null());
             }
             return;
         }
@@ -2780,7 +2792,8 @@ impl App {
         }
     }
 
-    /// 跳出「已更新到 …」的時機：主視窗在前景、沒有在改名、拖曳或跳出其他視窗（同更新提醒）；還不行就晚一點再試
+    /// 跳出「已更新到 …」的時機：主視窗沒有縮小、沒有在改名、拖曳或跳出其他視窗；還不行就晚一點再試。
+    /// 不等主視窗拿到前景、也不等滑鼠鍵盤停下來（和更新提醒不同）：剛按完「更新」的人就在等這個視窗
     pub(super) fn on_whats_new_timer(&mut self) {
         if self.whats_new_popup.is_none() {
             unsafe {
@@ -2788,9 +2801,9 @@ impl App {
             }
             return;
         }
-        if !self.ready_for_prompt() {
+        if unsafe { IsIconic(self.hwnd) != 0 } || !self.idle_for_prompt() {
             unsafe {
-                SetTimer(self.hwnd, TIMER_WHATS_NEW, 1500, std::ptr::null());
+                SetTimer(self.hwnd, TIMER_WHATS_NEW, 300, std::ptr::null());
             }
             return;
         }
@@ -2815,6 +2828,10 @@ impl App {
         };
         self.hide_preview();
         crate::win::crashlog::crumb("更新後：介紹新功能");
+        // Windows 允許時（安裝程式交出前景）拉到最前面；不允許只會在工作列閃一下
+        unsafe {
+            SetForegroundWindow(self.hwnd);
+        }
         let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}"))
             .body(&body)
             .footnote(&foot)

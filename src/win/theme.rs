@@ -719,7 +719,7 @@ pub mod glyph {
     pub const BACK: char = '\u{E72B}';
     pub const FORWARD: char = '\u{E72A}';
     pub const UP: char = '\u{E74A}';
-    /// 向下的箭頭、減號（設定 › 側欄圖示 的移動與縮小）
+    /// 向下的箭頭、減號（設定 › 個人化 › 左上角圖示 的移動與縮小）
     pub const DOWN: char = '\u{E74B}';
     pub const REMOVE: char = '\u{E738}';
     pub const REFRESH: char = '\u{E72C}';

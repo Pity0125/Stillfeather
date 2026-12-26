@@ -604,6 +604,9 @@ impl App {
         tab.resummarize();
         self.restore_view(side, kept);
         self.sync_tree_folder(&path, &folders);
+        if path != paths::NETWORK_PAGE {
+            self.note_tree_folder(&path, !folders.is_empty());
+        }
         self.update_chrome();
     }
 

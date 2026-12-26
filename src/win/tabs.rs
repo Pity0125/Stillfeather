@@ -1,5 +1,6 @@
 //! 自繪分頁列：每欄一條，顯示資料夾名稱與關閉按鈕，右側有「＋」。
-//! 分頁過多時縮小寬度，仍放不下就出現左右切換箭頭。
+//! 分頁過多時縮小寬度，仍放不下就出現左右翻找箭頭（也可以用滾輪翻）：只翻著看、不切換分頁，翻不動的那一顆是灰的。
+//! 切換到別的分頁、開關分頁或改了視窗寬度時，才把目前分頁翻回畫面。
 //!
 //! 樣子同 Chrome：選取的分頁是和下面清單卡片同色的分頁形狀（上緣圓角、底下兩側往外彎），和卡片連成一片；
 //! 主視窗畫卡片時把分頁底下那一段上框擦掉（[`active_span`]）。其他分頁沒有底色，滑鼠停著時才有淡淡的圓角底色。
@@ -25,7 +26,7 @@ use super::sys::*;
 use super::theme::{self, glyph, Buffered};
 use super::util::*;
 use feather_core::anim::Tween;
-use feather_core::workspace::Side;
+use feather_core::workspace::{strip_scroll, Side};
 
 pub const TABS_CLASS: &str = "FeatherFiles.Tabs";
 const GHOST_CLASS: &str = "FeatherFiles.TabGhost";
@@ -111,6 +112,10 @@ struct Data {
     pressed: Hit,
     tracking: bool,
     scroll: usize,
+    /// 上次排版時的（目前分頁、分頁數、看得到幾個）：有變才把目前分頁翻進畫面，否則留在使用者翻到的位置
+    seen: Option<(usize, usize, usize)>,
+    /// 滾輪還沒湊滿一格的量（觸控板一次只給一點點）
+    wheel: i32,
     /// 上次畫的選取分頁的左右範圍（含喇叭口）：換了位置時請主視窗重畫卡片上框被擦掉的那一段
     span: Option<(i32, i32)>,
     /// 各分頁的懸停底色
@@ -290,6 +295,8 @@ pub fn create(parent: HWND, side: Side) -> HWND {
         pressed: Hit::None,
         tracking: false,
         scroll: 0,
+        seen: None,
+        wheel: 0,
         span: None,
         hover: Vec::new(),
         drop: None,
@@ -373,18 +380,15 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
     } else {
         let avail2 = avail - 2 * arrow_w;
         let visible = ((avail2 / min_w).max(1) as usize).min(n);
-        if model.selected < d.scroll {
-            d.scroll = model.selected;
-        }
-        if model.selected >= d.scroll + visible {
-            d.scroll = model.selected + 1 - visible;
-        }
-        d.scroll = d.scroll.min(n - visible);
+        let now = Some((model.selected, n, visible));
+        d.scroll = strip_scroll(d.scroll, model.selected, n, visible, d.seen != now);
+        d.seen = now;
         let w = (avail2 / visible as i32).max(min_w).min(max_w);
         (vec![w; n], d.scroll, visible, true)
     };
     if !scrolling {
         d.scroll = 0;
+        d.seen = None;
     }
     let mut x = left;
     for i in first..first + count {
@@ -736,6 +740,13 @@ fn screen_lparam(hwnd: HWND, x: i32, y: i32) -> LPARAM {
     ((p.x as u16 as u32) | ((p.y as u16 as u32) << 16)) as i32 as LPARAM
 }
 
+/// 翻動分頁列（負的往左）；滑鼠底下換了分頁，懸停也跟著更新
+unsafe fn scroll_by(hwnd: HWND, d: &mut Data, step: isize, at: POINT) {
+    d.scroll = d.scroll.saturating_add_signed(step);
+    d.hot = with_layout(hwnd, d, |_, l, _| hit_test(l, at.x, at.y));
+    invalidate(hwnd);
+}
+
 unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let Some(d) = data(hwnd) else { return DefWindowProcW(hwnd, msg, wparam, lparam) };
     let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
@@ -825,14 +836,8 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     d.drag = Some(Drag { index: i, start: POINT { x, y }, active: false });
                     SetCapture(hwnd);
                 }
-                Hit::Prev => {
-                    d.scroll = d.scroll.saturating_sub(1);
-                    invalidate(hwnd);
-                }
-                Hit::Next => {
-                    d.scroll += 1;
-                    invalidate(hwnd);
-                }
+                Hit::Prev => scroll_by(hwnd, d, -1, POINT { x, y }),
+                Hit::Next => scroll_by(hwnd, d, 1, POINT { x, y }),
                 Hit::None => post(d.side, Action::Select, usize::MAX >> 8, 0),
                 _ => {}
             }
@@ -867,9 +872,12 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             return 0;
         }
         WM_LBUTTONDBLCLK => {
-            let hit = with_layout(hwnd, d, |_, l, _| hit_test(l, x, y));
-            if hit == Hit::None {
-                post(d.side, Action::New, 0, 0);
+            match with_layout(hwnd, d, |_, l, _| hit_test(l, x, y)) {
+                Hit::None => post(d.side, Action::New, 0, 0),
+                // 連按箭頭時第二下是這個訊息，不能漏掉
+                Hit::Prev => scroll_by(hwnd, d, -1, POINT { x, y }),
+                Hit::Next => scroll_by(hwnd, d, 1, POINT { x, y }),
+                _ => {}
             }
             return 0;
         }
@@ -889,6 +897,18 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_MOUSEWHEEL => {
             let delta = (hiword(wparam) as i16) as i32;
+            // 放不下時滾輪是翻著看（同兩顆箭頭）；全部看得到時照舊切換分頁
+            if with_layout(hwnd, d, |_, l, _| l.prev.is_some()) {
+                d.wheel += delta;
+                let notches = d.wheel / 120;
+                d.wheel -= notches * 120;
+                if notches != 0 {
+                    let mut at = POINT { x, y };
+                    ScreenToClient(hwnd, &mut at);
+                    scroll_by(hwnd, d, -(notches as isize), at);
+                }
+                return 0;
+            }
             let model = app::tab_model(d.side);
             if !model.titles.is_empty() {
                 let n = model.titles.len() as isize;

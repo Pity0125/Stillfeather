@@ -314,6 +314,20 @@ impl Workspace {
     }
 }
 
+/// 分頁列放不下全部分頁時，要從第幾個開始畫。平常保留使用者自己翻到的位置；
+/// `reveal`（目前分頁換了、分頁數或看得到的數目變了、使用者要找目前分頁）時才移到剛好看得到 `selected`。
+pub fn strip_scroll(scroll: usize, selected: usize, total: usize, visible: usize, reveal: bool) -> usize {
+    let mut scroll = scroll;
+    if reveal {
+        if selected < scroll {
+            scroll = selected;
+        } else if visible > 0 && selected >= scroll + visible {
+            scroll = selected + 1 - visible;
+        }
+    }
+    scroll.min(total.saturating_sub(visible))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +500,22 @@ mod tests {
         ws.set_dual(false);
         let id = ws.add_tab_active();
         assert_eq!(ws.side_of(id), Some(Side::Left));
+    }
+
+    #[test]
+    fn strip_keeps_where_the_user_scrolled() {
+        // 目前分頁在畫面外也不拉回來：箭頭按下去才真的翻得動
+        assert_eq!(strip_scroll(3, 0, 10, 4, false), 3);
+        assert_eq!(strip_scroll(0, 9, 10, 4, false), 0);
+        // 翻過頭停在最後一頁
+        assert_eq!(strip_scroll(20, 0, 10, 4, false), 6);
+        assert_eq!(strip_scroll(2, 0, 3, 4, false), 0);
+    }
+
+    #[test]
+    fn strip_reveals_the_current_tab() {
+        assert_eq!(strip_scroll(5, 1, 10, 4, true), 1);
+        assert_eq!(strip_scroll(0, 7, 10, 4, true), 4);
+        assert_eq!(strip_scroll(3, 4, 10, 4, true), 3);
     }
 }

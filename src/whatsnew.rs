@@ -15,6 +15,35 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.6.1",
+        items: &[
+            (
+                "路徑列和分頁按右鍵可以「複製路徑」，路徑列按哪一層就複製哪一層。",
+                "Right-click the path bar or a tab to Copy path; on the path bar you get the level you clicked.",
+            ),
+            (
+                "設定 › 側欄 新增「側欄緊湊排列」：縮排變小，長的資料夾名稱看得到更多。",
+                "Settings › Sidebar has a new “Compact sidebar” that indents less, so you see more of long folder names.",
+            ),
+            (
+                "設定重新分類：側欄的選項集中到新的「側欄」，「主題與顏色」併進「個人化」。",
+                "Settings are reorganized: sidebar options have their own Sidebar page, and Theme & colors is now part of Personalization.",
+            ),
+            (
+                "中、大圖示和並排檢視裡，捷徑和程式也顯示各自的圖示。",
+                "Shortcuts and programs show their own icons in Medium, Large and Tiles views too.",
+            ),
+            (
+                "分頁太多時，左右翻找的按鈕按得動了，也可以用滾輪翻。",
+                "With more tabs than fit, the scroll buttons work, and the mouse wheel scrolls the tabs too.",
+            ),
+            (
+                "側欄裡沒有子資料夾的資料夾不再畫展開箭頭。",
+                "Folders with no subfolders no longer show an expand arrow in the sidebar.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.6",
         items: &[
             (

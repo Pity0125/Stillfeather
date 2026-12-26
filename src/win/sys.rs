@@ -1114,6 +1114,8 @@ pub const SIID_DESKTOPPC: i32 = 94;
 pub const SIID_DEVICECELLPHONE: i32 = 99;
 /// 搭配 SHGFI_ICON：圖示加上捷徑箭頭
 pub const SHGFI_LINKOVERLAY: u32 = 0x8000;
+/// SHGetIconOverlayIndexW：捷徑箭頭
+pub const IDO_SHGIOI_LINK: i32 = 0x0FFF_FFFE;
 pub const SHCNE_UPDATEDIR: i32 = 0x0000_1000;
 pub const SHCNF_PATHW: u32 = 0x0005;
 pub const ERROR_NOT_SAME_DEVICE: u32 = 17;
@@ -1294,6 +1296,7 @@ pub const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
 /// 清單自己的提示視窗（截斷的名稱滑鼠停上去時顯示完整名稱）
 pub const LVM_GETTOOLTIPS: u32 = 0x104E;
 pub const LVM_SETHOTITEM: u32 = 0x103C;
+pub const LVM_GETHOTITEM: u32 = 0x103D;
 pub const LVM_SETSELECTIONMARK: u32 = 0x1043;
 pub const LVM_INSERTCOLUMNW: u32 = 0x1061;
 pub const LVM_EDITLABELW: u32 = 0x1076;
@@ -1399,6 +1402,7 @@ pub const TVS_TRACKSELECT: u32 = 0x0200;
 pub const TVS_FULLROWSELECT: u32 = 0x1000;
 pub const TVS_NOHSCROLL: u32 = 0x8000;
 pub const TVS_NOTOOLTIPS: u32 = 0x0080;
+pub const TVS_LINESATROOT: u32 = 0x0004;
 pub const TVS_EX_DOUBLEBUFFER: usize = 0x0004;
 pub const TVM_DELETEITEM: u32 = 0x1101;
 pub const TVM_EXPAND: u32 = 0x1102;
@@ -1416,6 +1420,7 @@ pub const TVM_INSERTITEMW: u32 = 0x1132;
 pub const TVM_GETITEMSTATE: u32 = 0x1127;
 pub const TVM_GETITEMW: u32 = 0x113E;
 pub const TVM_GETINDENT: u32 = 0x1106;
+pub const TVM_SETINDENT: u32 = 0x1107;
 pub const TVM_SETITEMW: u32 = 0x113F;
 pub const TVGN_ROOT: usize = 0x0;
 pub const TVGN_NEXT: usize = 0x1;
@@ -1792,6 +1797,7 @@ extern "system" {
     pub fn SHChangeNotify(event: i32, flags: u32, item1: *const c_void, item2: *const c_void);
     pub fn SHGetPropertyStoreFromParsingName(path: *const u16, bind: *mut c_void, flags: u32, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHGetImageList(kind: i32, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+    pub fn SHGetIconOverlayIndexW(path: *const u16, icon_index: i32, flags: i32) -> i32;
     pub fn SHGetStockIconInfo(id: i32, flags: u32, info: *mut SHSTOCKICONINFO) -> HRESULT;
     pub fn SHCreateDataObject(folder: *const c_void, count: u32, items: *const *const c_void, inner: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     /// 多個項目合在一起的「內容」（`data` 是 IDataObject）

@@ -1,9 +1,7 @@
-Preview pane, a shorter right-click menu and settings export:
-• Preview pane: the contents and details of the selected item on the right of the list (the button at the top right or Alt+P)
-• A shorter right-click menu: turn it on in Settings › Right-click menu to see only the items you tick
-• The right-click menu opens instantly, and items added by other apps no longer make the window stop responding
-• Export and import your settings when moving to another PC (Settings › Import & export), and bring over File Explorer's pinned folders
-• Drag a pin onto the middle of another pin in the sidebar to put both in a new section
-• Settings › On startup: new tabs can always open This PC or your start folder
-• Sorting by name now matches File Explorer, and protected system files stay hidden even with Hidden items on
-• Fixed Properties opening only the first of several selected items, the right-click menu being too tall on Windows 10, and tearing while dragging dividers
+Copy path, a compact sidebar and reorganized settings:
+• Right-click the path bar or a tab to Copy path; on the path bar you get the level you clicked
+• Settings › Sidebar has a new “Compact sidebar” that indents less, so you see more of long folder names
+• Settings are reorganized: sidebar options have their own Sidebar page, and Theme & colors is now part of Personalization
+• The introduction after an update appears right away
+• Shortcuts and programs show their own icons in Medium, Large and Tiles views too
+• Fixed the tab scroll buttons not working with many tabs, expand arrows on sidebar folders with no subfolders, and rows in Details view sometimes showing only a gray highlight

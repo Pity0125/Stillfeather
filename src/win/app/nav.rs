@@ -288,6 +288,8 @@ impl App {
         }
         // 重新讀取同一個資料夾（F5、Stillfeather 自己的檔案作業之後）：側欄裡展開的這個資料夾也跟著更新
         let mut tree_sync: Option<Vec<(String, bool)>> = None;
+        // 讀到的資料夾裡有沒有子資料夾：側欄的展開箭頭跟著
+        let mut tree_has: Option<bool> = None;
         // 重新讀取目前的資料夾，它卻已經不在了（例如隱藏期間被別的程式刪除）：改顯示還在的上一層
         let mut gone: Option<(String, String)> = None;
         match result {
@@ -367,6 +369,9 @@ impl App {
                 tab.view = ViewState::default();
                 tab.status = folder_status(tab.entries.len(), listing.skipped);
                 tab.skipped = listing.skipped;
+                if tab.path != paths::NETWORK_PAGE {
+                    tree_has = Some(tab.entries.iter().any(|e| e.is_dir));
+                }
                 if tab.path == paths::NETWORK_PAGE {
                     // 側欄「網路」下面的電腦跟著這次找到的
                     tree_sync = Some(network::computer_names(&tab.entries));
@@ -412,6 +417,10 @@ impl App {
         if let Some(folders) = tree_sync {
             let path = self.tabs[&tab_id].path.clone();
             self.sync_tree_folder(&path, &folders);
+        }
+        if let Some(has) = tree_has {
+            let path = self.tabs[&tab_id].path.clone();
+            self.note_tree_folder(&path, has);
         }
         self.update_chrome();
         // 效能記錄：從開始讀取到清單換好（含背景列舉、排序與畫面更新）

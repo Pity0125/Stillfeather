@@ -142,7 +142,7 @@ impl NewTab {
     }
 }
 
-/// 預覽窗格裡可以開關的內容（Rust 版專用；設定 › 預覽），照窗格由上到下的順序
+/// 預覽窗格裡可以開關的內容（Rust 版專用；設定 › 預覽視窗），照窗格由上到下的順序
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneItem {
     /// 檔案內容的預覽（圖片、影片、PDF、文字、文件）；關掉時只放大圖示
@@ -274,16 +274,16 @@ pub const MAX_FAVORITES: usize = 100;
 pub const TEXT_SIZES: [u32; 4] = [100, 115, 130, 150];
 pub const TEXT_SIZE_MIN: u32 = 100;
 pub const TEXT_SIZE_MAX: u32 = 200;
-/// 工具列（檔案清單上方的動作列）按鈕與圖示的大小（百分比）：設定 › 文字與語言 的四個級距，和文字大小一樣選。
+/// 工具列（檔案清單上方的動作列）按鈕與圖示的大小（百分比）：設定 › 檔案瀏覽 的四個級距，和文字大小一樣選。
 /// 設定檔手改成其他值也接受（收進 [`ICON_SIZE_MIN`]～[`ICON_SIZE_MAX`]）
 pub const ICON_SIZES: [u32; 4] = [100, 125, 150, 175];
 pub const ICON_SIZE_MIN: u32 = 100;
 pub const ICON_SIZE_MAX: u32 = 200;
-/// 右鍵選單的大小（百分比）：設定 › 文字與語言 的四個級距。手改的其他值收進 [`MENU_SIZE_MIN`]～[`MENU_SIZE_MAX`]
+/// 右鍵選單的大小（百分比）：設定 › 右鍵選單 的四個級距。手改的其他值收進 [`MENU_SIZE_MIN`]～[`MENU_SIZE_MAX`]
 pub const MENU_SIZES: [u32; 4] = [100, 115, 130, 150];
 pub const MENU_SIZE_MIN: u32 = 80;
 pub const MENU_SIZE_MAX: u32 = 200;
-/// 收合側欄（只剩圖示）時的圖示大小（百分比）：設定 › 文字與語言 的四個級距。手改的其他值收進 [`RAIL_SIZE_MIN`]～[`RAIL_SIZE_MAX`]
+/// 收合側欄（只剩圖示）時的圖示大小（百分比）：設定 › 側欄 的四個級距。手改的其他值收進 [`RAIL_SIZE_MIN`]～[`RAIL_SIZE_MAX`]
 pub const RAIL_SIZES: [u32; 4] = [100, 125, 150, 175];
 pub const RAIL_SIZE_MIN: u32 = 80;
 pub const RAIL_SIZE_MAX: u32 = 200;
@@ -369,6 +369,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// 側欄的磁碟名稱下面畫用量條、寫剩餘空間（Rust 版專用）
     pub sidebar_drive_space: bool,
+    /// 「側欄緊湊排列」：展開箭頭貼著圖示、每一層只縮排一點（像檔案總管）
+    pub sidebar_compact: bool,
     /// 側欄「本機」底下的磁碟和手機收起來（Rust 版專用；按「本機」前面的箭頭切換）
     pub drives_collapsed: bool,
     /// 上方功能列（篩選籤與動作按鈕）收合起來（Rust 版專用；功能列下緣的箭頭切換）
@@ -472,6 +474,7 @@ impl Default for Settings {
             start_folder: None,
             sidebar_collapsed: false,
             sidebar_drive_space: true,
+            sidebar_compact: false,
             drives_collapsed: false,
             toolbar_collapsed: false,
             second_pane: SecondPane::Last,
@@ -904,6 +907,7 @@ impl Settings {
         // 收合側欄與狀態列的檢視按鈕只是外觀：看不懂就用預設值
         s.sidebar_collapsed = matches!(root.get("SidebarCollapsed"), Some(Value::Bool(true)));
         s.sidebar_drive_space = !matches!(root.get("SidebarDriveSpace"), Some(Value::Bool(false)));
+        s.sidebar_compact = matches!(root.get("SidebarCompact"), Some(Value::Bool(true)));
         s.drives_collapsed = matches!(root.get("DrivesCollapsed"), Some(Value::Bool(true)));
         s.toolbar_collapsed = matches!(root.get("ToolbarCollapsed"), Some(Value::Bool(true)));
         // 第二欄的位置：看不懂就沿用上次
@@ -967,7 +971,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -991,6 +995,7 @@ impl Settings {
             opt(&self.start_folder),
             self.sidebar_collapsed,
             self.sidebar_drive_space,
+            self.sidebar_compact,
             self.drives_collapsed,
             self.toolbar_collapsed,
             json::quote(self.second_pane.as_str()),
@@ -1164,6 +1169,7 @@ mod tests {
             start_folder: Some(r"D:\工作".into()),
             sidebar_collapsed: true,
             sidebar_drive_space: false,
+            sidebar_compact: true,
             drives_collapsed: true,
             toolbar_collapsed: true,
             second_pane: SecondPane::Folder,
@@ -1283,6 +1289,10 @@ mod tests {
     fn drives_toolbar_and_second_pane_are_lenient() {
         let d = Settings::default();
         assert!(d.sidebar_drive_space && !d.drives_collapsed && !d.toolbar_collapsed);
+        // 側欄緊湊排列：預設關，只有寫 true 才開
+        assert!(!d.sidebar_compact);
+        assert!(Settings::from_json(r#"{"SidebarCompact": true}"#).unwrap().sidebar_compact);
+        assert!(!Settings::from_json(r#"{"SidebarCompact": "yes"}"#).unwrap().sidebar_compact);
         assert_eq!(d.second_pane, SecondPane::Last);
         let s = Settings::from_json(r#"{"SidebarDriveSpace": false, "DrivesCollapsed": true, "ToolbarCollapsed": true, "SecondPane": "Folder", "SecondPaneFolder": "D:\\工作"}"#).unwrap();
         assert!(!s.sidebar_drive_space && s.drives_collapsed && s.toolbar_collapsed);

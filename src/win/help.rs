@@ -641,7 +641,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     // ---- 快速預覽（按鍵照目前的快速鍵寫）
     let k = preview_key.map(|c| c.inline_label()).unwrap_or_default();
     let mode = if !settings.preview {
-        s(tr!("快速預覽目前關閉（設定 › 預覽）。右鍵選單的「快速預覽」照樣可以用。", "Quick preview is off (Settings › Preview). “Quick preview” in the right-click menu still works."))
+        s(tr!("快速預覽目前關閉（設定 › 預覽視窗）。右鍵選單的「快速預覽」照樣可以用。", "Quick preview is off (Settings › Preview). “Quick preview” in the right-click menu still works."))
     } else if settings.space_preview {
         match preview_key {
             Some(_) => trf!("目前是按鍵預覽：滑鼠停在項目上、按住{k}就預覽，放開就關閉。", "Preview with a key is on: hover over an item and hold {k} to preview it; release to close."),
@@ -656,12 +656,12 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
     let mut about = vec![Block::Text(mode)];
     about.push(Block::Text(match preview_key {
         Some(c) => trf!(
-            "在設定 › 預覽可以換成「按鍵預覽」（只有按住{k}才預覽），或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按{}或 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 改。",
+            "在設定 › 預覽視窗可以換成「按鍵預覽」（只有按住{k}才預覽），或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按{}或 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 改。",
             "In Settings › Preview you can switch to “Preview with a key” (preview only while holding {k}) or turn quick preview off. “Quick preview” in the right-click menu opens in the middle of the window and stays open until you press {} or Esc. Change the preview key in Settings › Shortcuts.",
             c.inline_label()
         ),
         None => s(tr!(
-            "在設定 › 預覽可以換成「按鍵預覽」，或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 設定。",
+            "在設定 › 預覽視窗可以換成「按鍵預覽」，或取消「啟用快速預覽」。右鍵選單的「快速預覽」在畫面中間開啟並維持開著，按 Esc 關閉。預覽的按鍵可以在 設定 › 快速鍵 設定。",
             "In Settings › Preview you can switch to “Preview with a key” or turn quick preview off. “Quick preview” in the right-click menu opens in the middle of the window and stays open until you press Esc. Set the preview key in Settings › Shortcuts."
         )),
     }));
@@ -679,12 +679,12 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             let k = c.inline_label();
             let k = k.trim_end();
             trf!(
-                "按右上角的「預覽窗格」按鈕或{k}，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽 勾選。",
+                "按右上角的「預覽窗格」按鈕或{k}，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽視窗 勾選。",
                 "Press the “Preview pane” button at the top right, or {k}, to keep the selected item's contents and details to the right of the list; in dual-pane mode it follows the active pane. Drag its left edge to resize it, and pick the details to show in Settings › Preview."
             )
         }
         None => s(tr!(
-            "按右上角的「預覽窗格」按鈕，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽 勾選。",
+            "按右上角的「預覽窗格」按鈕，清單右邊就固定顯示選取項目的內容和資訊，雙欄時跟著作用中那一欄。拖左邊的分隔線調整寬度；要顯示哪些資訊在 設定 › 預覽視窗 勾選。",
             "Press the “Preview pane” button at the top right to keep the selected item's contents and details to the right of the list; in dual-pane mode it follows the active pane. Drag its left edge to resize it, and pick the details to show in Settings › Preview."
         )),
     };
@@ -812,12 +812,12 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it, and Settings › List columns chooses which columns show. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
             ))),
             Block::Text(s(tr!(
-                "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）的圖示另外在 設定 › 文字與語言 的「工具列圖示大小」放大到 175%；檔案、資料夾、分頁與側欄的右鍵選單在同一頁的「右鍵選單大小」放大到 150%。",
-                "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%. The row of buttons above the file list (New folder, Cut, Copy… Sort, View) has its own “Toolbar icon size” in Settings › Text & language, up to 175%, and right-click menus have “Right-click menu size” on the same page, up to 150%."
+                "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）的圖示另外在 設定 › 檔案瀏覽 的「工具列圖示大小」放大到 175%；檔案、資料夾、分頁與側欄的右鍵選單在 設定 › 右鍵選單 的「右鍵選單大小」放大到 150%。",
+                "“View › Text size” (or Settings › Text & language) enlarges file names, columns, the sidebar, tabs, the path bar, filters, menus and dialogs up to 150%. The row of buttons above the file list (New folder, Cut, Copy… Sort, View) has its own “Toolbar icon size” in Settings › Browsing, up to 175%, and right-click menus have “Right-click menu size” in Settings › Right-click menu, up to 150%."
             ))),
             Block::Text(s(tr!(
-                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 主題與顏色 的「圖示樣式」可以把側欄、分頁和「本機」頁的資料夾與磁碟圖示換成 Windows 的。「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 側欄圖示 可以把左上角的圖示換成自己的圖片、調整大小或稍微移動位置，只拿掉「Stillfeather」字樣，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
-                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Settings › Theme & colors › Icon style switches the folder and drive icons in the sidebar, tabs and This PC to Windows’ own. Under Custom colors on the same page, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Sidebar logo replaces the logo at the top left with your own picture, resizes or nudges it, hides just the “Stillfeather” name, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
+                "設定裡點選主題、文字大小等，主視窗會先換成那個樣子給你看，按「儲存」才記下來，按「取消」改回去。設定 › 個人化 › 主題與顏色 的「圖示樣式」可以把側欄、分頁和「本機」頁的資料夾與磁碟圖示換成 Windows 的。「自訂顏色（進階）」按「選色…」用色盤挑顏色：焦點在色盤或色相條上時方向鍵一次動一格（按住 Shift 一次 10 格），也可以直接打色碼或 R G B、H S V。設定 › 個人化 › 左上角圖示 可以把左上角的圖示換成自己的圖片、調整大小或稍微移動位置，只拿掉「Stillfeather」字樣，或連名稱一起不顯示（資料夾樹往上補滿，說明按鈕移到右上角）。",
+                "Settings show their effect in the main window as you click (themes, text size and more); Save keeps them and Cancel puts things back. Settings › Personalization › Theme & colors › Icon style switches the folder and drive icons in the sidebar, tabs and This PC to Windows’ own. Under Custom colors on the same page, press “Pick…” to choose from a color area: with the area or hue bar focused, arrow keys move one step (hold Shift for 10), or type a hex code or R G B / H S V values. Settings › Personalization › Top-left logo replaces the logo at the top left with your own picture, resizes or nudges it, hides just the “Stillfeather” name, or hides the logo and name (the folder tree moves up and Help moves to the top right)."
             ))),
             Block::Text(s(tr!(
                 "清單和側欄的捲軸平常不顯示：捲動時，或滑鼠移到右緣時，才出現一條細線，按著可以拖。Windows 打開「一律顯示捲軸」時一直顯示。",
@@ -836,12 +836,12 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Section(s(tr!("收合側欄", "Collapsing the sidebar"))),
             Block::Text(collapse),
             Block::Text(s(tr!(
-                "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。圖示大小在 設定 › 文字與語言 調整；下次開啟時照上次收合或展開。",
-                "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Change the icon size in Settings › Text & language; Stillfeather opens the sidebar the way you left it."
+                "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。圖示大小在 設定 › 側欄 調整；下次開啟時照上次收合或展開。",
+                "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Change the icon size in Settings › Sidebar; Stillfeather opens the sidebar the way you left it."
             ))),
             Block::Text(s(tr!(
-                "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 檔案瀏覽 關掉「側欄顯示磁碟容量」，磁碟照樣列出。",
-                "In a narrow sidebar the drive name comes first: the free space is shortened, then left out, keeping the usage bar. To hide the free space and the bar, turn off “Show drive space in the sidebar” in Settings › Browsing; the drives stay listed."
+                "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 側欄 關掉「側欄顯示磁碟容量」，磁碟照樣列出。覺得箭頭和縮排太佔位置，在同一頁打開「側欄緊湊排列」。",
+                "In a narrow sidebar the drive name comes first: the free space is shortened, then left out, keeping the usage bar. To hide the free space and the bar, turn off “Show drive space in the sidebar” in Settings › Sidebar; the drives stay listed. If the arrows and indents take too much room, turn on “Compact sidebar” on the same page."
             ))),
             Block::Section(s(tr!("「本機」：所有磁碟", "This PC: all drives"))),
             Block::Text(s(tr!(

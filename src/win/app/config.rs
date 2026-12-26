@@ -205,12 +205,19 @@ impl App {
     /// 現在跳出更新提醒會不會打斷使用者：Stillfeather 要在前景，而且沒有對話方塊或選單開著、
     /// 沒有在拖曳、重新命名或輸入路徑
     pub(in crate::win) fn ready_for_prompt(&self) -> bool {
-        let front = unsafe { GetForegroundWindow() == self.hwnd && IsWindowEnabled(self.hwnd) != 0 };
-        front
+        let front = unsafe { GetForegroundWindow() == self.hwnd };
+        front && !crate::win::update::ui_busy() && self.idle_for_prompt()
+    }
+
+    /// 可以跳出視窗，但不要求主視窗在最前面、也不等使用者停手（`ui_busy` 看的是整台電腦的鍵盤滑鼠，
+    /// 滑鼠一直在動就會一直等）：沒有跳出其他視窗、沒有開著選單、沒有在改名或拖曳
+    pub(in crate::win) fn idle_for_prompt(&self) -> bool {
+        let enabled = unsafe { IsWindowEnabled(self.hwnd) != 0 };
+        enabled
             && self.renaming.is_none()
             && self.drag.is_none()
             && !self.address_editing
-            && !crate::win::update::ui_busy()
+            && !crate::win::update::gui_busy()
     }
 
     /// 設為／取消預設檔案總管（Win+E 與開啟資料夾）。只改目前使用者的登錄，不需要系統管理員權限。

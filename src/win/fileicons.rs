@@ -32,11 +32,13 @@ struct Request {
     shortcut: bool,
 }
 
-/// 一個要求的結果：圖示（0 表示取不到；收到的一方負責 DestroyIcon）
+/// 一個要求的結果：小圖示（0 表示取不到；收到的一方負責 DestroyIcon），和大圖示檢視用的系統圖示
 pub struct Done {
     key: String,
     ext: String,
     icon: HICON,
+    /// 系統影像清單的索引，高 8 位元是覆蓋圖示（捷徑箭頭，見 icons::sized_system_icon）；取不到是 -1
+    system: i32,
 }
 
 #[derive(Default)]
@@ -104,7 +106,7 @@ impl FileIcons {
     /// 工作執行緒取到一個圖示：加進影像清單，稍後合併重畫清單
     pub fn on_result(&mut self, owner: HWND, done: Done, icons: &mut Icons) {
         self.pending.remove(&done.key);
-        let added = done.icon != 0 && icons.add_file_icon(&done.key, &done.ext, done.icon).is_some();
+        let added = done.icon != 0 && icons.add_file_icon(&done.key, &done.ext, done.icon, done.system).is_some();
         if done.icon != 0 {
             unsafe {
                 DestroyIcon(done.icon);
@@ -152,11 +154,11 @@ fn worker_thread(shared: Arc<Shared>, owner: HWND) {
                 q = g;
             }
         };
-        let icon = unsafe { load(&req) };
+        let (icon, system) = unsafe { load(&req) };
         if let Ok(mut q) = shared.queue.lock() {
             q.busy -= 1;
         }
-        let done = Box::into_raw(Box::new(Done { key: req.key, ext, icon }));
+        let done = Box::into_raw(Box::new(Done { key: req.key, ext, icon, system }));
         if unsafe { PostMessageW(owner, WM_APP_FILE_ICON, 0, done as LPARAM) } == 0 {
             // 主視窗已經關了
             let d = unsafe { Box::from_raw(done) };
@@ -169,14 +171,17 @@ fn worker_thread(shared: Arc<Shared>, owner: HWND) {
     }
 }
 
-/// 用完整路徑向 Windows 取這個檔案的小圖示（捷徑類加上捷徑箭頭）。取不到時回傳 0。
-unsafe fn load(req: &Request) -> HICON {
+/// 用完整路徑向 Windows 取這個檔案的小圖示（捷徑類加上捷徑箭頭）和它在系統影像清單的位置（[`Done::system`]）。
+/// 取不到時回傳 (0, -1)。
+unsafe fn load(req: &Request) -> (HICON, i32) {
     // 殼層的函式不接受 \\?\ 開頭的延伸路徑：用原本的路徑（太長取不到時就維持副檔名的圖示）
     let path = super::util::wide(&req.path);
     let mut info: SHFILEINFOW = std::mem::zeroed();
-    let flags = SHGFI_ICON | SHGFI_SMALLICON | if req.shortcut { SHGFI_LINKOVERLAY } else { 0 };
+    let flags = SHGFI_ICON | SHGFI_SMALLICON | SHGFI_SYSICONINDEX | if req.shortcut { SHGFI_LINKOVERLAY } else { 0 };
     if SHGetFileInfoW(path.as_ptr(), 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, flags) == 0 {
-        return 0;
+        return (0, -1);
     }
-    info.hIcon
+    let overlay = if req.shortcut { SHGetIconOverlayIndexW(std::ptr::null(), 0, IDO_SHGIOI_LINK) } else { 0 };
+    let system = if info.iIcon < 0 { -1 } else { (info.iIcon & 0x00FF_FFFF) | (overlay.clamp(0, 15) << 24) };
+    (info.hIcon, system)
 }

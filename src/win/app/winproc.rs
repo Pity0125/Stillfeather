@@ -294,6 +294,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::DriveSpaceDone { remote } => a.on_drive_space_done(remote),
                 WorkerMsg::SearchDone { tab, generation, result } => a.on_search_done(tab, generation, result),
                 WorkerMsg::Tree { item, token, result } => a.on_tree_children(item, token, result),
+                WorkerMsg::TreeArrows { show_hidden, found } => a.on_tree_arrows(show_hidden, found),
                 WorkerMsg::CrumbMenu { token, result } => crumbmenu::on_loaded(&mut a.crumb_menu, token, result, &a.theme, a.icons.icon_px),
                 WorkerMsg::Preview { generation, path, result } => {
                     crate::win::crashlog::crumb("主視窗：收到預覽結果");

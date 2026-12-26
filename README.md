@@ -127,7 +127,7 @@ Keep several tabs in one window, split it in two when you want to compare, and d
 |---|---|
 | Ctrl+T, Ctrl+N, the **+** button, or double-click an empty part of the tab bar | New tab, showing the current folder; **Settings › On startup** can make it open This PC or your start folder instead |
 | Ctrl+W, middle-click a tab, or its **×** | Close tab |
-| Ctrl+Tab, Ctrl+PgUp / PgDn, or scroll the wheel on the tab bar | Switch tabs |
+| Ctrl+Tab, Ctrl+PgUp / PgDn, or scroll the wheel on the tab bar | Switch tabs (when they don't all fit, the wheel and ‹ › scroll the row without switching) |
 | Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+T | Reopen the tab you just closed (up to 20, with its place, history and selection) |
 | Right-click a tab | New, duplicate, copy path, move left, move right, close |
@@ -206,7 +206,7 @@ User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive
 |---|---|
 | Recent files | Files any program opened lately, as Windows records them, newest first, up to 150 |
 | Recycle Bin | Browse and restore deleted items; right-click to empty it (see [section 10](#files)) |
-| Drives | Named as in File Explorer ("Windows (C:)"), with a usage bar and free space that turns red under 10%; updated every 3 seconds while the window is in front. In a narrow sidebar the name comes first and the free space is shortened or left out; turn off **Show drive space in the sidebar** in **Settings › Browsing** to list just the names |
+| Drives | Named as in File Explorer ("Windows (C:)"), with a usage bar and free space that turns red under 10%; updated every 3 seconds while the window is in front. In a narrow sidebar the name comes first and the free space is shortened or left out; turn off **Show drive space in the sidebar** in **Settings › Sidebar** to list just the names |
 | This PC | Sidebar drives and phones sit under it, and its arrow tucks them away. Click it for one page with every drive and its usage; going up from a drive's root or typing "This PC" in the path bar gets there too, and it can be your start folder |
 | Phones and cameras | Plugged in with USB (set to "File transfer"), they show up under Drives and on This PC: browse, drag and drop, copy and paste, rename, delete and make folders; opening a file copies it to your PC first. No subfolder search, previews or notes |
 | Network | The same list as Network in File Explorer: computers and devices on your local network, with the computers also listed when you expand Network in the sidebar. Double-click a computer for its shared folders (Windows asks you to sign in if needed); other devices are opened by Windows. Computers can be opened in a new tab, pinned, or have their path copied; right-click empty space or the sidebar entry to map or disconnect a network drive or open advanced sharing settings. With network discovery off the page is empty and offers a button to turn it on |
@@ -518,9 +518,9 @@ Make it look the way you like. Changes show in the main window right away (**Can
 
 ### Your own sidebar logo
 
-The top-left corner starts with an owl and the name "Stillfeather". Swap in your company logo, a seal or any picture you like (Settings › Sidebar logo).
+The top-left corner starts with an owl and the name "Stillfeather". Swap in your company logo, a seal or any picture you like (Settings › Personalization › Top-left logo).
 
-![In Settings › Sidebar logo, choosing a picture, hiding the "Stillfeather" name, then adjusting size and position](docs/logo-en.gif)
+![In Settings › Personalization, choosing a picture, hiding the "Stillfeather" name, then adjusting size and position](docs/logo-en.gif)
 
 - PNG, JPG, BMP, GIF, ICO and other common pictures work; a PNG with a transparent background looks best
 - Hide the name to give the picture the full width; nudge its size (50–300%) and position with the buttons
@@ -529,7 +529,7 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 
 ### Eight themes, or your own colors
 
-An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows.
+Choose under Settings › Personalization › Theme & colors. An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows.
 
 ![The eight themes, each tile split into light on the left and dark on the right: Clay, Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite](docs/themes-en.png)
 
@@ -538,14 +538,15 @@ An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Ro
 
 ### Sizes, layout and language
 
-| Setting | Range |
-|---|---|
-| Text size (file names, sidebar, tabs, menus, dialogs) | 100–150%, also from the View menu |
-| Toolbar icon size | 100–175% |
-| Right-click menu size | 100–150% |
-| Collapsed sidebar icon size | 100–175% |
-| Compact list | Shorter rows, more on screen |
-| Language | English, 繁體中文, 简体中文 (mainland wording), or follow the system |
+| Setting | Settings page | Range |
+|---|---|---|
+| Text size (file names, sidebar, tabs, menus, dialogs) | Text & language | 100–150%, also from the View menu |
+| Toolbar icon size | Browsing | 100–175% |
+| Right-click menu size | Right-click menu | 100–150% |
+| Collapsed sidebar icon size | Sidebar | 100–175% |
+| Compact list | Browsing | Shorter rows, more on screen |
+| Compact sidebar | Sidebar | Arrows next to the icons and a smaller indent per level, like File Explorer |
+| Language | Text & language | English, 繁體中文, 简体中文 (mainland wording), or follow the system |
 
 ### Keys and help
 

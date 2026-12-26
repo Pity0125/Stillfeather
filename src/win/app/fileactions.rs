@@ -774,6 +774,7 @@ impl App {
         // 資料夾大小、磁碟空間都可能變了
         self.sizes_op_finished();
         self.refresh_drive_space(true);
+        self.recheck_leaf_arrows();
         let sources = std::mem::take(&mut self.op_sources);
         let dest = self.op_dest.take();
         let paste_cut = self.paste_cut.take();

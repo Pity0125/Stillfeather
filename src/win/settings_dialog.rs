@@ -63,6 +63,10 @@ const T_START_PICK: u16 = 14;
 const T_START_RESET: u16 = 15;
 const T_START_DRIVES: u16 = 55;
 const T_DRIVE_SPACE: u16 = 58;
+const T_SIDEBAR_COMPACT: u16 = 65;
+/// 「個人化」上面的兩個分頁
+const TAB_THEME: u16 = 66;
+const TAB_LOGO: u16 = 67;
 /// 「雙欄第二欄的位置」下拉選單
 const SECOND_PANE: u16 = 59;
 /// 「新分頁開啟」下拉選單
@@ -163,9 +167,21 @@ const P_COLUMNS: usize = 9;
 const P_STARTUP: usize = 10;
 const P_BACKUP: usize = 11;
 const P_MENU: usize = 12;
-const PAGES: usize = 13;
-/// 左邊導覽由上到下的順序
-const NAV_ORDER: [usize; PAGES] = [P_TEXT, P_THEME, P_BRAND, P_STARTUP, P_BROWSE, P_COLUMNS, P_MENU, P_PREVIEW, P_WINDOWS, P_BACKUP, P_ABOUT, P_SHORTCUTS, P_FEEDBACK];
+const P_SIDEBAR: usize = 13;
+const PAGES: usize = 14;
+/// 左邊導覽由上到下的順序。「左上角圖示」（P_BRAND）不在導覽上：它和主題是「個人化」的兩個分頁
+const NAV_ORDER: [usize; PAGES - 1] = [P_THEME, P_TEXT, P_SIDEBAR, P_BROWSE, P_COLUMNS, P_PREVIEW, P_MENU, P_STARTUP, P_SHORTCUTS, P_WINDOWS, P_BACKUP, P_ABOUT, P_FEEDBACK];
+/// 導覽分組：這些位置前面多留一點空、畫一條線（外觀｜視窗各區｜開啟與操作｜其他）
+const NAV_GROUPS: [usize; 3] = [2, 7, 10];
+
+/// 這一頁在導覽上標示哪一項
+fn nav_page(page: usize) -> usize {
+    if page == P_BRAND {
+        P_THEME
+    } else {
+        page
+    }
+}
 /// 起始畫面的三個選項，依畫面上由上到下的順序
 const STARTUPS: [Startup; 3] = [Startup::Home, Startup::Restore, Startup::Folders];
 /// 快速鍵的功能分類按鈕（依 keylist::SECTIONS 的順序）與命令清單
@@ -178,12 +194,12 @@ fn page_title(page: usize) -> &'static str {
     match page {
         P_TEXT => tr!("文字與語言", "Text & language"),
         P_SHORTCUTS => tr!("快速鍵", "Shortcuts"),
-        P_THEME => tr!("主題與顏色", "Theme & colors"),
-        P_BRAND => tr!("側欄圖示", "Sidebar logo"),
+        P_THEME | P_BRAND => tr!("個人化", "Personalization"),
+        P_SIDEBAR => tr!("側欄", "Sidebar"),
         P_STARTUP => tr!("起始畫面", "On startup"),
         P_BROWSE => tr!("檔案瀏覽", "Browsing"),
         P_COLUMNS => tr!("清單欄位", "List columns"),
-        P_PREVIEW => tr!("預覽", "Preview"),
+        P_PREVIEW => tr!("預覽視窗", "Preview"),
         P_WINDOWS => tr!("Windows 整合", "Windows integration"),
         P_BACKUP => tr!("匯入與匯出", "Import & export"),
         P_MENU => tr!("右鍵選單", "Right-click menu"),
@@ -192,8 +208,18 @@ fn page_title(page: usize) -> &'static str {
     }
 }
 
+/// 「還原預設值」寫的範圍：「個人化」的兩個分頁各還原各的
+fn reset_name(page: usize) -> &'static str {
+    match page {
+        P_THEME => tr!("主題與顏色", "Theme & colors"),
+        P_BRAND => tr!("左上角圖示", "Top-left logo"),
+        _ => page_title(page),
+    }
+}
+
 fn page_glyph(page: usize) -> char {
     match page {
+        P_SIDEBAR => glyph::SIDEBAR,
         P_TEXT => glyph::FONT_SIZE,
         P_THEME => glyph::PALETTE,
         P_BRAND => glyph::PHOTO,
@@ -248,7 +274,7 @@ enum SizeKind {
     Text,
     Icon,
     Menu,
-    /// 收合側欄的圖示（在「檔案瀏覽」）
+    /// 收合側欄的圖示（在「側欄」）
     Rail,
 }
 
@@ -362,6 +388,10 @@ struct State {
     done: bool,
     page: usize,
     nav: [HWND; PAGES],
+    /// 「個人化」的分頁按鈕（主題與顏色、左上角圖示），兩頁共用
+    brand_tabs: [HWND; 2],
+    /// 導覽分組線的高度
+    nav_lines: [i32; 3],
     /// 各分類的控制項（切換分類時顯示或隱藏）
     pages: [Vec<HWND>; PAGES],
     size_menus: [HWND; 4],
@@ -404,6 +434,8 @@ struct State {
     start_segments: [HWND; 3],
     /// 「側欄顯示磁碟容量」
     drive_space: HWND,
+    /// 「側欄緊湊排列」
+    sidebar_compact: HWND,
     /// 雙欄第二欄的位置：下拉選單、下面的說明，以及選到的值
     second_button: HWND,
     second_note: HWND,
@@ -985,10 +1017,14 @@ fn menu_scan_tick(dlg: HWND, st: &mut State) {
 fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
     match page {
         P_TEXT => {
-            for k in SIZE_KINDS {
-                set_size(st, k, k.of(s));
-            }
+            set_size(st, SizeKind::Text, s.text_size);
             set_language_choice(st, s.language);
+        }
+        P_SIDEBAR => {
+            controls::set_checked(st.drive_space, s.sidebar_drive_space);
+            controls::set_checked(st.sidebar_compact, s.sidebar_compact);
+            set_window_text(st.sidebar, &s.sidebar_width.to_string());
+            set_size(st, SizeKind::Rail, s.rail_icon_size);
         }
         P_THEME => {
             check_one(&st.segments, THEMES.iter().position(|m| *m == s.theme_mode));
@@ -1010,8 +1046,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
         P_BROWSE => {
             controls::set_checked(st.compact, s.compact_rows);
             controls::set_checked(st.extensions, s.show_extensions);
-            controls::set_checked(st.drive_space, s.sidebar_drive_space);
-            set_window_text(st.sidebar, &s.sidebar_width.to_string());
+            set_size(st, SizeKind::Icon, s.icon_size);
             set_window_text(st.split, &s.split_percent.to_string());
             st.second_pane.set(s.second_pane);
             *st.second_folder.borrow_mut() = s.second_pane_folder.clone();
@@ -1031,6 +1066,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             startup_changed(st);
         }
         P_MENU => {
+            set_size(st, SizeKind::Menu, s.menu_size);
             controls::set_checked(st.compact_menu, s.compact_menu);
             checklist::set(st.menu_list, menu_rows(&s.compact_show, &s.compact_hide));
         }
@@ -1685,7 +1721,7 @@ unsafe fn paint_icon_preview(hdc: HDC, st: &State) {
 
 /// 各分類的「還原預設值」按鈕文字：寫明只還原這個分類
 fn reset_text(page: usize) -> String {
-    trf!("還原「{}」的預設值", "Restore “{}” defaults", page_title(page))
+    trf!("還原「{}」的預設值", "Restore “{}” defaults", reset_name(page))
 }
 
 /// 切換到某個分類：只顯示它的控制項，左邊的導覽跟著標示，「還原預設值」換成這個分類的
@@ -1698,7 +1734,14 @@ fn show_page(dlg: HWND, st: &mut State, page: usize) {
             }
         }
     }
-    check_one(&st.nav, Some(st.page));
+    check_one(&st.nav, Some(nav_page(st.page)));
+    let personal = nav_page(st.page) == P_THEME;
+    for h in st.brand_tabs {
+        unsafe {
+            ShowWindow(h, if personal { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    check_one(&st.brand_tabs, Some((st.page == P_BRAND) as usize));
     if st.page == P_STARTUP {
         startup_changed(st);
     }
@@ -1769,7 +1812,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.sidebar_width = window_text(st.sidebar)
         .trim()
         .parse()
-        .map_err(|_| (P_BROWSE, trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}.")))?;
+        .map_err(|_| (P_SIDEBAR, trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}.")))?;
     s.split_percent = window_text(st.split)
         .trim()
         .trim_end_matches('%')
@@ -1785,6 +1828,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
     s.sidebar_drive_space = controls::is_checked(st.drive_space);
+    s.sidebar_compact = controls::is_checked(st.sidebar_compact);
     s.second_pane = st.second_pane.get();
     s.second_pane_folder = st.second_folder.borrow().clone();
     s.new_tab = st.new_tab.get();
@@ -1800,8 +1844,14 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.preview_pane = controls::is_checked(st.pane_on);
     s.preview_pane_hidden = st.pane_items.iter().zip(PaneItem::ALL).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, item)| item).collect();
     s.update_reminders = controls::is_checked(st.reminders);
-    // 超出範圍的是側欄寬度或左欄比例（在「檔案瀏覽」），其他（文字大小）在「文字與語言」；顏色在上面就檢查過了
-    let page = if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&s.sidebar_width) || !(SPLIT_MIN..=SPLIT_MAX).contains(&s.split_percent) { P_BROWSE } else { P_TEXT };
+    // 超出範圍的是側欄寬度（在「側欄」）或左欄比例（在「檔案瀏覽」），其他（文字大小）在「文字與語言」；顏色在上面就檢查過了
+    let page = if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&s.sidebar_width) {
+        P_SIDEBAR
+    } else if !(SPLIT_MIN..=SPLIT_MAX).contains(&s.split_percent) {
+        P_BROWSE
+    } else {
+        P_TEXT
+    };
     s.validate().map_err(|e| (page, e))?;
     Ok(s)
 }
@@ -1858,8 +1908,10 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         result: None,
         integration,
         done: false,
-        page: P_TEXT,
+        page: NAV_ORDER[0],
         nav: [0; PAGES],
+        brand_tabs: [0; 2],
+        nav_lines: [0; 3],
         pages: Default::default(),
         size_menus: [0; 4],
         size_choice: std::cell::Cell::new(SIZE_KINDS.map(|k| k.of(current))),
@@ -1890,6 +1942,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         start_label: 0,
         start_segments: [0; 3],
         drive_space: 0,
+        sidebar_compact: 0,
         second_button: 0,
         second_note: 0,
         second_pane: Default::default(),
@@ -1944,12 +1997,19 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     let bar_top = ch - k(BAR_H);
 
     // 左邊：分類導覽
-    let nav_h = k(36);
+    let nav_h = k(34);
     // 依導覽的順序建立（Tab 鍵的順序也一樣）
+    let mut nav_y = k(14);
     for (at, page) in NAV_ORDER.into_iter().enumerate() {
-        let r = RECT::new(k(12), k(16) + at as i32 * (nav_h + k(4)), k(NAV_W) - k(24), nav_h);
+        if let Some(i) = NAV_GROUPS.iter().position(|g| *g == at) {
+            st.nav_lines[i] = nav_y + k(4);
+            nav_y += k(11);
+        }
+        let r = RECT::new(k(12), nav_y, k(NAV_W) - k(24), nav_h);
         st.nav[page] = button(dlg, NAV_FIRST + page as u16, Kind::Nav(page_glyph(page)), page_title(page), r, &st.fonts);
+        nav_y += nav_h + k(3);
     }
+    debug_assert!(nav_y <= bar_top, "導覽放不下：{nav_y} > {bar_top}");
 
     // 右邊：各分類的內容
     let x0 = k(NAV_W + MARGIN);
@@ -1962,80 +2022,65 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     // 勾選方塊的文字從這裡開始（說明文字對齊它）
     let toggle_text = x0 + t.s(34);
     let heading_h = theme::line_height(f_heading) + t.s(4);
-    for page in 0..PAGES {
+    for page in (0..PAGES).filter(|p| nav_page(*p) != P_THEME) {
         let h = label(dlg, page_title(page), RECT::new(x0, k(22), full_w, heading_h), f_heading);
         st.pages[page].push(h);
     }
     let top = k(22) + heading_h + k(18);
+    // 「個人化」用分頁按鈕代替標題
+    let tab_w = k(tr!(130, 150));
+    for (i, (cid, text)) in [(TAB_THEME, reset_name(P_THEME)), (TAB_LOGO, reset_name(P_BRAND))].into_iter().enumerate() {
+        st.brand_tabs[i] = button(dlg, cid, Kind::Segment, text, RECT::new(x0 + i as i32 * (tab_w + k(6)), k(18), tab_w, row_h), &st.fonts);
+    }
+
+    // 大小：標籤、下拉選單、右邊是說明，下面是用選到的大小畫的預覽（放得下最大的級距，切換時框的大小不變）。
+    // 回傳下一列的 y
+    let combo_w = k(166);
+    let line_of = |size: u32| {
+        let f = theme::ui_font(9, size, false, t.dpi);
+        let h = theme::line_height(f);
+        unsafe {
+            DeleteObject(f);
+        }
+        h
+    };
+    let size_row = |st: &mut State, page: usize, kind: SizeKind, title: &str, icon: char, text: &str, preview_h: i32, y: i32| -> i32 {
+        let i = kind as usize;
+        let h = label(dlg, title, RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        st.pages[page].push(h);
+        let h = button(dlg, SIZE_MENU_FIRST + i as u16, Kind::Menu(icon), "", RECT::new(cx, y, combo_w, row_h), &st.fonts);
+        controls::set_combo(h);
+        st.size_menus[i] = h;
+        st.pages[page].push(h);
+        let nx = cx + combo_w + k(14);
+        let h = note(dlg, text, RECT::new(nx, y + (row_h - note_h * 2) / 2, right - nx, note_h * 2), f_small);
+        st.pages[page].push(h);
+        let y = y + row_h + k(8);
+        st.size_previews[i] = RECT::new(cx, y, ctrl_w, preview_h);
+        y + preview_h + k(14)
+    };
 
     // 文字與語言
     {
         let p = P_TEXT;
-        let mut y = top;
-        // 每一種大小：下拉選單、右邊是說明，下面是用選到的大小畫的預覽（放得下最大的級距，切換時框的大小不變）
-        let combo_w = k(166);
-        let nx = cx + combo_w + k(14);
-        let side_note = |st: &mut State, text: &str, y: i32, lines: i32| {
-            let h = note(dlg, text, RECT::new(nx, y + (row_h - note_h * lines) / 2, right - nx, note_h * lines), f_small);
-            st.pages[p].push(h);
-        };
-        let line_of = |size: u32| {
-            let f = theme::ui_font(9, size, false, t.dpi);
-            let h = theme::line_height(f);
-            unsafe {
-                DeleteObject(f);
-            }
-            h
-        };
-        let toggle_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first().map(|c| c.label()));
-        let rail_note = match toggle_key {
-            Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", key),
-            None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons").to_string(),
-        };
-        let rows = [
-            (
-                tr!("文字大小", "Text size"),
-                glyph::FONT_SIZE,
-                tr!("檔名、側欄、分頁與視窗的文字，在檢視選單也能切換", "File names, sidebar, tabs and dialogs (also in the View menu)"),
-                line_of(TEXT_SIZES[3]) + t.s(18),
-            ),
-            (
-                tr!("工具列圖示大小", "Toolbar icon size"),
-                glyph::VIEW_MEDIUM,
-                tr!("檔案清單上方那一排按鈕；視窗太窄時會自動縮小一點", "Buttons above the file list; a bit smaller in narrow windows"),
-                scale(34 * ICON_SIZES[3] as i32 / 100, t.dpi) + k(12),
-            ),
-            (
-                tr!("右鍵選單大小", "Right-click menu size"),
-                glyph::VIEW_DETAILS,
-                tr!("在檔案、資料夾、分頁與側欄按右鍵時跳出的選單", "Right-click menus for files, folders, tabs and the sidebar"),
-                line_of(MENU_SIZES[3]) + scale(14 * MENU_SIZES[3] as i32 / 100, t.dpi) + t.s(10),
-            ),
-            (
-                tr!("收合側欄圖示大小", "Collapsed icon size"),
-                glyph::SIDEBAR,
-                rail_note.as_str(),
-                scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12),
-            ),
-        ];
-        for (i, (title, icon, text, preview_h)) in rows.into_iter().enumerate() {
-            let h = label(dlg, title, RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
-            st.pages[p].push(h);
-            let h = button(dlg, SIZE_MENU_FIRST + i as u16, Kind::Menu(icon), "", RECT::new(cx, y, combo_w, row_h), &st.fonts);
-            controls::set_combo(h);
-            st.size_menus[i] = h;
-            st.pages[p].push(h);
-            side_note(&mut st, text, y, 2);
-            y += row_h + k(8);
-            st.size_previews[i] = RECT::new(cx, y, ctrl_w, preview_h);
-            y += preview_h + k(16);
-        }
+        let y = size_row(
+            &mut st,
+            p,
+            SizeKind::Text,
+            tr!("文字大小", "Text size"),
+            glyph::FONT_SIZE,
+            tr!("檔名、側欄、分頁與視窗的文字，在檢視選單也能切換", "File names, sidebar, tabs and dialogs (also in the View menu)"),
+            line_of(TEXT_SIZES[3]) + t.s(18),
+            top,
+        );
         let h = label(dlg, tr!("介面語言", "Language"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         st.language = button(dlg, LANG_MENU, Kind::Menu(glyph::GLOBE), "", RECT::new(cx, y, combo_w, row_h), &st.fonts);
         controls::set_combo(st.language);
         st.pages[p].push(st.language);
-        side_note(&mut st, tr!("重新開啟 Stillfeather 才會套用", "Applies after Stillfeather restarts"), y, 1);
+        let nx = cx + combo_w + k(14);
+        let h = note(dlg, tr!("重新開啟 Stillfeather 才會套用", "Applies after Stillfeather restarts"), RECT::new(nx, y + (row_h - note_h) / 2, right - nx, note_h), f_small);
+        st.pages[p].push(h);
         debug_assert!(y + row_h <= bar_top, "文字與語言放不下：{} > {bar_top}", y + row_h);
     }
 
@@ -2151,7 +2196,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         y += row_h + k(4);
         let h = note(dlg, tr!("留白（或按「重設」）使用主題的顏色；格式為 #RRGGBB。", "Leave blank (or press Reset) to use the theme's color. Format: #RRGGBB"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
-        debug_assert!(y + note_h <= bar_top, "主題與顏色放不下：{} > {bar_top}", y + note_h);
+        debug_assert!(y + note_h <= bar_top, "個人化放不下：{} > {bar_top}", y + note_h);
     }
 
     // 側欄圖示
@@ -2248,10 +2293,6 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.compact = h;
         let (h, y) = toggle(&mut st, p, T_EXT, tr!("顯示副檔名", "Show file extensions"), None, x0, y);
         st.extensions = h;
-        let (h, y) = toggle(&mut st, p, T_DRIVE_SPACE, tr!("側欄顯示磁碟容量", "Show drive space in the sidebar"), Some(tr!("磁碟名稱下面的用量條和剩餘空間。關掉時只列出名稱。", "The usage bar and free space under each drive. When off, only the names are listed.")), x0, y);
-        st.drive_space = h;
-        let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels"), y);
-        st.sidebar = h;
         let (h, y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
         st.split = h;
         // 打開雙欄時第二欄的位置，下面一行寫選了什麼（指定資料夾時是路徑）
@@ -2287,7 +2328,35 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.views_note = note(dlg, "", RECT::new(cx, y, ctrl_w, h + t.s(2)), f_small);
         st.pages[p].push(st.views_note);
         y += h + k(12);
-        debug_assert!(y <= bar_top, "檔案瀏覽放不下：{y} > {bar_top}");
+        let y = size_row(
+            &mut st,
+            p,
+            SizeKind::Icon,
+            tr!("工具列圖示大小", "Toolbar icon size"),
+            glyph::VIEW_MEDIUM,
+            tr!("檔案清單上方那一排按鈕；視窗太窄時會自動縮小一點", "Buttons above the file list; a bit smaller in narrow windows"),
+            scale(34 * ICON_SIZES[3] as i32 / 100, t.dpi) + k(12),
+            y,
+        );
+        debug_assert!(y - k(14) <= bar_top, "檔案瀏覽放不下：{y} > {bar_top}");
+    }
+
+    // 側欄
+    {
+        let p = P_SIDEBAR;
+        let (h, y) = toggle(&mut st, p, T_DRIVE_SPACE, tr!("側欄顯示磁碟容量", "Show drive space in the sidebar"), Some(tr!("磁碟名稱下面的用量條和剩餘空間。關掉時只列出名稱。", "The usage bar and free space under each drive. When off, only the names are listed.")), x0, top);
+        st.drive_space = h;
+        let (h, y) = toggle(&mut st, p, T_SIDEBAR_COMPACT, tr!("側欄緊湊排列", "Compact sidebar"), Some(tr!("展開箭頭貼著圖示、每一層只縮排一點，像檔案總管那樣。", "Arrows sit next to the icons and each level indents less, like File Explorer.")), x0, y);
+        st.sidebar_compact = h;
+        let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels"), y);
+        st.sidebar = h;
+        let toggle_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first().map(|c| c.label()));
+        let rail_note = match toggle_key {
+            Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", key),
+            None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons").to_string(),
+        };
+        let y = size_row(&mut st, p, SizeKind::Rail, tr!("收合側欄圖示大小", "Collapsed icon size"), glyph::SIDEBAR, &rail_note, scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12), y);
+        debug_assert!(y - k(14) <= bar_top, "側欄放不下：{y} > {bar_top}");
     }
 
     // 起始畫面：開啟時要開什麼（三選一），起始資料夾放在第一個選項底下
@@ -2475,6 +2544,16 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     // 右鍵選單：精簡選單的開關，和要顯示哪些項目
     {
         let p = P_MENU;
+        let y = size_row(
+            &mut st,
+            p,
+            SizeKind::Menu,
+            tr!("右鍵選單大小", "Right-click menu size"),
+            glyph::VIEW_DETAILS,
+            tr!("在檔案、資料夾、分頁與側欄按右鍵時跳出的選單", "Right-click menus for files, folders, tabs and the sidebar"),
+            line_of(MENU_SIZES[3]) + scale(14 * MENU_SIZES[3] as i32 / 100, t.dpi) + t.s(10),
+            top,
+        );
         let (h, y) = toggle(
             &mut st,
             p,
@@ -2482,10 +2561,10 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             tr!("使用精簡右鍵選單", "Use the compact right-click menu"),
             Some(tr!("右鍵只顯示下面勾選的項目，最下面的「顯示其他選項」打開完整選單；按住 Shift 再按右鍵會直接開完整的。", "Right-click shows only the checked items below; “Show more options” at the bottom opens the full menu. Shift + right-click opens the full menu directly.")),
             x0,
-            top,
+            y,
         );
         st.compact_menu = h;
-        let list = RECT::new(x0, y, full_w, (bar_top - k(12) - y).max(k(160)));
+        let list = RECT::new(x0, y, full_w, (bar_top - k(12) - y).max(k(120)));
         let fonts = checklist::Fonts { normal: f_normal, bold: st.fonts.bold, small: f_small };
         st.menu_list = checklist::create(dlg, MENU_LIST, tr!("精簡選單要顯示的項目", "Items in the compact menu"), list, fonts, percent);
         st.pages[p].push(st.menu_list);
@@ -2652,7 +2731,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
 
     // 底部固定：還原這個分類的預設值、儲存、取消
     let by = bar_top + (k(BAR_H) - k(36)) / 2;
-    st.reset = button(dlg, RESET, Kind::Text, &reset_text(P_TEXT), RECT::new(k(20), by, k(200), k(36)), &st.fonts);
+    st.reset = button(dlg, RESET, Kind::Text, &reset_text(NAV_ORDER[0]), RECT::new(k(20), by, k(200), k(36)), &st.fonts);
     let cancel = button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(cw - k(MARGIN) - k(96), by, k(96), k(36)), &st.fonts);
     let save_btn = button(dlg, IDOK as u16, Kind::Text, tr!("儲存", "Save"), RECT::new(cw - k(MARGIN) - k(96) * 2 - k(10), by, k(96), k(36)), &st.fonts);
     controls::set_primary(save_btn);
@@ -2664,13 +2743,13 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     let raw = Box::into_raw(st);
     unsafe {
         SetWindowLongPtrW(dlg, GWLP_USERDATA, raw as isize);
-        show_page(dlg, &mut *raw, P_TEXT);
+        show_page(dlg, &mut *raw, NAV_ORDER[0]);
         for k in SIZE_KINDS {
             set_size(&*raw, k, (*raw).size(k));
         }
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
-        SetFocus((*raw).nav[P_TEXT]);
+        SetFocus((*raw).nav[NAV_ORDER[0]]);
         // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
         let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |msg| nav_key(dlg, &mut *raw, msg.hwnd, msg.wParam as u32));
         DIALOG.store(0, Ordering::Relaxed);
@@ -2722,8 +2801,8 @@ unsafe fn nav_key(dlg: HWND, st: &mut State, target: HWND, vk: u32) -> bool {
         VK_UP if on_nav => -1,
         _ => return false,
     };
-    let at = NAV_ORDER.iter().position(|p| *p == st.page).unwrap_or(0) as isize;
-    let page = NAV_ORDER[(at + delta).rem_euclid(PAGES as isize) as usize];
+    let at = NAV_ORDER.iter().position(|p| *p == nav_page(st.page)).unwrap_or(0) as isize;
+    let page = NAV_ORDER[(at + delta).rem_euclid(NAV_ORDER.len() as isize) as usize];
     show_page(dlg, st, page);
     if on_nav || ctrl {
         SetFocus(st.nav[page]);
@@ -2802,11 +2881,16 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 if st.page == P_BRAND {
                     paint_logo_preview(buf.hdc, st);
                 }
-                if st.page == P_TEXT {
-                    paint_preview(buf.hdc, st);
-                    paint_icon_preview(buf.hdc, st);
-                    paint_menu_preview(buf.hdc, st);
-                    super::tree::paint_rail_sample(buf.hdc, st.size_previews[SizeKind::Rail as usize], st.size(SizeKind::Rail));
+                match st.page {
+                    P_TEXT => paint_preview(buf.hdc, st),
+                    P_BROWSE => paint_icon_preview(buf.hdc, st),
+                    P_MENU => paint_menu_preview(buf.hdc, st),
+                    P_SIDEBAR => super::tree::paint_rail_sample(buf.hdc, st.size_previews[SizeKind::Rail as usize], st.size(SizeKind::Rail)),
+                    _ => {}
+                }
+                for y in st.nav_lines {
+                    let line = RECT { left: st.k(24), top: y, right: st.k(NAV_W) - st.k(24), bottom: y + 1 };
+                    theme::fill(buf.hdc, &line, t.pal.line);
                 }
                 let line = RECT { left: 0, top: bar_top, right: rect.right, bottom: bar_top + 1 };
                 theme::fill(buf.hdc, &line, t.pal.line);
@@ -2831,6 +2915,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             match cid {
                 c if (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&c) => show_page(hwnd, st, (c - NAV_FIRST) as usize),
                 c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + 4).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
+                TAB_THEME | TAB_LOGO => show_page(hwnd, st, if cid == TAB_LOGO { P_BRAND } else { P_THEME }),
                 c if (VIEW_PILL_FIRST..VIEW_PILL_FIRST + 8).contains(&c) => toggle_view_pill(st, (c - VIEW_PILL_FIRST) as usize),
                 SEG_SYSTEM | SEG_LIGHT | SEG_DARK => {
                     check_one(&st.segments, Some((cid - SEG_SYSTEM) as usize));
@@ -2921,7 +3006,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST)
+                || matches!(cid, TAB_THEME | TAB_LOGO | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST)
                 || (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&cid)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16

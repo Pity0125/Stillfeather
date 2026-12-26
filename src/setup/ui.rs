@@ -1053,7 +1053,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             SetForegroundWindow(hwnd);
             // 更新成功：顯示一下「已更新」就自動重新開啟 Stillfeather
             if ok && wz.flow == Flow::Update {
-                SetTimer(hwnd, DONE_TIMER, 1200, std::ptr::null());
+                SetTimer(hwnd, DONE_TIMER, 250, std::ptr::null());
             }
             0
         }

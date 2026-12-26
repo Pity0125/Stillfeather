@@ -711,6 +711,10 @@ pub fn write_result(args: &SetupArgs, result: &Result<(), String>) {
 /// 開啟剛裝好的 Stillfeather。自己是以系統管理員身分執行時，交給檔案總管開啟，Stillfeather 才不會也變成系統管理員。
 pub fn launch_app(dir: &str) {
     let exe = paths::join(dir, install::EXE_NAME);
+    // 交出前景（ASFW_ANY）：新開的 Stillfeather 才能排到最前面，更新介紹馬上看得到；經檔案總管開啟時行程不是我們直接建的
+    unsafe {
+        AllowSetForegroundWindow(u32::MAX);
+    }
     if is_elevated() {
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let explorer = paths::join(&system, "explorer.exe");
