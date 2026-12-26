@@ -39,7 +39,7 @@
   <tr><td align="center">12</td><td><a href="#performance"><b>Performance</b></a></td><td>How fast, how light</td></tr>
 </table>
 
-<p align="center"><a href="#install">Install</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#update">Updates &amp; uninstall</a> · <a href="#privacy">Privacy &amp; feedback</a> · <a href="#build">Building &amp; license</a></p>
+<p align="center"><a href="#rescue">If something goes wrong</a> · <a href="#install">Install</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#update">Updates &amp; uninstall</a> · <a href="#privacy">Privacy &amp; feedback</a> · <a href="#build">Building &amp; license</a></p>
 
 <a name="takeover"></a>
 
@@ -76,6 +76,8 @@ Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off
 - Safety nets: if Stillfeather fails to start three times within a minute, it hands folders back to File Explorer and still opens what you asked for. If it's open but not responding, File Explorer opens the location instead.
 
 </details>
+
+<a name="rescue"></a>
 
 ### If something goes wrong: RestoreExplorer.cmd
 

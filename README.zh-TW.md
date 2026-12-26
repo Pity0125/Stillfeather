@@ -39,7 +39,7 @@
   <tr><td align="center">十二</td><td><a href="#performance"><b>效能</b></a></td><td>多快、多省</td></tr>
 </table>
 
-<p align="center"><a href="#install">安裝</a> · <a href="#shortcuts">快捷鍵</a> · <a href="#update">更新與解除安裝</a> · <a href="#privacy">隱私與回報</a> · <a href="#build">建置與授權</a></p>
+<p align="center"><a href="#rescue">出問題時的救援</a> · <a href="#install">安裝</a> · <a href="#shortcuts">快捷鍵</a> · <a href="#update">更新與解除安裝</a> · <a href="#privacy">隱私與回報</a> · <a href="#build">建置與授權</a></p>
 
 <a name="takeover"></a>
 
@@ -76,6 +76,8 @@
 - 保險：一分鐘內連續三次沒能正常開啟時，Stillfeather 自動改回檔案總管，照樣打開你要去的位置；開著卻沒回應時，也改用檔案總管打開。
 
 </details>
+
+<a name="rescue"></a>
 
 ### 出問題時的救援：RestoreExplorer.cmd
 
