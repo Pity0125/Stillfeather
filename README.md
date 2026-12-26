@@ -74,9 +74,20 @@ Tick **Use Stillfeather for other programs' Open and Save dialogs** as well (off
 - Windows 11 updates rolling out since October 2026 make Win+E open File Explorer directly (double-clicking folders isn't affected). So there's also **Intercept Win+E and open Stillfeather** (on by default): a small windowless background helper catches Win+E. It only checks whether E is pressed together with the Windows key and never records or sends any keystrokes. When a window running as administrator is in front, Win+E still opens File Explorer. Some antivirus software may treat the interception as suspicious; untick it if you'd rather not.
 - Open and Save dialogs: programs running as administrator, 32-bit programs, and dialogs with their own extra options (an encoding drop-down, say) get the standard Windows dialog. This feature loads a Stillfeather component into other programs; if one misbehaves when opening files, untick it.
 - Safety nets: if Stillfeather fails to start three times within a minute, it hands folders back to File Explorer and still opens what you asked for. If it's open but not responding, File Explorer opens the location instead.
-- If it won't open at all, or its folder was deleted without uninstalling: download `RestoreExplorer.cmd` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) and double-click it. It only puts the current user's settings back; your files are never touched.
 
 </details>
+
+### If something goes wrong: RestoreExplorer.cmd
+
+Use it when Stillfeather won't open, its folder was deleted without uninstalling, or folders and Win+E have stopped opening. It's a standalone script, so Stillfeather doesn't need to be there: [download `RestoreExplorer.cmd`](https://github.com/Pity0125/Stillfeather/releases/latest/download/RestoreExplorer.cmd) and double-click it. It will:
+
+1. Close any running Stillfeather, including the background Win+E helper.
+2. Remove the helper from the programs that start at sign-in.
+3. Point folders, drives and Win+E back to Windows File Explorer. If another file manager was set before Stillfeather, its settings are restored.
+4. Give other programs their standard Windows Open and Save As dialogs again. Programs that are already open need a restart.
+5. If Stillfeather's program files are already gone, remove the leftover entry from “Installed apps”.
+
+It only changes the current user's registry (HKCU), needs no administrator rights and never touches your files. Your Stillfeather settings stay, and it won't make itself the default again unless you turn that back on in Settings.
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 

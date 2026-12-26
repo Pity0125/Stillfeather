@@ -74,9 +74,20 @@
 - 2026 年 10 月起陸續推出的 Windows 11 更新，讓 Win＋E 直接打開檔案總管（雙擊資料夾不受影響）。所以另有「**攔截 Win+E 按鍵**」（預設開）：背景執行一個沒有視窗的小程式接住 Win＋E。它只看 E 鍵是不是和 Win 鍵一起按，不記錄、也不傳送任何按鍵。以系統管理員身分執行的視窗在最前面時仍會打開檔案總管；有些防毒軟體可能把它當成可疑行為，不想要就取消勾選。
 - 開啟／儲存視窗：以系統管理員身分執行的程式、32 位元程式，以及自己加了選項（例如「編碼」下拉選單）的視窗，照常用 Windows 原本的。這個功能會在其他程式裡載入 Stillfeather 的元件，某個程式打開檔案時出現異常就取消勾選。
 - 保險：一分鐘內連續三次沒能正常開啟時，Stillfeather 自動改回檔案總管，照樣打開你要去的位置；開著卻沒回應時，也改用檔案總管打開。
-- 完全打不開、或安裝資料夾被直接刪掉時：從 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下載 `RestoreExplorer.cmd` 雙擊執行。它只把目前使用者的設定改回來，不會動到你的檔案。
 
 </details>
+
+### 出問題時的救援：RestoreExplorer.cmd
+
+Stillfeather 打不開、安裝資料夾被直接刪掉而沒有解除安裝，或資料夾、Win+E 打不開的時候用。它是獨立的腳本，Stillfeather 不在了也能跑：[下載 `RestoreExplorer.cmd`](https://github.com/Pity0125/Stillfeather/releases/latest/download/RestoreExplorer.cmd)，雙擊執行。它會：
+
+1. 結束執行中的 Stillfeather，包含背景攔截 Win+E 的小程式。
+2. 拿掉登入時自動啟動的那個小程式。
+3. 把開啟資料夾、磁碟與 Win+E 改回 Windows 檔案總管。安裝前如果是另一套檔案管理程式，會還原它的設定。
+4. 把其他程式的「開啟檔案」「另存新檔」視窗改回 Windows 原本的。已經開著的程式要重新開啟才會套用。
+5. Stillfeather 的程式已經不在時，也拿掉「已安裝的應用程式」裡留下的項目。
+
+只改目前使用者的登錄（HKCU），不需要系統管理員權限，也不會動到你的檔案。Stillfeather 的設定會留著；除非你到設定重新勾選，它不會再把自己設回預設。
 
 <p align="right"><a href="#toc">↑ 回到目次</a></p>
 

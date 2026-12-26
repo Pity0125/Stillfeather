@@ -74,9 +74,20 @@
 - 2026 年 10 月起陆续推出的 Windows 11 更新，让 Win＋E 直接打开文件资源管理器（双击文件夹不受影响）。所以另有“**拦截 Win+E 按键**”（默认开）：后台运行一个没有窗口的小程序接住 Win＋E。它只看 E 键是不是和 Win 键一起按，不记录、也不发送任何按键。以管理员身份运行的窗口在最前面时仍会打开文件资源管理器；有些杀毒软件可能把它当成可疑行为，不想要就取消勾选。
 - 打开／保存窗口：以管理员身份运行的程序、32 位程序，以及自己加了选项（例如“编码”下拉菜单）的窗口，照常用 Windows 原本的。这个功能会在其他程序里加载 Stillfeather 的组件，某个程序打开文件时出现异常就取消勾选。
 - 保险：一分钟内连续三次没能正常打开时，Stillfeather 自动改回文件资源管理器，照样打开你要去的位置；开着却没响应时，也改用文件资源管理器打开。
-- 完全打不开、或安装文件夹被直接删掉时：从 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下载 `RestoreExplorer.cmd` 双击运行。它只把当前用户的设置改回来，不会动到你的文件。
 
 </details>
+
+### 出问题时的救援：RestoreExplorer.cmd
+
+Stillfeather 打不开、安装文件夹被直接删掉而没有卸载，或文件夹、Win+E 打不开的时候用。它是独立的脚本，Stillfeather 不在了也能运行：[下载 `RestoreExplorer.cmd`](https://github.com/Pity0125/Stillfeather/releases/latest/download/RestoreExplorer.cmd)，双击运行。它会：
+
+1. 结束运行中的 Stillfeather，包括后台拦截 Win+E 的小程序。
+2. 去掉登录时自动启动的那个小程序。
+3. 把打开文件夹、磁盘与 Win+E 改回 Windows 文件资源管理器。安装前如果用的是另一款文件管理程序，会还原它的设置。
+4. 把其他程序的“打开文件”“另存为”窗口改回 Windows 原本的。已经开着的程序要重新打开才会生效。
+5. Stillfeather 的程序已经不在时，也去掉“已安装的应用”里留下的项目。
+
+只改当前用户的注册表（HKCU），不需要管理员权限，也不会动到你的文件。Stillfeather 的设置会保留；除非你到设置里重新勾选，它不会再把自己设回默认。
 
 <p align="right"><a href="#toc">↑ 回到目次</a></p>
 
