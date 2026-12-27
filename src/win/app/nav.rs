@@ -292,6 +292,8 @@ impl App {
         let mut tree_has: Option<bool> = None;
         // 重新讀取目前的資料夾，它卻已經不在了（例如隱藏期間被別的程式刪除）：改顯示還在的上一層
         let mut gone: Option<(String, String)> = None;
+        // 記著狀態、清單裡卻沒有的（別的程式改名、搬走了）
+        let mut missing = Vec::new();
         match result {
             Ok(listing) => {
                 let old = if std::mem::take(&mut tab.drives) { paths::DRIVES_PAGE.to_string() } else { std::mem::take(&mut tab.path) };
@@ -312,6 +314,7 @@ impl App {
                     tab.filter = Category::All;
                     tab.date = None;
                     tab.size = None;
+                    tab.mark_filter = None;
                 }
                 // 換了資料夾（或離開搜尋結果）：搜尋框清掉，不帶著上一個資料夾的字
                 if (folder_changed || tab.search_mode) && tab.query == tab.nav_query {
@@ -332,8 +335,9 @@ impl App {
                 tab.path = path.clone();
                 tab.requested = path;
                 tab.entries = listing.entries;
-                self.note_store.notes.attach(&mut tab.entries);
-                if tab.sort_col == feather_core::sorting::COL_NOTE {
+                self.note_store.attach(&mut tab.entries);
+                missing = self.note_store.statuses.missing_in(&tab.path, &tab.entries);
+                if matches!(tab.sort_col, feather_core::sorting::COL_NOTE | feather_core::sorting::COL_STATUS | feather_core::sorting::COL_DUE) {
                     tab.resort(self.settings.folders_on_top);
                 }
                 // 剛貼上的項目被邊打邊篩的字藏起來：清掉篩選，才看得到貼了什麼
@@ -347,9 +351,12 @@ impl App {
                 // 剛建立、等著改名的項目被類型篩選或搜尋框藏起來：和「新增資料夾」一樣換回「全部」
                 if tab.pending_rename {
                     let new = tab.pending_select.first().and_then(|p| tab.entries.iter().find(|e| paths::same_path(&e.full_path(), p)));
-                    if let Some((other_type, other_name)) = new.map(|e| (!tab.filter.matches(e), !tab.matches_live(e))) {
+                    if let Some((other_type, other_mark, other_name)) = new.map(|e| (!tab.filter.matches(e), !tab.matches_mark(e), !tab.matches_live(e))) {
                         if other_type {
                             tab.filter = Category::All;
+                        }
+                        if other_mark {
+                            tab.mark_filter = None;
                         }
                         if other_name {
                             tab.live = None;
@@ -442,6 +449,7 @@ impl App {
         if let Some((path, target)) = gone {
             self.folder_gone(tab_id, &path, &target);
         }
+        self.track_statuses(missing);
     }
 
     /// [`navigate_or_reveal`](Self::navigate_or_reveal) 的位置其實是檔案：同一個分頁改開它所在的資料夾並選取它

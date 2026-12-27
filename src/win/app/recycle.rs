@@ -31,6 +31,7 @@ impl App {
             tab.filter = Category::All;
             tab.date = None;
             tab.size = None;
+            tab.mark_filter = None;
             tab.entries.clear();
             tab.scores.clear();
             tab.scorer = None;

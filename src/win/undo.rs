@@ -116,6 +116,7 @@ impl App {
             self.set_footer(tr!("請等目前的檔案操作完成再復原", "Wait for the current file operation to finish before undoing").into());
             return;
         }
+        self.inspector.release_file();
         // 拖放還沒讓備註跟過去的先處理（復原要從搬過去的地方拿回來）
         self.notes_check_waiting();
         loop {
@@ -135,7 +136,9 @@ impl App {
                         Ok(()) => {
                             self.sizes_renamed(&[(to.clone(), from.clone())]);
                             self.notes_moved(&[(to.clone(), from.clone())]);
+                            self.follow_renames(&[(to.clone(), from.clone())]);
                             self.refresh_after_undo(std::slice::from_ref(&from));
+                            self.rename_search_rows(&[(to.clone(), from.clone())]);
                             self.set_footer(trf!("已復原重新命名：「{}」改回「{}」", "Undid rename: “{}” is back to “{}”", paths::file_name(&to), paths::file_name(&from)));
                         }
                         Err(e) => self.show_error(&trf!("無法復原重新命名：{e}", "Couldn't undo the rename: {e}")),
@@ -143,9 +146,8 @@ impl App {
                     return;
                 }
                 Action::Renames { items } => {
-                    // 還在改名後的位置、原本的名稱也還空著的才改回來（只改大小寫的是同一個項目）
-                    let items: Vec<(String, String)> =
-                        items.into_iter().filter(|(from, to)| exists(to) && (paths::eq_ignore_case(from, to) || !exists(from))).collect();
+                    // 還在改名後的位置、原本的名稱也還空著的才改回來（名稱互換的也算，見 restorable）
+                    let items = undo::restorable(items, exists);
                     if items.is_empty() {
                         continue;
                     }
@@ -155,11 +157,13 @@ impl App {
                     let done: Vec<(String, String)> = back.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
                     self.sizes_renamed(&done);
                     self.notes_moved(&done);
+                    self.follow_renames(&done);
                     let restored: Vec<String> = items.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|((from, _), _)| from.clone()).collect();
                     let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
                     if !restored.is_empty() {
                         self.refresh_after_undo(&restored);
                     }
+                    self.rename_search_rows(&done);
                     if let Some(e) = errors.first() {
                         self.show_error(&trf!(
                             "已改回 {} 個項目，{} 個無法改回：{}",

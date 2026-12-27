@@ -1904,7 +1904,7 @@ unsafe extern "system" fn tree_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             if item != 0 && ht.flags & a.tree_hit_flags() != 0 {
                 let this_pc = a.nodes.get(&item).is_some_and(|n| n.kind == NodeKind::ThisPc);
                 if let Some(path) = a.node_path(item).or_else(|| this_pc.then(|| paths::DRIVES_PAGE.to_string())) {
-                    a.open_in_background_tab(a.active_side(), &path);
+                    a.open_from_middle_click(a.active_side(), &path);
                 }
             }
             return 0;

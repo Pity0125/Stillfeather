@@ -8,6 +8,7 @@
 use super::sys::*;
 use super::util::*;
 use feather_core::entry::Entry;
+use feather_core::fileicons::Badges;
 use feather_core::view;
 use feather_core::winres;
 use feather_core::{archiveicon, category};
@@ -37,6 +38,9 @@ pub struct Icons {
     own: HashSet<String>,
     /// 每個檔案各自的圖示（捷徑、程式…，見 fileicons.rs）：檔案的鍵 → 索引
     files: HashMap<String, i32>,
+    /// 標記用的圖：（覆蓋圖示編號, 來源大小）與鎖頭（邊長）
+    overlays: HashMap<(u8, i32), HICON>,
+    locks: HashMap<i32, HICON>,
 }
 
 impl Icons {
@@ -65,6 +69,8 @@ impl Icons {
             order: Vec::new(),
             own: HashSet::new(),
             files: HashMap::new(),
+            overlays: HashMap::new(),
+            locks: HashMap::new(),
         };
         icons.tree_blank = icons.add_blank();
         icons
@@ -265,7 +271,63 @@ impl Icons {
         (old != 0).then_some(old)
     }
 
+    /// 在邊長和 `r` 相同的圖示上畫標記：覆蓋圖示在左下、加密的鎖頭在右上（位置和檔案總管相同）
+    pub fn draw_marks(&mut self, hdc: HDC, r: RECT, marks: Badges) {
+        let edge = r.width();
+        if marks.overlay != 0 {
+            // 覆蓋圖示是和圖示一樣大的透明圖，記號在左下角；大圖示只畫到中等大小，記號不會跟著放得很大
+            let size = edge.min(self.icon_px * 3);
+            let icon = self.overlay_image(marks.overlay, size);
+            if icon != 0 {
+                unsafe {
+                    DrawIconEx(hdc, r.left, r.bottom - size, icon, size, size, 0, 0, DI_NORMAL);
+                }
+            }
+        }
+        if marks.encrypted {
+            let size = view::lock_px(edge).min(self.icon_px * 2);
+            let icon = self.lock_icon(size);
+            if icon != 0 {
+                unsafe {
+                    DrawIconEx(hdc, r.right - size, r.top, icon, size, size, 0, 0, DI_NORMAL);
+                }
+            }
+        }
+    }
+
+    /// 系統影像清單裡第 `overlay` 個覆蓋圖示本身，畫成邊長 `size` 時用的那一張
+    fn overlay_image(&mut self, overlay: u8, size: i32) -> HICON {
+        let kind = unsafe {
+            if size <= GetSystemMetrics(SM_CXSMICON) {
+                SHIL_SMALL
+            } else if size <= GetSystemMetrics(SM_CXICON) {
+                SHIL_LARGE
+            } else {
+                SHIL_EXTRALARGE
+            }
+        };
+        *self.overlays.entry((overlay, kind)).or_insert_with(|| unsafe { load_overlay(overlay, kind) })
+    }
+
+    fn lock_icon(&mut self, size: i32) -> HICON {
+        *self.locks.entry(size).or_insert_with(|| unsafe {
+            let mut info: SHSTOCKICONINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
+            if SHGetStockIconInfo(SIID_LOCK, SHGSI_SYSICONINDEX, &mut info) < 0 || info.iSysImageIndex < 0 {
+                return 0;
+            }
+            sized_system_icon(info.iSysImageIndex, size)
+        })
+    }
+
     pub fn destroy(&mut self) {
+        for icon in self.overlays.drain().map(|(_, i)| i).chain(self.locks.drain().map(|(_, i)| i)) {
+            if icon != 0 {
+                unsafe {
+                    DestroyIcon(icon);
+                }
+            }
+        }
         unsafe {
             if self.list != 0 {
                 (comctl().image_list_destroy)(self.list);
@@ -328,6 +390,23 @@ unsafe fn system_icon(index: i32, source: i32, overlay: u32) -> Option<(Vec<u32>
     let pixels = icon_pixels(icon);
     DestroyIcon(icon);
     pixels
+}
+
+/// 第 `overlay` 個覆蓋圖示的圖（`kind` 是 SHIL_*），取不到是 0；呼叫端負責 DestroyIcon
+unsafe fn load_overlay(overlay: u8, kind: i32) -> HICON {
+    let mut list: *mut std::ffi::c_void = std::ptr::null_mut();
+    if SHGetImageList(kind, &IID_IIMAGELIST, &mut list) < 0 || list.is_null() {
+        return 0;
+    }
+    // IImageList::GetOverlayImage 在虛擬函式表的第 31 個位置（IUnknown 的三個從 0 算起）
+    type GetOverlayImage = unsafe extern "system" fn(*mut std::ffi::c_void, i32, *mut i32) -> i32;
+    let slot = *(*(list as *const *const usize)).add(31);
+    let get_overlay_image: GetOverlayImage = std::mem::transmute::<usize, GetOverlayImage>(slot);
+    let mut index = -1;
+    if get_overlay_image(list, overlay as i32, &mut index) < 0 || index < 0 {
+        return 0;
+    }
+    (comctl().image_list_get_icon)(list as HIMAGELIST, index, ILD_TRANSPARENT)
 }
 
 /// 用來向 Windows 要圖示的假檔名（只看副檔名，不必真的有這個檔案）

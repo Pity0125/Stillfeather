@@ -87,6 +87,9 @@ pub const COL_DIMENSIONS: usize = 7;
 pub const COL_DURATION: usize = 8;
 /// 使用者寫的備註（見 notes.rs）。沒有備註的項目不論方向都排在最後面
 pub const COL_NOTE: usize = 9;
+/// 狀態（進行中 → 等待中 → 未開始 → 完成）和到期日（最近的在前），見 status.rs。沒有的一律排最後
+pub const COL_STATUS: usize = 10;
+pub const COL_DUE: usize = 11;
 
 /// 這一欄是圖片、影片的屬性欄
 pub fn is_media_col(column: usize) -> bool {
@@ -101,6 +104,15 @@ fn media_key(e: &Entry, column: usize) -> Option<(u64, u64)> {
         COL_DIMENSIONS => m.pixels().map(|(p, w)| (p, w as u64)),
         COL_DURATION => m.duration().map(|d| (d, 0)),
         _ => None,
+    }
+}
+
+/// 狀態欄、到期欄排序用的值（沒有時是 None）
+fn status_key(e: &Entry, column: usize) -> Option<i64> {
+    let mark = e.status?;
+    match column {
+        COL_STATUS => Some(mark.state() as i64),
+        _ => mark.due().map(|d| d.days()),
     }
 }
 
@@ -219,6 +231,15 @@ fn compare_items(a: &Item, b: &Item, column: usize, descending: bool, folders_on
             _ => {}
         }
     }
+    // 沒設狀態（或沒有到期日）的不論方向都排在最後面，依名稱
+    if matches!(column, COL_STATUS | COL_DUE) {
+        match (status_key(x, column), status_key(y, column)) {
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            (None, None) => return a.cmp_name(b, key),
+            _ => {}
+        }
+    }
     if is_media_col(column) {
         match (media_key(x, column), media_key(y, column)) {
             (Some(_), None) => return Ordering::Less,
@@ -236,6 +257,7 @@ fn compare_items(a: &Item, b: &Item, column: usize, descending: bool, folders_on
         COL_MODIFIED => x.modified.cmp(&y.modified),
         COL_LOCATION => cmp_text(key, &x.dir, &a.extra, &y.dir, &b.extra),
         COL_NOTE => cmp_text(key, x.note.as_deref().unwrap_or(""), &a.extra, y.note.as_deref().unwrap_or(""), &b.extra),
+        COL_STATUS | COL_DUE => status_key(x, column).cmp(&status_key(y, column)),
         _ => Ordering::Equal,
     };
     let ord = primary.then_with(|| a.cmp_name(b, key));
@@ -266,7 +288,7 @@ pub fn compare(a: &Entry, b: &Entry, column: usize, descending: bool, folders_on
 }
 
 /// 欄位在 `folder-views.json` 裡的名稱（相關性只用在搜尋結果，不記）
-const COLUMN_KEYS: [(usize, &str); 9] = [
+const COLUMN_KEYS: [(usize, &str); 11] = [
     (COL_NAME, "Name"),
     (COL_SIZE, "Size"),
     (COL_TYPE, "Type"),
@@ -276,6 +298,8 @@ const COLUMN_KEYS: [(usize, &str); 9] = [
     (COL_DIMENSIONS, "Dimensions"),
     (COL_DURATION, "Duration"),
     (COL_NOTE, "Note"),
+    (COL_STATUS, "Status"),
+    (COL_DUE, "Due"),
 ];
 
 pub fn column_key(column: usize) -> Option<&'static str> {
@@ -311,7 +335,7 @@ pub fn compare_scored(a: (&Entry, u32), b: (&Entry, u32), column: usize, descend
 }
 
 /// 排序項目與和它對齊的分數（搜尋結果）。`scores` 和 `entries` 不一樣長時（沒有分數）只排項目。
-pub fn sort_scored(entries: &mut Vec<Entry>, scores: &mut Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
+pub fn sort_scored(entries: &mut [Entry], scores: &mut Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
     sort_scored_with(name_key(), entries, scores, column, descending, folders_on_top);
 }
 

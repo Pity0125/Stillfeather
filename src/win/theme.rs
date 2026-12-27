@@ -204,6 +204,23 @@ impl Brushes {
     }
 }
 
+/// 清單「狀態」格的圓角底色和字（需求給的顏色，對比都在 6:1 以上）：（底, 字）
+pub fn status_colors(state: feather_core::status::State, dark: bool) -> (COLORREF, COLORREF) {
+    use feather_core::status::State::*;
+    let (bg, ink): (u32, u32) = match (state, dark) {
+        (Doing, false) => (0xDCE9F7, 0x1F5286),
+        (Doing, true) => (0x223A54, 0xA9CDF2),
+        (Waiting, false) => (0xF7E8C9, 0x7A4B00),
+        (Waiting, true) => (0x4A3614, 0xF2CF8E),
+        (Todo, false) => (0xE9E7E3, 0x55514A),
+        (Todo, true) => (0x3A3835, 0xC9C5BD),
+        (Done, false) => (0xDDEFDD, 0x2B6032),
+        (Done, true) => (0x24402A, 0xA8D8AE),
+    };
+    let color = |v: u32| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    (color(bg), color(ink))
+}
+
 /// 警示用的紅色（磁碟空間不足的用量條；同對話方塊的錯誤圖示）
 pub fn danger(dark: bool) -> COLORREF {
     if dark {
@@ -730,6 +747,8 @@ pub mod glyph {
     pub const RENAME: char = '\u{E8AC}';
     /// 備註
     pub const NOTE: char = '\u{E70B}';
+    /// 旗子：右鍵「狀態」
+    pub const STATUS: char = '\u{E7C1}';
     pub const DELETE: char = '\u{E74D}';
     pub const DUAL: char = '\u{E89F}';
     /// 右側的預覽窗格（視窗右邊多一塊）

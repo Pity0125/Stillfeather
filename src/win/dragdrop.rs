@@ -403,7 +403,7 @@ unsafe extern "system" fn ds_query_interface(this: *mut DropSource, riid: *const
     if out.is_null() {
         return E_NOINTERFACE;
     }
-    if same_guid(&*riid, &IID_IUNKNOWN) || same_guid(&*riid, &IID_IDROPSOURCE) {
+    if *riid == IID_IUNKNOWN || *riid == IID_IDROPSOURCE {
         ds_add_ref(this);
         *out = this as *mut c_void;
         0
@@ -978,15 +978,11 @@ static VTBL: DropTargetVtbl = DropTargetVtbl {
     drop: dt_drop,
 };
 
-fn same_guid(a: &GUID, b: &GUID) -> bool {
-    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
-}
-
 unsafe extern "system" fn dt_query_interface(this: *mut DropTarget, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     if out.is_null() {
         return E_NOINTERFACE;
     }
-    if same_guid(&*riid, &IID_IUNKNOWN) || same_guid(&*riid, &IID_IDROPTARGET) {
+    if *riid == IID_IUNKNOWN || *riid == IID_IDROPTARGET {
         dt_add_ref(this);
         *out = this as *mut c_void;
         0

@@ -121,6 +121,11 @@ impl App {
             let dir = if recycle { recyclebin::shown_dir(&e.dir).to_string() } else { paths::friendly(&e.dir) };
             row(tr!("位置", "Location"), dir, true);
         }
+        if on(PaneItem::Status) {
+            if let Some(mark) = e.status {
+                row(tr!("狀態", "Status"), feather_core::status::summary_with_date(mark, local_today()), true);
+            }
+        }
         if on(PaneItem::Note) {
             if let Some(note) = &e.note {
                 row(tr!("備註", "Note"), note.to_string(), true);

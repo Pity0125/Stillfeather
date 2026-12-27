@@ -83,12 +83,15 @@ const SIDEBAR_EDIT: u16 = 24;
 const SPLIT_EDIT: u16 = 25;
 const T_COMPACT: u16 = 30;
 const T_EXT: u16 = 31;
+const T_MARKS: u16 = 69;
 /// 「啟用快速預覽」與它底下的「預覽方式」下拉選單
 const T_PREVIEW: u16 = 32;
 const PREVIEW_MODE: u16 = 33;
 /// 「顯示預覽窗格」，與窗格裡要顯示哪些項目（PANE_ITEM_FIRST + 依 `PaneItem::ALL`）
 const T_PANE: u16 = 39;
 const PANE_ITEM_FIRST: u16 = 170;
+/// 網路下載來的檔案也用 Windows 的預覽元件
+const T_DOWNLOADED: u16 = 68;
 const T_DEFAULT_FM: u16 = 35;
 const T_REMINDERS: u16 = 36;
 const T_PICKER: u16 = 37;
@@ -249,6 +252,8 @@ fn column_label(column: usize) -> &'static str {
         sorting::COL_TAKEN => tr!("拍攝日期", "Date taken"),
         sorting::COL_DIMENSIONS => tr!("尺寸", "Dimensions"),
         sorting::COL_DURATION => tr!("長度", "Length"),
+        sorting::COL_STATUS => tr!("狀態", "Status"),
+        sorting::COL_DUE => tr!("到期", "Due"),
         sorting::COL_NOTE => tr!("備註", "Notes"),
         _ => tr!("所在位置", "Location"),
     }
@@ -402,7 +407,7 @@ struct State {
     view_pills: [HWND; 8],
     views_note: HWND,
     /// 清單欄位的勾選方塊（依 `OPTIONAL_COLUMNS`）
-    columns: [HWND; 8],
+    columns: [HWND; 10],
     segments: [HWND; 3],
     /// 圖示樣式的兩個選項（簡約、Windows 預設）
     icon_styles: [HWND; 2],
@@ -423,6 +428,7 @@ struct State {
     split: HWND,
     compact: HWND,
     extensions: HWND,
+    marks: HWND,
     /// 起始畫面：三個單選項目、指定資料夾的清單、「新增資料夾…」「使用目前開啟的分頁」
     startup_radios: [HWND; 3],
     start_list: HWND,
@@ -453,7 +459,8 @@ struct State {
     preview_space: std::cell::Cell<bool>,
     /// 「顯示預覽窗格」與下面各項目的勾選（依 `PaneItem::ALL`）
     pane_on: HWND,
-    pane_items: [HWND; 10],
+    pane_items: [HWND; 11],
+    downloaded: HWND,
     default_fm: HWND,
     win_e: HWND,
     win_e_note: HWND,
@@ -974,14 +981,16 @@ fn builtin_label(key: &str) -> &'static str {
         "newtab" => tr!("在新分頁中開啟", "Open in new tab"),
         "powershell" => tr!("在這裡開啟 PowerShell", "Open PowerShell here"),
         "location" => tr!("開啟檔案位置", "Open file location"),
-        "preview" => tr!("快速預覽", "Quick Look"),
+        "preview" => tr!("快速預覽", "Quick preview"),
         "cut" => tr!("剪下", "Cut"),
         "copy" => tr!("複製", "Copy"),
         "paste" => tr!("貼上", "Paste"),
         "rename" => tr!("重新命名", "Rename"),
+        "namefrom" => tr!("用裡面的檔名命名", "Name from files inside"),
         "delete" => tr!("刪除", "Delete"),
         "pin" => tr!("加入／移出常用位置", "Add to / remove from Favorites"),
         "note" => tr!("備註", "Note"),
+        "status" => tr!("狀態", "Status"),
         "tofolder" => tr!("移到新資料夾", "Move to new folder"),
         "copypath" => tr!("複製路徑", "Copy as path"),
         "properties" => tr!("內容", "Properties"),
@@ -1046,6 +1055,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
         P_BROWSE => {
             controls::set_checked(st.compact, s.compact_rows);
             controls::set_checked(st.extensions, s.show_extensions);
+            controls::set_checked(st.marks, s.icon_marks);
             set_size(st, SizeKind::Icon, s.icon_size);
             set_window_text(st.split, &s.split_percent.to_string());
             st.second_pane.set(s.second_pane);
@@ -1083,6 +1093,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             for (h, item) in st.pane_items.iter().zip(PaneItem::ALL) {
                 controls::set_checked(*h, !s.preview_pane_hidden.contains(&item));
             }
+            controls::set_checked(st.downloaded, s.preview_downloaded);
             pane_changed(st);
         }
         P_WINDOWS => {
@@ -1279,8 +1290,8 @@ fn import_settings(dlg: HWND, st: &mut State) {
     let summary = super::backup::summary(&package);
     let before = super::backup::BEFORE_IMPORT;
     let body = trf!(
-        "檔案裡有：\n{summary}\n\n目前的設定和釘選會換成檔案裡的；備註和資料夾檢視是併進去，原有的不會刪。匯入前的設定會另外存成 {before}（和設定檔放在一起）。",
-        "The file contains:\n{summary}\n\nYour settings and pinned folders will be replaced; notes and folder views are merged, and existing ones are kept. Your current settings are saved first as {before}, next to the settings file."
+        "檔案裡有：\n{summary}\n\n目前的設定和釘選會換成檔案裡的；備註、狀態和資料夾檢視是併進去，原有的不會刪。匯入前的設定會另外存成 {before}（和設定檔放在一起）。",
+        "The file contains:\n{summary}\n\nYour settings and pinned folders will be replaced; notes, statuses and folder views are merged, and existing ones are kept. Your current settings are saved first as {before}, next to the settings file."
     );
     if super::dialog::confirm(dlg, super::dialog::Icon::Question, tr!("匯入這些設定？", "Import these settings?"), &body, tr!("匯入", "Import")) {
         st.imported = Some(Box::new(package));
@@ -1571,6 +1582,7 @@ fn pane_item_label(item: PaneItem) -> &'static str {
         PaneItem::Duration => tr!("長度（影片、音樂）", "Length"),
         PaneItem::Taken => tr!("拍攝日期（相片）", "Date taken"),
         PaneItem::Location => tr!("位置", "Location"),
+        PaneItem::Status => tr!("狀態", "Status"),
         PaneItem::Note => tr!("備註", "Note"),
     }
 }
@@ -1581,6 +1593,7 @@ fn pane_changed(st: &State) {
     for h in st.pane_items {
         controls::set_enabled(h, on);
     }
+    controls::set_enabled(st.downloaded, on);
 }
 
 fn preview_changed(st: &State) {
@@ -1827,6 +1840,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.logo_offset_y = look.dy;
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
+    s.icon_marks = controls::is_checked(st.marks);
     s.sidebar_drive_space = controls::is_checked(st.drive_space);
     s.sidebar_compact = controls::is_checked(st.sidebar_compact);
     s.second_pane = st.second_pane.get();
@@ -1843,6 +1857,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.space_preview = st.preview_space.get();
     s.preview_pane = controls::is_checked(st.pane_on);
     s.preview_pane_hidden = st.pane_items.iter().zip(PaneItem::ALL).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, item)| item).collect();
+    s.preview_downloaded = controls::is_checked(st.downloaded);
     s.update_reminders = controls::is_checked(st.reminders);
     // 超出範圍的是側欄寬度（在「側欄」）或左欄比例（在「檔案瀏覽」），其他（文字大小）在「文字與語言」；顏色在上面就檢查過了
     let page = if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&s.sidebar_width) {
@@ -1917,7 +1932,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         size_choice: std::cell::Cell::new(SIZE_KINDS.map(|k| k.of(current))),
         size_previews: [RECT::default(); 4],
         view_pills: [0; 8],
-        columns: [0; 8],
+        columns: [0; 10],
         views_note: 0,
         segments: [0; 3],
         icon_styles: [0; 2],
@@ -1934,6 +1949,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         split: 0,
         compact: 0,
         extensions: 0,
+        marks: 0,
         startup_radios: [0; 3],
         start_list: 0,
         start_add: 0,
@@ -1955,7 +1971,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         preview_note: 0,
         preview_space: std::cell::Cell::new(false),
         pane_on: 0,
-        pane_items: [0; 10],
+        pane_items: [0; 11],
+        downloaded: 0,
         default_fm: 0,
         win_e: 0,
         win_e_note: 0,
@@ -2291,8 +2308,12 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let y = top;
         let (h, y) = toggle(&mut st, p, T_COMPACT, tr!("緊湊清單", "Compact list"), Some(tr!("列高較矮，一次看得到更多項目。", "Shorter rows, so more items fit on screen.")), x0, y);
         st.compact = h;
-        let (h, y) = toggle(&mut st, p, T_EXT, tr!("顯示副檔名", "Show file extensions"), None, x0, y);
-        st.extensions = h;
+        // 兩個開關排在同一列（這一頁放不下再多一列）
+        let half = full_w / 2;
+        st.extensions = button(dlg, T_EXT, Kind::Toggle, tr!("顯示副檔名", "Show file extensions"), RECT::new(x0, y, half - k(8), row_h), &st.fonts);
+        st.marks = button(dlg, T_MARKS, Kind::Toggle, tr!("顯示加密等圖示標記", "Lock & sync marks"), RECT::new(x0 + half, y, full_w - half, row_h), &st.fonts);
+        st.pages[p].extend([st.extensions, st.marks]);
+        let y = y + row_h + k(14);
         let (h, y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
         st.split = h;
         // 打開雙欄時第二欄的位置，下面一行寫選了什麼（指定資料夾時是路徑）
@@ -2435,8 +2456,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         }
         y += k(8);
         let text = tr!(
-            "拍攝日期、尺寸、長度只在相片和影片資料夾顯示，所在位置只在搜尋結果顯示。寬度不夠時，放不下的欄會先收起來。欄寬可以在清單上拖欄位之間的分隔線調整。",
-            "Date taken, Dimensions and Length appear only in photo and video folders, Location only in search results. In narrow windows, columns that don't fit are left out. Drag the lines between column headers to resize them."
+            "拍攝日期、尺寸、長度只在相片和影片資料夾顯示，所在位置只在搜尋結果顯示，狀態、到期只在清單裡有設了的項目時顯示。寬度不夠時，放不下的欄會先收起來。欄寬可以在清單上拖欄位之間的分隔線調整。",
+            "Date taken, Dimensions and Length appear only in photo and video folders, Location only in search results, and Status and Due only when items in the list have them. In narrow windows, columns that don't fit are left out. Drag the lines between column headers to resize them."
         );
         let lines_h = unsafe {
             let hdc = GetDC(dlg);
@@ -2495,16 +2516,24 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let h = label(dlg, tr!("窗格裡顯示", "Shown in the pane"), RECT::new(x0 + indent, y, right - x0 - indent, row_h), f_normal);
         st.pages[p].push(h);
         let y = y + row_h;
-        let col_w = (right - x0 - indent - k(12)) / 2;
+        // 十一個項目排三欄，下面的開關和說明（英文兩行）才放得下
+        let col_w = (right - x0 - indent - k(12) * 2) / 3;
+        let item_h = k(28);
         for (i, item) in PaneItem::ALL.into_iter().enumerate() {
-            let x = x0 + indent + (i % 2) as i32 * (col_w + k(12));
-            let row_y = y + (i / 2) as i32 * (row_h + k(2));
-            let h = button(dlg, PANE_ITEM_FIRST + i as u16, Kind::Toggle, pane_item_label(item), RECT::new(x, row_y, col_w, row_h), &st.fonts);
+            let x = x0 + indent + (i % 3) as i32 * (col_w + k(12));
+            let row_y = y + (i / 3) as i32 * item_h;
+            let h = button(dlg, PANE_ITEM_FIRST + i as u16, Kind::Toggle, pane_item_label(item), RECT::new(x, row_y, col_w, item_h), &st.fonts);
             st.pane_items[i] = h;
             st.pages[p].push(h);
         }
-        let bottom = y + PaneItem::ALL.len().div_ceil(2) as i32 * (row_h + k(2));
-        debug_assert!(bottom <= bar_top, "預覽放不下：{bottom} > {bar_top}");
+        let y = y + PaneItem::ALL.len().div_ceil(3) as i32 * item_h + k(8);
+        let explain = tr!(
+            "PDF、Office 文件照原本的版面顯示。沒勾時和檔案總管一樣，只給簡易預覽。",
+            "Shows PDFs and Office files with their real layout. When off, they get the simple preview, as in File Explorer."
+        );
+        let (h, bottom) = toggle(&mut st, p, T_DOWNLOADED, tr!("網路下載的檔案也用完整預覽", "Full preview for downloaded files"), Some(explain), x0 + indent, y);
+        st.downloaded = h;
+        debug_assert!(bottom - k(14) <= bar_top, "預覽放不下：{bottom} > {bar_top}");
     }
 
     // Windows 整合
@@ -2588,8 +2617,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             (
                 tr!("換電腦", "Moving to another PC"),
                 tr!(
-                    "把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、側欄圖片存成一個檔案，在另一台電腦匯入就照樣能用。桌面、文件、下載這些資料夾會自動換成那台電腦的位置。「Windows 整合」的選項要在那台電腦自己開。",
-                    "Save your settings, pinned folders and sections, folder views, notes and sidebar picture to one file, then import it on another PC. Desktop, Documents, Downloads and similar folders are matched to that PC automatically. Turn on the Windows integration options there yourself."
+                    "把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、狀態、側欄圖片存成一個檔案，在另一台電腦匯入就照樣能用。桌面、文件、下載這些資料夾會自動換成那台電腦的位置。「Windows 整合」的選項要在那台電腦自己開。",
+                    "Save your settings, pinned folders and sections, folder views, notes, statuses and sidebar picture to one file, then import it on another PC. Desktop, Documents, Downloads and similar folders are matched to that PC automatically. Turn on the Windows integration options there yourself."
                 ),
             ),
             (
@@ -3006,7 +3035,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, TAB_THEME | TAB_LOGO | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST)
+                || matches!(cid, TAB_THEME | TAB_LOGO | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST | T_DOWNLOADED)
                 || (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&cid)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16
@@ -3025,11 +3054,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 return 1;
             }
         }
-        WM_SYSCOMMAND => {
-            if wparam & 0xFFF0 == SC_KEYMENU && lparam != b' ' as LPARAM {
-                return 0;
-            }
-        }
+        WM_SYSCOMMAND if wparam & 0xFFF0 == SC_KEYMENU && lparam != b' ' as LPARAM => return 0,
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -3058,7 +3083,13 @@ mod tests {
     #[test]
     fn reset_button_names_its_scope() {
         for page in 0..PAGES {
-            assert!(reset_text(page).contains(page_title(page)));
+            // 「個人化」分兩頁（主題與顏色、左上角圖示），按鈕要說清楚還原的是哪一頁
+            let scope = match page {
+                P_THEME => tr!("主題與顏色", "Theme & colors"),
+                P_BRAND => tr!("左上角圖示", "Top-left logo"),
+                _ => page_title(page),
+            };
+            assert!(reset_text(page).contains(scope), "{page}");
         }
     }
 }

@@ -357,6 +357,14 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.finish_rename(data.0, &data.1, &data.2);
             return 0;
         }
+        WM_APP_FOLDER_NAME => {
+            a.folder_name_ready(*Box::from_raw(lparam as *mut FolderName));
+            return 0;
+        }
+        WM_APP_TRACKED => {
+            a.statuses_tracked(*Box::from_raw(lparam as *mut Vec<crate::win::filekey::Found>));
+            return 0;
+        }
         WM_APP_PIN_GROUP => {
             a.prompt_pin_group();
             return 0;
@@ -528,6 +536,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             crate::win::crashlog::crumb("主視窗：WM_DESTROY");
             RemoveClipboardFormatListener(hwnd);
             a.stop_drive_events();
+            // 預覽元件的視窗在別的執行緒上：趁主視窗還在時收掉
+            a.inspector.shutdown();
             crate::win::shellwin::stop();
             a.stop_watching();
             a.cancel_folder_size();

@@ -66,23 +66,38 @@ impl App {
         self.new_tab(side, path)
     }
 
-    /// 中鍵點資料夾：在新分頁開啟。和瀏覽器一樣插在目前分頁的後面、不切過去（按著 Shift 時切過去），
-    /// 可以一口氣開好幾個；分頁切過去時才讀取。選擇器沒有分頁：在原地開啟。已經有分頁開著同一個資料夾就切過去。
-    pub(in crate::win) fn open_in_background_tab(&mut self, side: Side, path: &str) {
+    /// 中鍵點資料夾：在目前分頁的後面開一個新分頁並切過去。按著 Shift 時改在背景開、不切過去
+    /// （可以一口氣開好幾個；分頁切過去時才讀取）。選擇器沒有分頁：在原地開啟。
+    /// 已經有分頁開著同一個資料夾就不重複開（沒按 Shift 時切過去）。
+    pub(in crate::win) fn open_from_middle_click(&mut self, side: Side, path: &str) {
         // 網路上的裝置不是資料夾（開啟時交給 Windows），沒辦法開成分頁
         if paths::is_network_device(path) {
             return;
         }
-        if !self.picker_mode() && self.tab_with_folder(path).is_some() {
-            self.open_tab(side, path);
+        if self.picker_mode() {
+            self.new_tab(side, path);
             return;
         }
-        if self.picker_mode() || key_down(VK_SHIFT) {
-            self.new_tab(side, path);
+        let background = key_down(VK_SHIFT);
+        if self.tab_with_folder(path).is_some() {
+            if background {
+                self.set_footer(trf!("「{}」已經開著", "“{}” is already open", paths::tab_title(path)));
+            } else {
+                self.open_tab(side, path);
+            }
             return;
         }
         let side = if self.ws.dual { side } else { Side::Left };
         let at = self.ws.group(side).selected + 1;
+        if !background {
+            let _fade = self.crossfade(self.content_fade_areas(side), anim::CROSSFADE_MS);
+            let id = self.ws.insert_tab(side, at);
+            self.tabs.insert(id, Tab::new());
+            self.navigate_with(id, path, NavKind::NoHistory, vec![], false);
+            self.bind(side);
+            self.update_chrome();
+            return;
+        }
         let id = self.ws.insert_tab_background(side, at);
         let mut tab = Tab::new();
         tab.requested = path.to_string();

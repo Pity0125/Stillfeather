@@ -1,17 +1,19 @@
-//! 備註（見 feather_core::notes）：讀寫 `notes.json`、掛到清單上、右鍵的「新增備註」，
-//! 以及在 Stillfeather 裡改名、搬移、複製、刪除時讓備註跟著走。
+//! 備註（見 feather_core::notes）和狀態（見 feather_core::status）：讀寫 `notes.json`、`status.json`、
+//! 掛到清單上、右鍵的「新增備註」，以及在 Stillfeather 裡改名、搬移、複製、刪除時讓它們跟著走
+//! （複製只帶備註，不帶狀態）。
 //!
 //! 主視窗、分出去的視窗、選擇器可能同時開著：每次改都在鎖定下重讀檔案、套上這一次的改動再寫回。
 
-use super::{settings_path, write_atomic, App, TIMER_NOTES};
+use super::{settings_path, write_atomic, App, TIMER_NOTES, WM_APP_TRACKED};
 use crate::win::sys::*;
 use crate::win::util::invalidate;
-use crate::win::{dialog, fileops, fs};
+use crate::win::{dialog, filekey, fileops, fs};
 use feather_core::entry::Entry;
 use feather_core::notes::{self, Landed, Notes};
 use feather_core::paths;
 use feather_core::plan::{OpKind, Stamp};
 use feather_core::sorting;
+use feather_core::status::{self, Statuses};
 use feather_core::undo::Action;
 use std::collections::HashSet;
 use std::time::SystemTime;
@@ -22,14 +24,19 @@ const WAIT_MS: u64 = 10 * 60 * 1000;
 #[derive(Default)]
 pub(in crate::win) struct NoteStore {
     pub notes: Notes,
+    pub statuses: Statuses,
     /// 讀到的檔案（修改時間, 大小）：別的視窗改過就重讀
     mark: Option<(SystemTime, u64)>,
+    status_mark: Option<(SystemTime, u64)>,
     /// 背景的複製、搬移、刪除開始時記下的
     op: Option<Op>,
-    /// 背景的復原做完要拿回備註的
+    /// 背景的復原做完要拿回備註、狀態的
     undoing: Option<Action>,
     /// 拖放交給 Windows、還沒搬完（或複製完）的，與等到什麼時候（GetTickCount64）
     waiting: Vec<(Transfer, u64)>,
+    /// 背景查找中（一次一個執行緒），與排隊等著查的路徑（見 filekey.rs）
+    tracking: bool,
+    queued: Vec<String>,
 }
 
 enum Op {
@@ -37,7 +44,7 @@ enum Op {
     Delete { items: Vec<String>, permanent: bool },
 }
 
-/// 一個有備註（本身或裡面）的來源
+/// 一個有備註或狀態（本身或裡面）的來源
 struct Source {
     path: String,
     is_dir: bool,
@@ -110,10 +117,49 @@ impl Transfer {
     }
 }
 
-fn notes_path() -> Result<String, String> {
+/// 依路徑記、存成一個檔案的資料（備註、狀態）
+pub(in crate::win) trait Stored: Default {
+    const FILE_NAME: &'static str;
+    /// 超過這個大小的檔案不讀
+    const MAX_FILE_BYTES: u64;
+    fn too_large() -> &'static str;
+    fn parse(text: &str) -> Result<Self, String>;
+    fn text(&self) -> String;
+}
+
+impl Stored for Notes {
+    const FILE_NAME: &'static str = notes::FILE_NAME;
+    const MAX_FILE_BYTES: u64 = notes::MAX_FILE_BYTES;
+    fn too_large() -> &'static str {
+        tr!("備註檔太大。", "The notes file is too large.")
+    }
+    fn parse(text: &str) -> Result<Notes, String> {
+        Notes::from_json(text)
+    }
+    fn text(&self) -> String {
+        self.to_json()
+    }
+}
+
+impl Stored for Statuses {
+    const FILE_NAME: &'static str = status::FILE_NAME;
+    const MAX_FILE_BYTES: u64 = status::MAX_FILE_BYTES;
+    fn too_large() -> &'static str {
+        tr!("狀態檔太大。", "The status file is too large.")
+    }
+    fn parse(text: &str) -> Result<Statuses, String> {
+        Statuses::from_json(text)
+    }
+    fn text(&self) -> String {
+        self.to_json()
+    }
+}
+
+/// 設定檔旁的資料檔
+fn data_path<T: Stored>() -> Result<String, String> {
     let settings = settings_path()?;
     let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
-    Ok(paths::join(&dir, notes::FILE_NAME))
+    Ok(paths::join(&dir, T::FILE_NAME))
 }
 
 fn mark_of(path: &str) -> Option<(SystemTime, u64)> {
@@ -122,80 +168,109 @@ fn mark_of(path: &str) -> Option<(SystemTime, u64)> {
 }
 
 /// 檔案的文字；沒有檔案是 None
-fn read_text(path: &str) -> Result<Option<String>, String> {
+fn read_text<T: Stored>(path: &str) -> Result<Option<String>, String> {
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
-        Ok(m) if m.len() > notes::MAX_FILE_BYTES => Err(tr!("備註檔太大。", "The notes file is too large.").into()),
+        Ok(m) if m.len() > T::MAX_FILE_BYTES => Err(T::too_large().into()),
         Ok(_) => std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string()),
     }
 }
 
 /// 鎖定下重讀、套上 `change`、有變就寫回。回傳最新的內容與有沒有改。看不懂的檔案先備份成 `.bak` 再重寫
-fn update_file(path: &str, change: impl FnOnce(&mut Notes) -> bool) -> Result<(Notes, bool), String> {
+fn update_file<T: Stored>(path: &str, change: impl FnOnce(&mut T) -> bool) -> Result<(T, bool), String> {
     let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location."))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(format!("{path}.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    let mut current = match read_text(path)? {
-        None => Notes::default(),
-        Some(text) => match Notes::from_json(&text) {
+    let mut current = match read_text::<T>(path)? {
+        None => T::default(),
+        Some(text) => match T::parse(&text) {
             Ok(n) => n,
             Err(e) => {
                 std::fs::copy(path, format!("{path}.bak")).map_err(|_| e)?;
-                Notes::default()
+                T::default()
             }
         },
     };
     let changed = change(&mut current);
     if changed {
-        write_atomic(path, &current.to_json())?;
+        write_atomic(path, &current.text())?;
     }
     Ok((current, changed))
+}
+
+/// 啟動時讀一個資料檔：回傳內容、檔案的樣子，看不懂時的說明
+fn load_file<T: Stored>() -> (T, Option<(SystemTime, u64)>, Option<String>) {
+    let Ok(path) = data_path::<T>() else { return (T::default(), None, None) };
+    let mark = mark_of(&path);
+    match read_text::<T>(&path).and_then(|t| t.map_or_else(|| Ok(T::default()), |t| T::parse(&t))) {
+        Ok(data) => (data, mark, None),
+        Err(e) => (T::default(), mark, Some(e)),
+    }
+}
+
+/// 檔案和上次讀的不一樣時重讀。回傳有沒有換
+fn reload_file<T: Stored>(data: &mut T, mark: &mut Option<(SystemTime, u64)>) -> bool {
+    let Ok(path) = data_path::<T>() else { return false };
+    let now = mark_of(&path);
+    if now == *mark {
+        return false;
+    }
+    let Ok(text) = read_text::<T>(&path) else { return false };
+    let Ok(new) = text.map_or_else(|| Ok(T::default()), |t| T::parse(&t)) else { return false };
+    *data = new;
+    *mark = now;
+    true
 }
 
 impl NoteStore {
     /// 啟動時讀進來；讀不懂時回傳說明（檔案留著，下次寫之前會先備份）
     pub(in crate::win) fn load() -> (NoteStore, Option<String>) {
-        let mut store = NoteStore::default();
-        let Ok(path) = notes_path() else { return (store, None) };
-        store.mark = mark_of(&path);
-        let error = match read_text(&path) {
-            Ok(None) => None,
-            Ok(Some(text)) => match Notes::from_json(&text) {
-                Ok(n) => {
-                    store.notes = n;
-                    None
-                }
-                Err(e) => Some(e),
-            },
-            Err(e) => Some(e),
-        };
-        (store, error.map(|e| trf!("備註讀取失敗：{e}", "Couldn't read your notes: {e}")))
+        let (notes, mark, notes_error) = load_file::<Notes>();
+        let (statuses, status_mark, status_error) = load_file::<Statuses>();
+        let errors: Vec<String> = [notes_error.map(|e| trf!("備註讀取失敗：{e}", "Couldn't read your notes: {e}")), status_error.map(|e| trf!("狀態讀取失敗：{e}", "Couldn't read your statuses: {e}"))]
+            .into_iter()
+            .flatten()
+            .collect();
+        let store = NoteStore { notes, statuses, mark, status_mark, ..NoteStore::default() };
+        (store, (!errors.is_empty()).then(|| errors.join(" ")))
+    }
+
+    /// 把備註和狀態掛到清單的每一列上。回傳有沒有任何一列變了
+    pub(in crate::win) fn attach(&self, entries: &mut [Entry]) -> bool {
+        let notes = self.notes.attach(entries);
+        let statuses = self.statuses.attach(entries);
+        notes || statuses
     }
 }
 
 impl App {
-    /// 別的視窗改過備註檔：重讀並更新畫面
+    /// 別的視窗改過備註檔、狀態檔：重讀並更新畫面
     pub(in crate::win) fn notes_reload(&mut self) {
-        let Ok(path) = notes_path() else { return };
-        let mark = mark_of(&path);
-        if mark == self.note_store.mark {
-            return;
+        let notes = reload_file(&mut self.note_store.notes, &mut self.note_store.mark);
+        let statuses = reload_file(&mut self.note_store.statuses, &mut self.note_store.status_mark);
+        if notes || statuses {
+            self.refresh_notes();
         }
-        let Ok(text) = read_text(&path) else { return };
-        let Ok(notes) = text.map_or_else(|| Ok(Notes::default()), |t| Notes::from_json(&t)) else { return };
-        self.note_store.notes = notes;
-        self.note_store.mark = mark;
-        self.refresh_notes();
     }
 
     /// 改備註並存檔，接著更新畫面
     pub(in crate::win) fn notes_change(&mut self, change: impl FnOnce(&mut Notes) -> bool) -> Result<bool, String> {
-        let path = notes_path()?;
+        let path = data_path::<Notes>()?;
         let (notes, changed) = update_file(&path, change)?;
         self.note_store.mark = mark_of(&path);
         self.note_store.notes = notes;
+        self.refresh_notes();
+        Ok(changed)
+    }
+
+    /// 改狀態並存檔，接著更新畫面
+    pub(in crate::win) fn status_change(&mut self, change: impl FnOnce(&mut Statuses) -> bool) -> Result<bool, String> {
+        let path = data_path::<Statuses>()?;
+        let (statuses, changed) = update_file(&path, change)?;
+        self.note_store.status_mark = mark_of(&path);
+        self.note_store.statuses = statuses;
         self.refresh_notes();
         Ok(changed)
     }
@@ -210,10 +285,26 @@ impl App {
         }
     }
 
+    fn status_follow(&mut self, relevant: bool, change: impl FnOnce(&mut Statuses) -> bool) {
+        if !relevant {
+            return;
+        }
+        if let Err(e) = self.status_change(change) {
+            self.set_footer(trf!("狀態沒有存進去：{e}", "Your statuses couldn't be saved: {e}"));
+        }
+    }
+
     pub(in crate::win) fn notes_moved(&mut self, pairs: &[(String, String)]) {
         self.notes_reload();
         let relevant = pairs.iter().any(|(from, _)| self.note_store.notes.any_under(from));
         self.notes_follow(relevant, |n| n.moved(pairs));
+        let relevant = pairs.iter().any(|(from, _)| self.note_store.statuses.any_under(from));
+        self.status_follow(relevant, |s| s.moved(pairs));
+        // 搬到別的磁碟會換識別碼：重新記
+        if relevant {
+            let paths = self.note_store.statuses.paths_under(pairs.iter().map(|(_, to)| to.as_str()));
+            self.track_statuses(paths);
+        }
     }
 
     fn notes_copied(&mut self, pairs: &[(String, String)]) {
@@ -227,6 +318,8 @@ impl App {
         self.notes_reload();
         let relevant = items.iter().any(|p| self.note_store.notes.any_under(p));
         self.notes_follow(relevant, |n| if permanent { n.removed(items) } else { n.trashed(items) });
+        let relevant = items.iter().any(|p| self.note_store.statuses.any_under(p));
+        self.status_follow(relevant, |s| if permanent { s.removed(items) } else { s.trashed(items) });
     }
 
     /// 從資源回收筒拿回來的項目
@@ -234,35 +327,133 @@ impl App {
         self.notes_reload();
         let relevant = items.iter().any(|p| self.note_store.notes.has_binned(p));
         self.notes_follow(relevant, |n| n.restored(items));
+        let relevant = items.iter().any(|p| self.note_store.statuses.has_binned(p));
+        self.status_follow(relevant, |s| s.restored(items));
+        if relevant {
+            let paths = self.note_store.statuses.paths_under(items.iter().map(String::as_str));
+            self.track_statuses(paths);
+        }
     }
 
-    /// 掛到所有分頁的清單上，有變的重畫（依備註排序的重排）
+    /// 在背景查這些設了狀態的項目（見 filekey.rs）：記下檔案識別碼；原處沒有的用識別碼找新位置
+    pub(in crate::win) fn track_statuses(&mut self, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.note_store.queued.extend(paths);
+        self.start_tracking();
+    }
+
+    /// 啟動、匯入之後：全部查一次
+    pub(in crate::win) fn track_all_statuses(&mut self) {
+        let all = self.note_store.statuses.records().map(|(path, _)| path.to_string()).collect();
+        self.track_statuses(all);
+    }
+
+    /// 開著的資料夾裡少了設了狀態的項目（別的程式改名、搬走了）
+    pub(in crate::win) fn track_missing(&mut self, dir: &str, entries: &[Entry]) {
+        let missing = self.note_store.statuses.missing_in(dir, entries);
+        self.track_statuses(missing);
+    }
+
+    fn start_tracking(&mut self) {
+        if self.note_store.tracking || self.note_store.queued.is_empty() {
+            return;
+        }
+        let mut queued = std::mem::take(&mut self.note_store.queued);
+        queued.sort();
+        queued.dedup();
+        let statuses = &self.note_store.statuses;
+        let checks: Vec<filekey::Check> = queued.into_iter().filter_map(|path| statuses.record(&path).map(|r| filekey::Check { path, file: r.file })).collect();
+        if checks.is_empty() {
+            return;
+        }
+        self.note_store.tracking = true;
+        let hwnd = self.hwnd;
+        std::thread::spawn(move || {
+            let found = Box::into_raw(Box::new(filekey::check(checks)));
+            if unsafe { PostMessageW(hwnd, WM_APP_TRACKED, 0, found as LPARAM) } == 0 {
+                drop(unsafe { Box::from_raw(found) });
+            }
+        });
+    }
+
+    /// 背景查完了：存下識別碼，搬走的把狀態（和備註）跟過去
+    pub(in crate::win) fn statuses_tracked(&mut self, found: Vec<filekey::Found>) {
+        self.note_store.tracking = false;
+        self.notes_reload();
+        let mut keys = Vec::new();
+        let mut moved = Vec::new();
+        for f in found {
+            match f {
+                filekey::Found::Key(path, key) => keys.push((path, key)),
+                // 找到的位置自己已經有狀態：以它自己的為準
+                filekey::Found::Moved(from, to) if self.note_store.statuses.get(&to).is_none() => moved.push((from, to)),
+                filekey::Found::Moved(..) => {}
+            }
+        }
+        self.status_follow(!keys.is_empty(), |s| keys.iter().fold(false, |changed, (path, key)| s.set_file(path, Some(*key)) | changed));
+        if !moved.is_empty() {
+            self.notes_moved(&moved);
+        }
+        self.start_tracking();
+    }
+
+    /// 掛到所有分頁的清單上，有變的重畫（依備註、狀態、到期日排序的重排）
     fn refresh_notes(&mut self) {
         let folders_on_top = self.settings.folders_on_top;
+        let by_data = |col: usize| matches!(col, sorting::COL_NOTE | sorting::COL_STATUS | sorting::COL_DUE);
         let mut changed = Vec::new();
         for (id, tab) in self.tabs.iter_mut() {
-            if tab.recycle.is_none() && self.note_store.notes.attach(&mut tab.entries) {
+            if tab.recycle.is_none() && self.note_store.attach(&mut tab.entries) {
                 changed.push((*id, tab.sort_col, tab.desc));
             }
         }
+        let any = !changed.is_empty();
         for (id, col, desc) in changed {
             let shown = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
+            // 依狀態篩選中：改了狀態的項目要跟著出現、消失，篩選籤的數字也要重算
+            let filtered = self.tabs.get(&id).is_some_and(|t| t.mark_filter.is_some());
+            if filtered {
+                let kept = shown.map(|side| self.keep_view(side));
+                if let Some(t) = self.tabs.get_mut(&id) {
+                    if by_data(col) {
+                        t.resort(folders_on_top);
+                    }
+                    t.refilter();
+                    t.resummarize();
+                }
+                if let (Some(side), Some(kept)) = (shown, kept) {
+                    self.restore_view(side, kept);
+                    self.fit_columns(side);
+                }
+                continue;
+            }
             match shown {
-                Some(side) if col == sorting::COL_NOTE => self.sort_to(side, col, desc),
+                Some(side) if by_data(col) => self.sort_to(side, col, desc),
                 Some(side) => {
-                    // 並排、內容檢視：清單有沒有備註決定每格幾行
+                    // 清單有沒有備註、狀態決定欄位，並排、內容檢視還決定每格幾行
                     self.fit_columns(side);
                     invalidate(self.lists[side.index()]);
                 }
                 None => {
-                    if let Some(t) = self.tabs.get_mut(&id).filter(|_| col == sorting::COL_NOTE) {
+                    if let Some(t) = self.tabs.get_mut(&id).filter(|_| by_data(col)) {
                         t.resort(folders_on_top);
                         t.refilter();
                     }
                 }
             }
         }
-        // 預覽窗格的「備註」
+        if any {
+            // 「狀態」篩選籤出現或消失、狀態列的選取說明
+            invalidate(self.chips);
+            self.sync_action_labels();
+            let info = self.compute_footer_info(self.active_side());
+            if self.set_footer_info(info) {
+                self.invalidate_footer();
+            }
+        }
+        // 預覽窗格的「備註」「狀態」
         self.sync_inspector();
     }
 
@@ -320,7 +511,7 @@ impl App {
 
     // ---- 背景的複製、搬移、刪除
 
-    /// 開始前記下和備註有關的來源
+    /// 開始前記下和備註、狀態有關的來源
     pub(in crate::win) fn notes_before_op(&mut self, kind: OpKind, sources: &[String], dest: Option<&str>) {
         self.note_store.op = None;
         self.notes_reload();
@@ -359,7 +550,7 @@ impl App {
         self.note_store.undoing = Some(action.clone());
     }
 
-    /// 背景的復原做完：搬回去、還原的項目拿回備註
+    /// 背景的復原做完：搬回去、還原的項目拿回備註和狀態
     pub(in crate::win) fn notes_after_undo(&mut self) {
         match self.note_store.undoing.take() {
             Some(Action::Move { items, .. }) => {
@@ -377,21 +568,23 @@ impl App {
 
     // ---- 拖放交給 Windows（可能在背景才搬完）
 
+    /// 來源裡有備註或狀態（本身或裡面）的
     fn noted(&self, sources: &[String]) -> Vec<String> {
-        if self.note_store.notes.is_empty() {
+        let (notes, statuses) = (&self.note_store.notes, &self.note_store.statuses);
+        if notes.is_empty() && statuses.is_empty() {
             return Vec::new();
         }
-        sources.iter().filter(|p| self.note_store.notes.any_under(p)).cloned().collect()
+        sources.iter().filter(|p| notes.any_under(p) || statuses.any_under(p)).cloned().collect()
     }
 
-    /// 放下之前記下有備註的來源（None：沒有備註，什麼都不用做）
+    /// 放下之前記下有備註、狀態的來源（None：都沒有，什麼都不用做）
     pub(in crate::win) fn notes_before_drop(&mut self, sources: &[String], dest: &str) -> Option<Transfer> {
         self.notes_reload();
         let noted = self.noted(sources);
         (!noted.is_empty()).then(|| Transfer::new(noted, dest, false))
     }
 
-    /// 放下之後：等 Windows 做完才讓備註跟過去
+    /// 放下之後：等 Windows 做完才讓備註、狀態跟過去
     pub(in crate::win) fn notes_after_drop(&mut self, transfer: Option<Transfer>, moving: bool) {
         let Some(mut t) = transfer else { return };
         t.moving = moving;

@@ -985,10 +985,6 @@ unsafe fn interface(b: *mut Browser, offset: usize) -> *mut c_void {
     (b as *mut u8).add(offset) as *mut c_void
 }
 
-fn same(a: &GUID, b: &GUID) -> bool {
-    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
-}
-
 unsafe fn query(b: *mut Browser, riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
     log_caller();
     if out.is_null() {
@@ -999,17 +995,17 @@ unsafe fn query(b: *mut Browser, riid: *const GUID, out: *mut *mut c_void) -> HR
         return E_POINTER;
     }
     let iid = &*riid;
-    let offset = if [IID_IUNKNOWN, IID_IDISPATCH, IID_IWEB_BROWSER, IID_IWEB_BROWSER_APP].iter().any(|g| same(iid, g)) {
+    let offset = if [IID_IUNKNOWN, IID_IDISPATCH, IID_IWEB_BROWSER, IID_IWEB_BROWSER_APP].contains(iid) {
         OFF_WB
-    } else if same(iid, &IID_ISERVICE_PROVIDER) {
+    } else if *iid == IID_ISERVICE_PROVIDER {
         OFF_SP
-    } else if same(iid, &IID_ISHELL_VIEW) || same(iid, &IID_IOLE_WINDOW) {
+    } else if *iid == IID_ISHELL_VIEW || *iid == IID_IOLE_WINDOW {
         OFF_SV
     } else {
         log_call(&format!("QueryInterface {}：沒有", guid_text(riid)));
         return E_NOINTERFACE;
     };
-    if !same(iid, &IID_IUNKNOWN) {
+    if *iid != IID_IUNKNOWN {
         log_call(&format!("QueryInterface {}", guid_text(riid)));
     }
     (*b).refs.fetch_add(1, Ordering::Relaxed);

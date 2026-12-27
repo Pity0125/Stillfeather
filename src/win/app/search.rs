@@ -461,6 +461,7 @@ impl App {
         tab.filter = Category::All;
         tab.date = None;
         tab.size = None;
+        tab.mark_filter = None;
         tab.entries.clear();
         tab.scores.clear();
         tab.scorer = None;
@@ -504,7 +505,7 @@ impl App {
         let n = entries.len();
         tab.scores = (0..n as u32).collect();
         tab.entries = entries;
-        self.note_store.notes.attach(&mut tab.entries);
+        self.note_store.attach(&mut tab.entries);
         tab.resort(folders_on_top);
         tab.refilter();
         tab.resummarize();
@@ -530,7 +531,7 @@ impl App {
         let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
         let kept = side.map(|s| self.keep_view(s));
         let folders_on_top = self.settings.folders_on_top;
-        self.note_store.notes.attach(&mut entries);
+        self.note_store.attach(&mut entries);
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         let mut counts = [0usize; category::COUNT];
         for e in &entries {
@@ -629,6 +630,11 @@ impl App {
             self.run_search(id, text, global, true, Some(notice.into()));
             return;
         }
+        self.refilter_shown(id);
+    }
+
+    /// 用清單上現有的項目套用新的篩選條件（交叉淡化，保留選取），不重新搜尋
+    fn refilter_shown(&mut self, id: TabId) {
         let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
         let _fade = match side {
             Some(s) => self.crossfade(self.content_fade_areas(s), anim::CROSSFADE_MS),
@@ -647,21 +653,37 @@ impl App {
         self.update_chrome();
     }
 
-    /// 狀態列的「清除篩選」：類型、日期、大小都回到不限
+    /// 狀態列的「清除篩選」：類型、日期、大小、狀態都回到不限
     pub(in crate::win) fn clear_filters(&mut self) {
         let id = self.active_tab_id();
         let Some(t) = self.tabs.get_mut(&id) else { return };
-        if !t.has_chip_conditions() && t.live.is_none() {
+        if !t.has_conditions() && t.live.is_none() {
             return;
         }
+        // 只清掉「狀態」的話不必重新搜尋
+        let only_mark = !t.has_chip_conditions() && t.live.is_none();
         t.filter = Category::All;
         t.date = None;
         t.size = None;
+        t.mark_filter = None;
         if t.live.take().is_some() {
             t.query.clear();
         }
-        self.filters_changed(id);
+        if only_mark {
+            self.refilter_shown(id);
+        } else {
+            self.filters_changed(id);
+        }
         self.sync_search();
+    }
+
+    fn set_mark_condition(&mut self, id: TabId, filter: Option<feather_core::status::Filter>) {
+        let Some(t) = self.tabs.get_mut(&id) else { return };
+        if t.mark_filter == filter {
+            return;
+        }
+        t.mark_filter = filter;
+        self.refilter_shown(id);
     }
 
     fn set_date_condition(&mut self, id: TabId, spec: Option<DateSpec>) {
@@ -683,7 +705,7 @@ impl App {
         self.filters_changed(id);
     }
 
-    /// 篩選籤「日期」「大小」的選單（開在按鈕下方）
+    /// 篩選籤「日期」「大小」「狀態」的選單（開在按鈕下方）
     fn condition_menu(&mut self, which: chips::Which) {
         self.hide_preview();
         let id = self.active_tab_id();
@@ -743,6 +765,33 @@ impl App {
                     _ => return,
                 };
                 self.set_size_condition(id, size);
+            }
+            chips::Which::Status => {
+                use feather_core::status::{Filter, State};
+                let current = self.tabs.get(&id).and_then(|t| t.mark_filter);
+                let mut items = vec![
+                    menu::Item::radio(id::STATUS_ANY, tr!("不限", "Any status"), current.is_none()),
+                    menu::Item::radio(id::STATUS_OPEN, Filter::Open.label(), current == Some(Filter::Open)),
+                    menu::Item::radio(id::STATUS_OVERDUE, Filter::Overdue.label(), current == Some(Filter::Overdue)),
+                    menu::Item::Separator,
+                ];
+                for (i, state) in State::ALL.into_iter().enumerate() {
+                    items.push(menu::Item::radio(id::STATUS_IS_FIRST + i as u16, state.label(), current == Some(Filter::Is(state))));
+                }
+                chips::set_menu_open(self.chips, Some(which));
+                let cmd = menu::drop_down_at(self.hwnd, anchor, &items);
+                chips::set_menu_open(self.chips, None);
+                let filter = match cmd {
+                    Some(id::STATUS_ANY) => None,
+                    Some(id::STATUS_OPEN) => Some(Filter::Open),
+                    Some(id::STATUS_OVERDUE) => Some(Filter::Overdue),
+                    Some(c) => match State::ALL.get(usize::from(c.wrapping_sub(id::STATUS_IS_FIRST))) {
+                        Some(state) => Some(Filter::Is(*state)),
+                        None => return,
+                    },
+                    None => return,
+                };
+                self.set_mark_condition(id, filter);
             }
         }
     }
@@ -929,6 +978,7 @@ impl App {
                 match chips::Which::from_index(value) {
                     Some(chips::Which::Date) => self.set_date_condition(id, None),
                     Some(chips::Which::Size) => self.set_size_condition(id, None),
+                    Some(chips::Which::Status) => self.set_mark_condition(id, None),
                     None => {}
                 }
             }

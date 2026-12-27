@@ -225,7 +225,7 @@ impl Finder {
 
     fn entry(&self, dir: &Arc<str>) -> Entry {
         let a = self.attrs();
-        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None, note: None }
+        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None, note: None, status: None }
     }
 }
 
@@ -235,6 +235,82 @@ impl Drop for Finder {
             FindClose(self.handle);
         }
     }
+}
+
+/// 「用裡面的檔名命名」要看的內容：資料夾裡直接放的檔案名稱；一個都沒有時是子資料夾名稱
+pub struct Contents {
+    pub names: Vec<String>,
+    /// `names` 是子資料夾名稱
+    pub are_dirs: bool,
+    /// 超過上限或時間到，沒看完
+    pub more: bool,
+}
+
+/// 只列名稱、不打開檔案（雲端檔案不會下載）；隱藏、系統和暫存檔不算。最多收 `limit` 個檔案、
+/// 看到 `deadline` 為止。讀不到時回傳 None
+pub fn content_names(path: &str, limit: usize, deadline: Instant, cancel: &AtomicBool) -> Option<Contents> {
+    let empty = || Some(Contents { names: Vec::new(), are_dirs: false, more: false });
+    let mut finder = match Finder::open(path) {
+        Ok(Some(f)) => f,
+        Ok(None) => return empty(),
+        Err(_) => return None,
+    };
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    let (mut more, mut more_dirs) = (false, false);
+    loop {
+        if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            more = true;
+            break;
+        }
+        match finder.next() {
+            Next::End => break,
+            Next::Error(_) if files.is_empty() && dirs.is_empty() => return None,
+            Next::Error(_) => {
+                more = true;
+                break;
+            }
+            Next::Item => {}
+        }
+        let attrs = finder.attrs();
+        if finder.is_dots() || attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+            continue;
+        }
+        let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let name = finder.name();
+        if feather_core::foldername::ignored(&name, is_dir) {
+            continue;
+        }
+        if is_dir {
+            // 超過上限的子資料夾不收；後面可能還有檔案，繼續看
+            if dirs.len() < limit {
+                dirs.push(name);
+            } else {
+                more_dirs = true;
+            }
+        } else if files.len() == limit {
+            more = true;
+            break;
+        } else {
+            files.push(name);
+        }
+    }
+    let are_dirs = files.is_empty() && !dirs.is_empty();
+    Some(Contents { names: if are_dirs { dirs } else { files }, are_dirs, more: more || (are_dirs && more_dirs) })
+}
+
+/// 資料夾裡所有項目（含隱藏的）的名稱，看到 `deadline` 為止：判斷新名稱是不是已經有了
+pub fn all_names(path: &str, deadline: Instant, cancel: &AtomicBool) -> Vec<String> {
+    let mut names = Vec::new();
+    let Ok(Some(mut finder)) = Finder::open(path) else { return names };
+    while !cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+        if !matches!(finder.next(), Next::Item) {
+            break;
+        }
+        if !finder.is_dots() {
+            names.push(finder.name());
+        }
+    }
+    names
 }
 
 fn require_dir(path: &str, reject_reparse: bool) -> Result<u32, FsError> {
@@ -298,7 +374,7 @@ pub fn list_shares(server: &str, show_hidden: bool, sort_col: usize, desc: bool,
                 }
                 let name = unsafe { from_wide_ptr(it.shi1_netname) };
                 if !name.is_empty() {
-                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None });
+                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None, status: None });
                 }
             }
             unsafe {
@@ -432,7 +508,7 @@ fn collect_dir(path: &str, show_hidden: bool, cancel: &AtomicBool, entries: &mut
             Next::Item => {}
         }
         count += 1;
-        if count % 512 == 0 && cancel.load(Ordering::Relaxed) {
+        if count.is_multiple_of(512) && cancel.load(Ordering::Relaxed) {
             return Err(FsError::Cancelled);
         }
         if f.is_dots() || !is_listed(f.attrs(), show_hidden, protected) {
@@ -866,7 +942,7 @@ pub fn menu_folders(path: &str, show_hidden: bool, sort_col: usize, desc: bool, 
     // 麵包屑的「網路」那一段：列出找到的電腦
     if path == paths::NETWORK_PAGE {
         let folders = super::network::computers(cancel)?.folders.into_iter().take(MENU_MAX_FOLDERS);
-        let entries = folders.map(|f| Entry { name: f.name, dir: Arc::from("\\\\"), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None });
+        let entries = folders.map(|f| Entry { name: f.name, dir: Arc::from("\\\\"), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None, status: None });
         return Ok(MenuFolders { folders: entries.collect(), truncated: false });
     }
     // 麵包屑的電腦那一段（`\\nas`）：列出它分享的資料夾
@@ -1157,6 +1233,30 @@ mod tests {
         assert!(merged.iter().all(|e| std::path::Path::new(&e.full_path()).exists()));
         // 其他資料夾照舊
         assert_eq!(list(&public).len(), 2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn names_for_naming_a_folder() {
+        let base = std::env::temp_dir().join(format!("stillfeather-names-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.to_string_lossy().into_owned();
+        let read = |limit| {
+            let cancel = AtomicBool::new(false);
+            let c = content_names(&dir, limit, Instant::now() + std::time::Duration::from_secs(5), &cancel).unwrap();
+            (c.names.len(), c.are_dirs, c.more)
+        };
+        assert_eq!(read(2), (0, false, false));
+        // 沒有檔案時用子資料夾名稱；超過上限要說「超過」
+        for sub in ["甲1", "甲2", "甲3"] {
+            std::fs::create_dir_all(base.join(sub)).unwrap();
+        }
+        assert_eq!(read(2), (2, true, true));
+        assert_eq!(read(3), (3, true, false));
+        // 有檔案就只看檔案，子資料夾沒收完不算
+        std::fs::write(base.join("a.txt"), "x").unwrap();
+        std::fs::write(base.join("desktop.ini"), "x").unwrap();
+        assert_eq!(read(2), (1, false, false));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

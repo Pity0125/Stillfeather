@@ -2,6 +2,7 @@
 
 use crate::media::Media;
 use crate::paths;
+use crate::status::Mark;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -21,6 +22,8 @@ pub struct Entry {
     pub media: Option<Arc<Media>>,
     /// 使用者寫的備註（見 notes.rs）；清單讀好後才掛上
     pub note: Option<Arc<str>>,
+    /// 狀態和到期日（見 status.rs）；和備註一起掛上
+    pub status: Option<Mark>,
 }
 
 impl Entry {
@@ -85,7 +88,7 @@ pub fn is_listed(attrs: u32, show_hidden: bool, show_protected: bool) -> bool {
 
 #[cfg(test)]
 pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entry {
-    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None, note: None }
+    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None, note: None, status: None }
 }
 
 #[cfg(test)]

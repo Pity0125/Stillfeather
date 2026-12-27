@@ -29,7 +29,7 @@ extern "system" {
 
 /// shellapi.h 的 SHQUERYRBINFO（64 位元的排法）
 #[repr(C)]
-#[allow(non_snake_case)]
+#[allow(non_snake_case, clippy::upper_case_acronyms)]
 struct SHQUERYRBINFO {
     cbSize: u32,
     i64Size: i64,
@@ -127,6 +127,7 @@ pub fn list(cancel: &AtomicBool) -> (Vec<Entry>, Vec<BinItem>, bool) {
                     hidden: false,
                     media: None,
                     note: None,
+                    status: None,
                 });
                 items.push(BinItem { original: info.original, info: f.path().to_string_lossy().into_owned(), data });
             }

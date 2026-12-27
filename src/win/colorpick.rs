@@ -758,9 +758,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         WM_SETCURSOR => {
             // 色票與「原本的」顏色可以點：手形游標
-            let mut pt = POINT::default();
-            GetCursorPos(&mut pt);
-            ScreenToClient(hwnd, &mut pt);
+            let pt = cursor_in(hwnd);
             let over = st.presets.iter().chain(&st.recents).any(|(r, _)| contains(r, pt.x, pt.y)) || contains(&st.old_rect, pt.x, pt.y);
             if wparam as HWND == hwnd && over {
                 SetCursor(LoadCursorW(0, IDC_HAND as *const u16));

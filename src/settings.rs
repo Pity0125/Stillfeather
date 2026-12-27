@@ -159,11 +159,13 @@ pub enum PaneItem {
     Taken,
     /// 所在位置
     Location,
+    /// 狀態和到期日（status.rs）
+    Status,
     Note,
 }
 
 impl PaneItem {
-    pub const ALL: [PaneItem; 10] = [
+    pub const ALL: [PaneItem; 11] = [
         PaneItem::Content,
         PaneItem::Type,
         PaneItem::Size,
@@ -173,6 +175,7 @@ impl PaneItem {
         PaneItem::Duration,
         PaneItem::Taken,
         PaneItem::Location,
+        PaneItem::Status,
         PaneItem::Note,
     ];
 
@@ -187,6 +190,7 @@ impl PaneItem {
             PaneItem::Duration => "Duration",
             PaneItem::Taken => "Taken",
             PaneItem::Location => "Location",
+            PaneItem::Status => "Status",
             PaneItem::Note => "Note",
         }
     }
@@ -304,13 +308,15 @@ pub fn clean_hidden_columns(columns: impl IntoIterator<Item = usize>) -> Vec<usi
 }
 
 /// 可以不顯示的清單欄位，照清單由左到右的順序
-pub const OPTIONAL_COLUMNS: [usize; 8] = [
+pub const OPTIONAL_COLUMNS: [usize; 10] = [
     sorting::COL_SIZE,
     sorting::COL_TYPE,
     sorting::COL_MODIFIED,
     sorting::COL_TAKEN,
     sorting::COL_DIMENSIONS,
     sorting::COL_DURATION,
+    sorting::COL_STATUS,
+    sorting::COL_DUE,
     sorting::COL_NOTE,
     sorting::COL_LOCATION,
 ];
@@ -332,6 +338,8 @@ pub struct Settings {
     pub split_percent: i32,
     pub compact_rows: bool,
     pub show_extensions: bool,
+    /// 圖示上的標記：Windows 的覆蓋圖示（加密軟體、同步狀態等）和 NTFS 加密的鎖頭（Rust 版專用）
+    pub icon_marks: bool,
     /// 顯示隱藏的項目（整體設定，Rust 版專用）
     pub show_hidden: bool,
     /// 快速預覽的總開關（Rust 版專用）。關閉時滑鼠停留、空白鍵都不預覽；右鍵選單的「快速預覽」照常
@@ -387,6 +395,8 @@ pub struct Settings {
     pub preview_pane_width: i32,
     /// 預覽窗格裡不顯示的項目
     pub preview_pane_hidden: Vec<PaneItem>,
+    /// 網路下載來的檔案也交給 Windows 的預覽元件（預設和檔案總管一樣，不給）
+    pub preview_downloaded: bool,
     /// 右鍵只顯示常用的項目（精簡右鍵選單，見 [`crate::menufilter`]；Rust 版專用）
     pub compact_menu: bool,
     /// 精簡選單裡使用者打開、關掉的項目代號（和預設一樣的不記）
@@ -455,6 +465,7 @@ impl Default for Settings {
             split_percent: 50,
             compact_rows: false,
             show_extensions: true,
+            icon_marks: true,
             show_hidden: false,
             preview: true,
             image_preview: true,
@@ -483,6 +494,7 @@ impl Default for Settings {
             preview_pane: false,
             preview_pane_width: PANE_DEFAULT,
             preview_pane_hidden: Vec::new(),
+            preview_downloaded: false,
             compact_menu: false,
             compact_show: Vec::new(),
             compact_hide: Vec::new(),
@@ -783,6 +795,7 @@ impl Settings {
         for (key, slot) in [
             ("CompactRows", &mut s.compact_rows),
             ("ShowExtensions", &mut s.show_extensions),
+            ("IconMarks", &mut s.icon_marks),
             ("ShowHidden", &mut s.show_hidden),
             ("Preview", &mut s.preview),
             ("ImagePreview", &mut s.image_preview),
@@ -927,6 +940,7 @@ impl Settings {
                 _ => None,
             }));
         }
+        s.preview_downloaded = matches!(root.get("PreviewDownloaded"), Some(Value::Bool(true)));
         if let Some(Value::Str(v)) = root.get("SecondPaneFolder") {
             if !v.trim().is_empty() {
                 s.second_pane_folder = Some(v.clone());
@@ -971,7 +985,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -980,6 +994,7 @@ impl Settings {
             self.split_percent,
             self.compact_rows,
             self.show_extensions,
+            self.icon_marks,
             self.show_hidden,
             self.preview,
             self.image_preview,
@@ -1004,6 +1019,7 @@ impl Settings {
             self.preview_pane,
             self.preview_pane_width,
             pane_hidden,
+            self.preview_downloaded,
             self.rail_icon_size,
             self.windows_icons,
             views,
@@ -1143,6 +1159,7 @@ mod tests {
             split_percent: 40,
             compact_rows: true,
             show_extensions: false,
+            icon_marks: false,
             show_hidden: true,
             preview: false,
             image_preview: false,
@@ -1178,6 +1195,7 @@ mod tests {
             preview_pane: true,
             preview_pane_width: 420,
             preview_pane_hidden: vec![PaneItem::Created, PaneItem::Note],
+            preview_downloaded: true,
             compact_menu: true,
             compact_show: vec!["note".into(), "n:\"a\"".into()],
             compact_hide: vec!["copy".into()],

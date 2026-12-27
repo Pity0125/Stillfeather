@@ -268,6 +268,7 @@ impl App {
         let favorites_changed = new.favorites != self.settings.favorites || new.bookmark_groups != self.settings.bookmark_groups || new.sidebar_order != self.settings.sidebar_order
             || new.collapsed_sections != self.settings.collapsed_sections || new.drives_collapsed != self.settings.drives_collapsed;
         let toolbar_changed = new.toolbar_collapsed != self.settings.toolbar_collapsed;
+        let downloaded_changed = new.preview_downloaded != self.settings.preview_downloaded;
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
         let text_changed = new.text_size != self.settings.text_size;
         self.settings = new;
@@ -282,7 +283,7 @@ impl App {
         let surface = self.theme.pal.surface;
         self.theme.set_palette(&self.settings);
         // 底色換了：預覽窗格的影像是疊在底色上的，重新載入（下面 update_chrome 會叫它跟上）
-        if self.theme.pal.surface != surface {
+        if self.theme.pal.surface != surface || downloaded_changed {
             self.inspector.reload();
         }
         if text_changed {

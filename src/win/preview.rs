@@ -8,8 +8,10 @@
 //! - 不搶走鍵盤焦點（清單仍可操作）；置中時文字與程式碼可用滾輪捲動。
 //! - 圖片、影片與 PDF 在短命的子程序解碼（本程式以 `--preview-worker` 模式執行），
 //!   透過 Windows Shell 的縮圖介面取得影像，並讀出原始尺寸與影片長度；程式本身不常駐解碼器。
+//!   預覽窗格先拿系統縮圖快取裡現成的（[`Opts::cache_first`]），有的話不用等子程序。
 //! - PDF 先試 Windows 的縮圖介面（裝了 PDF 縮圖處理程式時很快）；沒有時由系統內建的 Windows PowerShell 5.1 + Windows.Data.Pdf 輸出第 1 頁 PNG。
-//! - 文字讀取前 1 MiB，在背景執行緒解碼（UTF-8／UTF-16／系統字碼頁）並上色。
+//! - 文字讀取前 1 MiB，在背景執行緒解碼（UTF-8／UTF-16／系統字碼頁）並上色；CSV、TSV 排成表格。
+//! - Ctrl+滾輪縮放；放大的圖片可以拖曳移動，點兩下回到原本大小（[`zoom_wheel`]）。
 //! - Office 文件在背景執行緒直接讀 ZIP 裡的 XML（[`office`]），不需要安裝 Office：文件與簡報排成段落、標題、
 //!   清單與表格，試算表顯示成有欄名與列號的格線；簡報另外請 Windows 產生第 1 張投影片的縮圖當封面（有縮圖處理程式時）。
 //! - 雲端尚未下載或離線的檔案不讀取（避免觸發下載）；子程序超過 8 秒會被終止。
@@ -28,7 +30,9 @@ use feather_core::lru::ByteLru;
 use feather_core::office::{self, Block, Document, Format, Office, Table, Workbook};
 use feather_core::paths;
 use feather_core::quicklook::{self, Decoded, Doc, Kind, Lang, Tok};
+use feather_core::zip::Zip;
 use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,12 +52,15 @@ const SHOW_DELAY_MS: u32 = 350;
 const SWITCH_LOADING_MS: u32 = 140;
 /// 縮圖最長邊的上限（像素）
 const MAX_EDGE: i32 = 1280;
-const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 1024 * 1024 * 1024;
+/// 放大圖片時最多要這麼大的邊長
+const ZOOM_EDGE: i32 = 3000;
+/// Ctrl+滾輪一格放大縮小的倍率
+const ZOOM_STEP: f64 = 1.2;
+/// 縮放範圍（百分比）：圖片可以放到 8 倍；文字、文件、試算表 50%～400%
+const IMAGE_ZOOM: (u32, u32) = (100, 800);
+const TEXT_ZOOM: (u32, u32) = (50, 400);
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
-/// PDF 的大小上限（PowerShell 轉檔時整個讀進記憶體；系統縮圖也套用同樣的上限）
-const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
-/// Office 文件的大小上限（整個讀進記憶體再解壓）
-const MAX_OFFICE_BYTES: u64 = 64 * 1024 * 1024;
 /// 簡報封面縮圖的最長邊
 const COVER_EDGE: i32 = 960;
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -91,6 +98,8 @@ pub struct Opts {
     pub space: bool,
     /// 快速預覽的快速鍵（沒有設定時是 None）
     pub key: Option<Combo>,
+    /// 圖片、影片先拿系統縮圖快取裡的（預覽窗格用；不顯示原始尺寸）
+    pub cache_first: bool,
 }
 
 /// 背景載入的結果
@@ -105,6 +114,8 @@ pub enum Loaded {
 
 #[derive(Clone)]
 pub struct Image {
+    /// 系統快取裡的小縮圖，清楚的還在做：先放大填滿
+    pub provisional: bool,
     pub width: i32,
     pub height: i32,
     /// BGRA，由上而下。
@@ -114,12 +125,12 @@ pub struct Image {
 
 enum Content {
     Loading,
-    Image { bitmap: HBITMAP, w: i32, h: i32, caption: String },
+    Image { bitmap: HBITMAP, w: i32, h: i32, caption: String, provisional: bool },
     Text { doc: Doc, caption: String },
     /// Word、PowerPoint 與 OpenDocument 文字／簡報：段落、標題、清單與表格（排版結果依寬度快取）
     Document { doc: Document, cover: Option<Cover>, caption: String, layout: DocLayout },
     /// Excel 與 OpenDocument 試算表：儲存格格線（欄寬依內容、建立時的 DPI）
-    Sheet { book: Workbook, caption: String, cols: Vec<i32>, gutter: i32, dpi: u32 },
+    Sheet { book: Workbook, caption: String, cols: Vec<i32>, gutter: i32, dpi: u32, zoom: u32 },
     Message(String),
 }
 
@@ -154,7 +165,7 @@ pub struct State {
     scroll: usize,
     /// 試算表：第一個可見欄
     hscroll: usize,
-    /// 等寬字型與建立時的 DPI
+    /// 等寬字型與建立時的 DPI×1000＋縮放
     mono: (HFONT, u32),
     /// 文件預覽的字型
     doc_fonts: Option<DocFonts>,
@@ -164,6 +175,18 @@ pub struct State {
     /// 懸停時的游標位置與所在螢幕的工作區（螢幕座標）
     cursor: POINT,
     work: RECT,
+    /// 縮放百分比（100 = 原本的大小）
+    zoom: u32,
+    /// 放大的圖片移了多少（像素）
+    pan: (i32, i32),
+    /// 正在拖曳放大的圖片：上一次的滑鼠位置
+    drag: Option<POINT>,
+    /// 載入目前影像時要求的邊長；放大超過它時再載一次清楚的
+    edge: i32,
+    /// 正在載清楚一點的影像
+    sharpening: bool,
+    /// 放大試算表時用的字型：（百分比, DPI, 內容, 欄名）
+    sheet_fonts: Option<(u32, u32, HFONT, HFONT)>,
 }
 
 impl State {
@@ -172,7 +195,7 @@ impl State {
             popup: 0,
             target: None,
             pending: None,
-            opts: Opts { images: true, pdf: true, space: false, key: None },
+            opts: Opts { images: true, pdf: true, space: false, key: None, cache_first: false },
             area: RECT::default(),
             generation: 0,
             cancel: None,
@@ -187,12 +210,23 @@ impl State {
             mode: Mode::Pinned,
             cursor: POINT::default(),
             work: RECT::default(),
+            zoom: 100,
+            pan: (0, 0),
+            drag: None,
+            edge: 0,
+            sharpening: false,
+            sheet_fonts: None,
         }
+    }
+
+    /// 預覽窗格：圖片先拿系統的縮圖快取
+    pub(super) fn set_cache_first(&mut self) {
+        self.opts.cache_first = true;
     }
 }
 
 pub fn register(hinst: HINSTANCE) {
-    register_class(hinst, POPUP_CLASS, CS_DROPSHADOW, popup_proc, IDC_ARROW);
+    register_class(hinst, POPUP_CLASS, CS_DROPSHADOW | CS_DBLCLKS, popup_proc, IDC_ARROW);
 }
 
 pub fn create_popup(owner: HWND) -> HWND {
@@ -400,6 +434,7 @@ pub(super) fn wants(state: &State, generation: u64) -> bool {
 }
 
 /// 內容區要畫的是什麼（預覽窗格排版用）
+#[derive(Clone, Copy)]
 pub(super) enum Shape {
     Empty,
     Loading,
@@ -416,6 +451,13 @@ pub(super) fn shape(state: &State) -> Shape {
     }
     match &state.content {
         Content::Loading => Shape::Loading,
+        // 放大的圖片用整個內容區
+        Content::Image { .. } if state.zoom != 100 => Shape::Text,
+        // 快取的小圖照要載入的大小排版，清楚的到了不會跳一下
+        Content::Image { w, h, provisional: true, .. } => {
+            let scale = state.edge as f32 / (*w).max(*h).max(1) as f32;
+            Shape::Image((*w as f32 * scale) as i32, (*h as f32 * scale) as i32)
+        }
         Content::Image { w, h, .. } => Shape::Image(*w, *h),
         Content::Text { .. } | Content::Document { .. } | Content::Sheet { .. } => Shape::Text,
         Content::Message(_) => Shape::Message,
@@ -430,7 +472,16 @@ pub(super) fn clear(state: &mut State) {
     state.target = None;
     state.pending = None;
     state.generation = next_generation();
+    reset_view(state);
     set_content(state, Content::Loading);
+}
+
+/// 換項目：縮放、平移回到原本的樣子
+fn reset_view(state: &mut State) {
+    state.zoom = 100;
+    state.pan = (0, 0);
+    state.drag = None;
+    state.sharpening = false;
 }
 
 fn set_content(state: &mut State, content: Content) {
@@ -466,16 +517,27 @@ pub(super) fn load_into(state: &mut State, target: Target, edge: i32) {
     }
     state.generation = next_generation();
     let generation = state.generation;
+    reset_view(state);
     // 換項目時保留目前的視窗大小，內容載好再調整，避免閃動
     set_content(state, Content::Loading);
     state.target = Some(target.clone());
     let cancel = Arc::new(AtomicBool::new(false));
     state.cancel = Some(cancel.clone());
     let edge = edge.min(MAX_EDGE);
+    state.edge = edge;
     let opts = state.opts;
     mark("預覽：開始載入");
     std::thread::spawn(move || {
         mark("背景：載入開始");
+        if let Some((img, sharp)) = opts.cache_first.then(|| cached_thumbnail(&target, edge, opts)).flatten() {
+            if !cancel.load(Ordering::Relaxed) {
+                app::post(WorkerMsg::Preview { generation, path: target.path.clone(), result: Ok(Loaded::Image(img)) });
+            }
+            // 快取裡只有小的時先顯示它，接著照常做清楚的
+            if sharp || cancel.load(Ordering::Relaxed) {
+                return;
+            }
+        }
         let mut result = load(&target, edge, opts, &cancel);
         // 資源回收筒裡沒有內容可看的檔案：說明裡不提示按 Enter 開啟
         if target.restore && !target.is_dir && matches!(result, Ok(Loaded::Message(_))) {
@@ -507,14 +569,27 @@ pub(super) fn apply_result(state: &mut State, generation: u64, path: &str, resul
     if generation != state.generation || state.target.as_ref().map(|t| t.path.as_str()) != Some(path) {
         return false;
     }
-    state.cancel = None;
     crumb("預覽：收到結果");
     let t = app::theme();
+    if std::mem::take(&mut state.sharpening) {
+        // 放大後要的清楚版本：換掉影像，縮放和位置不動
+        if let (Content::Image { bitmap, w, h, provisional, .. }, Ok(Loaded::Image(img))) = (&mut state.content, &result) {
+            if img.width > *w {
+                unsafe {
+                    DeleteObject(*bitmap);
+                }
+                (*bitmap, *w, *h) = (make_bitmap(img, t.pal.surface), img.width, img.height);
+                *provisional = false;
+                return true;
+            }
+        }
+        return false;
+    }
     let content = match result {
         Err(FsError::Cancelled) => return false,
         Err(FsError::Message(m)) => Content::Message(m.text),
         Ok(Loaded::Message(m)) => Content::Message(m),
-        Ok(Loaded::Image(img)) => Content::Image { bitmap: make_bitmap(&img, t.pal.surface), w: img.width, h: img.height, caption: img.caption },
+        Ok(Loaded::Image(img)) => Content::Image { bitmap: make_bitmap(&img, t.pal.surface), w: img.width, h: img.height, caption: img.caption, provisional: img.provisional },
         Ok(Loaded::Text { doc, caption }) => Content::Text { doc, caption },
         Ok(Loaded::Office { office: Office::Document(doc), cover, caption }) => Content::Document {
             doc,
@@ -574,7 +649,7 @@ fn desired_size(state: &State) -> (i32, i32) {
         Content::Text { .. } | Content::Document { .. } => (mw, mh),
         // 試算表：小的表格用剛好的大小
         Content::Sheet { book, cols, gutter, .. } if !book.table.rows.is_empty() => {
-            let rh = sheet_row_height();
+            let rh = sheet_row_height(state.zoom);
             let w = 2 * s(PAD) + gutter + cols.iter().sum::<i32>() + s(4);
             let h = s(HEADER) + s(FOOTER) + s(SHEET_TOP) + rh * (book.table.rows.len() as i32 + 1) + s(10);
             (w.clamp(s(440).min(mw), mw), h.clamp(s(220).min(mh), mh))
@@ -642,6 +717,21 @@ fn body_rect(rect: &RECT) -> RECT {
     RECT { left: rect.left + s(PAD), top: rect.top + s(HEADER), right: rect.right - s(PAD), bottom: rect.bottom - s(FOOTER) }
 }
 
+/// 圖片顯示的範圍（上面留一點空）
+fn image_box(body: &RECT) -> RECT {
+    RECT { top: body.top + s(PAD) / 2, ..*body }
+}
+
+/// 剛好放進框裡的倍率（小圖不放大；快取的小縮圖例外）
+fn fit_scale(ib: &RECT, w: i32, h: i32, provisional: bool) -> f32 {
+    let fit = (ib.width() as f32 / w.max(1) as f32).min(ib.height() as f32 / h.max(1) as f32);
+    if provisional {
+        fit
+    } else {
+        fit.min(1.0)
+    }
+}
+
 fn window_rect(hwnd: HWND) -> RECT {
     let mut r = RECT::default();
     unsafe {
@@ -676,7 +766,9 @@ fn tok_color(tok: Tok, pal: &theme::Palette) -> COLORREF {
 fn mono_font(state: &mut State) -> HFONT {
     mark("預覽：等寬字型");
     let dpi = app::theme().dpi;
-    if state.mono.0 != 0 && state.mono.1 == dpi {
+    let zoom = state.zoom;
+    let key = dpi * 1000 + zoom;
+    if state.mono.0 != 0 && state.mono.1 == key {
         return state.mono.0;
     }
     unsafe {
@@ -685,7 +777,7 @@ fn mono_font(state: &mut State) -> HFONT {
         }
         let make = |face: &str| {
             let f = wide(face);
-            CreateFontW(-MulDiv(10, dpi as i32, 72), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, f.as_ptr())
+            CreateFontW(-MulDiv(10 * zoom as i32, dpi as i32, 7200), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, f.as_ptr())
         };
         let mut font = make("Cascadia Mono");
         let dc = GetDC(0);
@@ -698,7 +790,7 @@ fn mono_font(state: &mut State) -> HFONT {
             DeleteObject(font);
             font = make("Consolas");
         }
-        state.mono = (font, dpi);
+        state.mono = (font, key);
         font
     }
 }
@@ -737,8 +829,8 @@ fn paint_text(state: &mut State, dc: HDC, body: &RECT) {
         theme::draw_text(dc, tr!("（空白檔案）", "(Empty file)"), body, t.fonts.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return;
     }
-    let digits = doc.lines.len().to_string().len() as i32;
-    let gutter = digits * cw + s(18);
+    let gutter = text_gutter(doc.lines.len(), cw);
+    let shift = state.hscroll as i32;
     unsafe {
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
@@ -747,14 +839,20 @@ fn paint_text(state: &mut State, dc: HDC, body: &RECT) {
         // 行號欄的底色
         theme::fill(dc, &RECT { left: body.left, top: body.top, right: body.left + gutter - s(8), bottom: body.bottom }, theme::blend(p.ink, p.surface, 0.035));
         let visible = (body.height() / lh + 1).max(1) as usize;
-        for (row, line) in doc.lines.iter().enumerate().skip(state.scroll).take(visible) {
+        let rows = || doc.lines.iter().enumerate().skip(state.scroll).take(visible);
+        for (row, _) in rows() {
             let y = body.top + s(4) + (row - state.scroll) as i32 * lh;
             let num: Vec<u16> = (row + 1).to_string().encode_utf16().collect();
             let nw = text_size(dc, &num).cx;
             SetTextColor(dc, theme::blend(p.muted, p.surface, 0.75));
             TextOutW(dc, body.left + gutter - s(16) - nw, y, num.as_ptr(), num.len() as i32);
+        }
+        // 內容往左右捲時不蓋到行號
+        IntersectClipRect(dc, body.left + gutter - s(8), body.top, body.right, body.bottom);
+        for (row, line) in rows() {
+            let y = body.top + s(4) + (row - state.scroll) as i32 * lh;
             // 片段之間的空隙是一般文字
-            let mut x = body.left + gutter;
+            let mut x = body.left + gutter - shift;
             let mut at = 0usize;
             let mut segments: Vec<(usize, usize, COLORREF)> = Vec::new();
             for sp in &line.spans {
@@ -785,6 +883,26 @@ fn paint_text(state: &mut State, dc: HDC, body: &RECT) {
     }
 }
 
+/// 行號欄的寬度
+fn text_gutter(lines: usize, cw: i32) -> i32 {
+    lines.max(1).to_string().len() as i32 * cw + s(18)
+}
+
+/// 文字左右捲 `delta` 像素（最長的一行完整看得到就停）
+fn scroll_text_sideways(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
+    let (_, cw) = text_metrics(state);
+    let Content::Text { doc, .. } = &state.content else { return };
+    // 全形字算兩格
+    let columns = doc.lines.iter().map(|l| l.text.chars().map(|c| if u32::from(c) >= 0x1100 { 2 } else { 1 }).sum::<usize>()).max().unwrap_or(0);
+    let width = (columns as i64 * cw as i64).min(i32::MAX as i64 / 4) as i32;
+    let max = (width - (body.width() - text_gutter(doc.lines.len(), cw)) + s(12)).max(0);
+    let next = (state.hscroll as i32 + delta).clamp(0, max) as usize;
+    if next != state.hscroll {
+        state.hscroll = next;
+        invalidate(hwnd);
+    }
+}
+
 /// 內容區（`body`）畫目前的內容；回傳內容的說明（影像尺寸、行數…）
 pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
     let t = app::theme();
@@ -810,35 +928,64 @@ pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
             theme::draw_text(dc, m, &tr, f.ui, p.muted, DT_CENTER | DT_TOP | DT_WORDBREAK);
             String::new()
         }
-        Content::Image { bitmap, w, h, caption } => {
+        Content::Image { bitmap, w, h, caption, provisional } => {
             mark("預覽：paint 圖片");
-            let ib = RECT { top: body.top + s(PAD) / 2, ..*body };
-            let scale = (ib.width() as f32 / *w as f32).min(ib.height() as f32 / *h as f32).min(1.0);
-            let (dw, dh) = ((*w as f32 * scale).round() as i32, (*h as f32 * scale).round() as i32);
-            let x = ib.left + (ib.width() - dw) / 2;
-            let y = ib.top + (ib.height() - dh) / 2;
-            blit(dc, *bitmap, *w, *h, x, y, dw, dh);
-            caption.clone()
+            let (bitmap, w, h, caption, provisional) = (*bitmap, *w, *h, caption.clone(), *provisional);
+            let ib = image_box(body);
+            let zoom = state.zoom;
+            let scale = fit_scale(&ib, w, h, provisional) * zoom as f32 / 100.0;
+            let (dw, dh) = (((w as f32 * scale).round() as i32).max(1), ((h as f32 * scale).round() as i32).max(1));
+            // 超出框的部分才能移動
+            let room = |shown: i32, size: i32| ((shown - size) / 2).max(0);
+            let (mx, my) = (room(dw, ib.width()), room(dh, ib.height()));
+            state.pan = (state.pan.0.clamp(-mx, mx), state.pan.1.clamp(-my, my));
+            let x = ib.left + (ib.width() - dw) / 2 + state.pan.0;
+            let y = ib.top + (ib.height() - dh) / 2 + state.pan.1;
+            if bitmap != 0 {
+                unsafe {
+                    SaveDC(dc);
+                    IntersectClipRect(dc, ib.left, ib.top, ib.right, ib.bottom);
+                }
+                blit(dc, bitmap, w, h, x, y, dw, dh);
+                if zoom == 100 {
+                    // 淺色的圖片邊緣補一條細框
+                    let frame = theme::blend(p.ink, p.surface, 0.14);
+                    theme::round_rect(dc, &RECT::new(x - 1, y - 1, dw + 2, dh + 2), 0, None, Some(frame));
+                }
+                unsafe {
+                    RestoreDC(dc, -1);
+                }
+            }
+            with_zoom(caption, zoom)
         }
         Content::Document { caption, .. } => {
             let caption = caption.clone();
             mark("預覽：paint 文件");
             paint_document(state, dc, body);
-            caption
+            with_zoom(caption, state.zoom)
         }
         Content::Sheet { caption, .. } => {
             let caption = caption.clone();
             mark("預覽：paint 試算表");
             paint_sheet(state, dc, body);
-            caption
+            with_zoom(caption, state.zoom)
         }
         Content::Text { caption, .. } => {
             let caption = caption.clone();
             mark("預覽：paint 文字");
             paint_text(state, dc, body);
             mark("預覽：paint 文字完成");
-            caption
+            with_zoom(caption, state.zoom)
         }
+    }
+}
+
+/// 放大或縮小時，說明後面附上倍率
+fn with_zoom(caption: String, zoom: u32) -> String {
+    if zoom == 100 {
+        caption
+    } else {
+        trf!("{caption} · {zoom}%", "{caption} · {zoom}%")
     }
 }
 
@@ -880,8 +1027,9 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     let sep = RECT { left: rect.left + s(PAD), top: foot.top, right: rect.right - s(PAD), bottom: foot.top + 1 };
     theme::fill(dc, &sep, theme::blend(p.ink, p.surface, 0.08));
     let scroll_hint = match state.content {
-        Content::Text { .. } | Content::Document { .. } => Some(tr!("滾輪捲動", "Scroll with the mouse wheel")),
-        Content::Sheet { .. } => Some(tr!("滾輪捲動（按住 Shift 左右）", "Scroll with the mouse wheel (hold Shift for left/right)")),
+        Content::Image { .. } => Some(tr!("Ctrl+滾輪縮放", "Ctrl+wheel to zoom")),
+        Content::Text { .. } | Content::Document { .. } => Some(tr!("滾輪捲動，加 Ctrl 縮放", "Wheel to scroll, Ctrl+wheel to zoom")),
+        Content::Sheet { .. } => Some(tr!("滾輪捲動（Shift 左右，Ctrl 縮放）", "Wheel to scroll (Shift sideways, Ctrl to zoom)")),
         _ => None,
     };
     // 預覽鍵照目前的快速鍵寫（沒有設快速鍵時不提）；`k` 放在句子裡（中文和英數之間空一格）
@@ -930,25 +1078,33 @@ pub fn wheel(state: &mut State, delta: i32) {
         return;
     }
     let popup = state.popup;
-    wheel_in(state, popup, &body_rect(&client_rect(popup)), delta);
+    let body = body_rect(&client_rect(popup));
+    if unsafe { GetKeyState(VK_CONTROL) } < 0 {
+        let pt = cursor_in(popup);
+        zoom_wheel(state, popup, &body, delta, pt);
+    } else {
+        wheel_in(state, popup, &body, delta);
+    }
 }
 
 /// `hwnd` 上內容區是 `body` 時的滾輪
 pub(super) fn wheel_in(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
     let lines = -(delta as i64) * 3 / 120;
+    let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
     match state.content {
-        Content::Sheet { .. } if unsafe { GetKeyState(VK_SHIFT) } < 0 => scroll_sheet(state, hwnd, body, 0, -notches(delta)),
+        Content::Sheet { .. } if shift => scroll_sheet(state, hwnd, body, 0, -notches(delta)),
         Content::Sheet { .. } => scroll_sheet(state, hwnd, body, lines, 0),
         // 文件依像素捲動（觸控板的細微捲動也有反應），一格約三行
         Content::Document { .. } => {
-            let line = app::theme().fonts.ui_height + s(7);
+            let line = app::theme().fonts.ui_height * state.zoom as i32 / 100 + s(7);
             scroll_document(state, hwnd, body, -(delta as i64) * 3 * line as i64 / 120);
         }
+        Content::Text { .. } if shift => scroll_text_sideways(state, hwnd, body, -delta / 2),
         _ => scroll_by(state, hwnd, body, lines),
     }
 }
 
-/// 水平滾輪（觸控板左右滑動、滾輪左右撥）：試算表左右捲動
+/// 水平滾輪（觸控板左右滑動、滾輪左右撥）：試算表、文字左右捲動
 pub fn hwheel(state: &mut State, delta: i32) {
     if is_open(state) {
         let popup = state.popup;
@@ -957,9 +1113,104 @@ pub fn hwheel(state: &mut State, delta: i32) {
 }
 
 pub(super) fn hwheel_in(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
-    if matches!(state.content, Content::Sheet { .. }) {
-        scroll_sheet(state, hwnd, body, 0, notches(delta));
+    match state.content {
+        Content::Sheet { .. } => scroll_sheet(state, hwnd, body, 0, notches(delta)),
+        Content::Text { .. } => scroll_text_sideways(state, hwnd, body, delta / 2),
+        _ => {}
     }
+}
+
+// ---------------------------------------------------------------- 縮放
+
+/// Ctrl+滾輪（按不按 Alt 都可以）：放大縮小。`pt` 是滑鼠在 `hwnd` 上的位置，圖片以它為中心
+pub(super) fn zoom_wheel(state: &mut State, hwnd: HWND, body: &RECT, delta: i32, pt: POINT) {
+    let (low, high) = match state.content {
+        Content::Image { .. } => IMAGE_ZOOM,
+        Content::Text { .. } | Content::Document { .. } | Content::Sheet { .. } => TEXT_ZOOM,
+        _ => return,
+    };
+    let old = state.zoom;
+    let mut new = (old as f64 * ZOOM_STEP.powf(delta as f64 / 120.0)).round() as u32;
+    if new == old {
+        new = if delta > 0 { old + 1 } else { old.saturating_sub(1) };
+    }
+    // 經過原本大小時停一下
+    if (old < 100 && new > 100) || (old > 100 && new < 100) {
+        new = 100;
+    }
+    set_zoom(state, hwnd, body, new.clamp(low, high), pt);
+}
+
+/// 點兩下：回到原本大小
+pub(super) fn zoom_reset(state: &mut State, hwnd: HWND, body: &RECT) {
+    let center = POINT { x: body.left + body.width() / 2, y: body.top + body.height() / 2 };
+    set_zoom(state, hwnd, body, 100, center);
+}
+
+fn set_zoom(state: &mut State, hwnd: HWND, body: &RECT, zoom: u32, pt: POINT) {
+    let old = state.zoom;
+    if zoom == old {
+        return;
+    }
+    state.zoom = zoom;
+    match state.content {
+        Content::Image { w, h, .. } => {
+            // 游標下的那一點留在原地
+            let ib = image_box(body);
+            let k = zoom as f32 / old as f32;
+            let moved = |p: i32, from: i32| (from as f32 - (from - p) as f32 * k).round() as i32;
+            let (dx, dy) = (pt.x - (ib.left + ib.width() / 2), pt.y - (ib.top + ib.height() / 2));
+            state.pan = if zoom == 100 { (0, 0) } else { (moved(state.pan.0, dx), moved(state.pan.1, dy)) };
+            sharpen(state, &ib, w, h);
+        }
+        // 大致停在同一個地方
+        Content::Document { .. } => state.scroll = state.scroll * zoom as usize / old as usize,
+        Content::Text { .. } => state.hscroll = state.hscroll * zoom as usize / old as usize,
+        _ => {}
+    }
+    invalidate(hwnd);
+}
+
+/// 放大到比影像的像素還大：在背景再載一次清楚的
+fn sharpen(state: &mut State, ib: &RECT, w: i32, h: i32) {
+    // 影像比當初要求的小：那就是原圖，沒有更清楚的
+    if state.sharpening || state.edge >= ZOOM_EDGE || w.max(h) < state.edge * 9 / 10 || fit_scale(ib, w, h, false) * state.zoom as f32 / 100.0 <= 1.05 {
+        return;
+    }
+    let Some(target) = state.target.clone() else { return };
+    state.sharpening = true;
+    state.edge = ZOOM_EDGE;
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.cancel = Some(cancel.clone());
+    let (generation, opts) = (state.generation, state.opts);
+    std::thread::spawn(move || {
+        let result = load(&target, ZOOM_EDGE, opts, &cancel);
+        if !cancel.load(Ordering::Relaxed) {
+            app::post(WorkerMsg::Preview { generation, path: target.path, result });
+        }
+    });
+}
+
+/// 放大的圖片可以拖曳：按下時回傳 true（呼叫端接著抓住滑鼠）
+pub(super) fn drag_start(state: &mut State, body: &RECT, pt: POINT) -> bool {
+    let inside = pt.x >= body.left && pt.x < body.right && pt.y >= body.top && pt.y < body.bottom;
+    if state.zoom > 100 && inside && matches!(state.content, Content::Image { .. }) {
+        state.drag = Some(pt);
+        true
+    } else {
+        false
+    }
+}
+
+pub(super) fn drag_move(state: &mut State, hwnd: HWND, pt: POINT) {
+    let Some(last) = state.drag else { return };
+    state.pan = (state.pan.0 + pt.x - last.x, state.pan.1 + pt.y - last.y);
+    state.drag = Some(pt);
+    invalidate(hwnd);
+}
+
+pub(super) fn drag_end(state: &mut State) {
+    state.drag = None;
 }
 
 /// 滾輪的格數（不足一格也算一格）
@@ -1013,6 +1264,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             0
         }
         WM_MOUSEMOVE => {
+            drag_move(&mut a.preview, hwnd, POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) });
             let st = &mut a.preview;
             if !st.tracking {
                 track_mouse_leave(hwnd);
@@ -1047,8 +1299,28 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                         }
                     }
                 }
-                Hot::None => {}
+                Hot::None => {
+                    let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+                    if drag_start(&mut a.preview, &body_rect(&client_rect(hwnd)), pt) {
+                        SetCapture(hwnd);
+                    }
+                }
             }
+            0
+        }
+        WM_LBUTTONDBLCLK => {
+            zoom_reset(&mut a.preview, hwnd, &body_rect(&client_rect(hwnd)));
+            0
+        }
+        WM_LBUTTONUP => {
+            if a.preview.drag.is_some() {
+                drag_end(&mut a.preview);
+                ReleaseCapture();
+            }
+            0
+        }
+        WM_CAPTURECHANGED => {
+            drag_end(&mut a.preview);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1131,6 +1403,10 @@ struct DocFonts {
     h3: HFONT,
     /// 投影片標籤
     label: HFONT,
+    /// 表格的字型
+    cell: HFONT,
+    cell_bold: HFONT,
+    zoom: u32,
 }
 
 fn create_doc_font(tenths_pt: i32, weight: i32, dpi: u32) -> HFONT {
@@ -1139,27 +1415,42 @@ fn create_doc_font(tenths_pt: i32, weight: i32, dpi: u32) -> HFONT {
 }
 
 fn doc_fonts(state: &mut State) -> DocFonts {
-    let dpi = app::theme().dpi;
+    let t = app::theme();
+    let (dpi, zoom) = (t.dpi, state.zoom);
     if let Some(f) = state.doc_fonts {
-        if f.dpi == dpi {
+        if f.dpi == dpi && f.zoom == zoom {
             return f;
         }
         unsafe {
-            for h in [f.body, f.h1, f.h2, f.h3, f.label] {
+            for h in [f.body, f.h1, f.h2, f.h3, f.label, f.cell, f.cell_bold] {
                 DeleteObject(h);
             }
         }
     }
+    let size = |tenths: i32| tenths * zoom as i32 / 100;
     let f = DocFonts {
         dpi,
-        body: create_doc_font(100, FW_NORMAL, dpi),
-        h1: create_doc_font(160, 700, dpi),
-        h2: create_doc_font(130, FW_SEMIBOLD, dpi),
-        h3: create_doc_font(110, FW_SEMIBOLD, dpi),
-        label: create_doc_font(85, FW_SEMIBOLD, dpi),
+        zoom,
+        body: create_doc_font(size(100), FW_NORMAL, dpi),
+        h1: create_doc_font(size(160), 700, dpi),
+        h2: create_doc_font(size(130), FW_SEMIBOLD, dpi),
+        h3: create_doc_font(size(110), FW_SEMIBOLD, dpi),
+        label: create_doc_font(size(85), FW_SEMIBOLD, dpi),
+        cell: scaled_font(t.fonts.ui, zoom),
+        cell_bold: scaled_font(t.fonts.ui_bold, zoom),
     };
     state.doc_fonts = Some(f);
     f
+}
+
+/// 介面字型照 `zoom`% 放大的副本
+fn scaled_font(base: HFONT, zoom: u32) -> HFONT {
+    unsafe {
+        let mut lf: LOGFONTW = std::mem::zeroed();
+        GetObjectW(base, std::mem::size_of::<LOGFONTW>() as i32, &mut lf as *mut LOGFONTW as *mut std::ffi::c_void);
+        lf.height = lf.height * zoom as i32 / 100;
+        CreateFontIndirectW(&lf)
+    }
 }
 
 /// 文件段落：自動換行（沒有空格的長字串也會斷開），展開定位點
@@ -1220,15 +1511,15 @@ fn doc_inner(body: &RECT) -> RECT {
 }
 
 /// 表格的欄寬（依內容，放不下時寬的欄平分空間）與列高（依換行後的文字高度）
-fn table_grid(dc: HDC, t: &Table, width: i32) -> (Vec<i32>, Vec<i32>) {
-    let f = &app::theme().fonts;
+fn table_grid(dc: HDC, t: &Table, width: i32, fonts: &DocFonts) -> (Vec<i32>, Vec<i32>) {
+    let line_h = app::theme().fonts.ui_height * fonts.zoom as i32 / 100;
     let (px, py) = (s(CELL_PAD_X), s(CELL_PAD_Y));
-    let font = |r: usize| if r == 0 { f.ui_bold } else { f.ui };
+    let font = |r: usize| if r == 0 { fonts.cell_bold } else { fonts.cell };
     let mut natural = vec![s(28); t.cols];
     for (r, row) in t.rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate().take(t.cols) {
             let w = cell.lines().map(|l| theme::text_width(dc, l, font(r))).max().unwrap_or(0);
-            natural[c] = natural[c].max(w.min(s(360)) + 2 * px);
+            natural[c] = natural[c].max(w.min(s(360) * fonts.zoom as i32 / 100) + 2 * px);
         }
     }
     let widths = office::fit_columns(&natural, width, s(56));
@@ -1238,7 +1529,7 @@ fn table_grid(dc: HDC, t: &Table, width: i32) -> (Vec<i32>, Vec<i32>) {
         .enumerate()
         .map(|(r, row)| {
             let text_h = row.iter().zip(&widths).map(|(cell, w)| theme::text_height(dc, cell, font(r), w - 2 * px, PARA_FMT)).max().unwrap_or(0);
-            text_h.max(f.ui_height) + 2 * py
+            text_h.max(line_h) + 2 * py
         })
         .collect();
     (widths, rows)
@@ -1247,7 +1538,7 @@ fn table_grid(dc: HDC, t: &Table, width: i32) -> (Vec<i32>, Vec<i32>) {
 /// 排版到 `until`（相對於內容頂端的像素）為止。
 #[allow(clippy::too_many_arguments)]
 fn extend_layout(dc: HDC, fonts: &DocFonts, doc: &Document, cover: Option<&Cover>, layout: &mut DocLayout, width: i32, height: i32, until: i32) {
-    let key = (width, height, fonts.dpi);
+    let key = (width, height, fonts.dpi * 1000 + fonts.zoom);
     if layout.key != key {
         *layout = DocLayout { key, ..Default::default() };
         if let Some(c) = cover {
@@ -1269,7 +1560,7 @@ fn extend_layout(dc: HDC, fonts: &DocFonts, doc: &Document, cover: Option<&Cover
             Block::Item { level, text } => (theme::text_height(dc, text, fonts.body, width - item_indent(*level), PARA_FMT), None),
             Block::Slide { .. } => (s(24), None),
             Block::Table(t) => {
-                let (cols, rows) = table_grid(dc, t, width);
+                let (cols, rows) = table_grid(dc, t, width, fonts);
                 let mut h = rows.iter().sum::<i32>() + 1;
                 if t.more_rows || t.more_cols {
                     h += s(TABLE_NOTE);
@@ -1300,7 +1591,7 @@ fn blit(dc: HDC, bitmap: HBITMAP, sw: i32, sh: i32, x: i32, y: i32, dw: i32, dh:
     }
 }
 
-fn draw_table(dc: HDC, t: &Table, cols: &[i32], rows: &[i32], x: i32, y: i32) {
+fn draw_table(dc: HDC, t: &Table, cols: &[i32], rows: &[i32], x: i32, y: i32, fonts: &DocFonts) {
     let th = app::theme();
     let (p, f) = (&th.pal, &th.fonts);
     let (px, py) = (s(CELL_PAD_X), s(CELL_PAD_Y));
@@ -1313,7 +1604,7 @@ fn draw_table(dc: HDC, t: &Table, cols: &[i32], rows: &[i32], x: i32, y: i32) {
     }
     let mut cy = y;
     for (r, (row, rh)) in t.rows.iter().zip(rows).enumerate() {
-        let font = if r == 0 { f.ui_bold } else { f.ui };
+        let font = if r == 0 { fonts.cell_bold } else { fonts.cell };
         let mut cx = x;
         for (cell, cw) in row.iter().zip(cols) {
             if !cell.is_empty() {
@@ -1365,7 +1656,7 @@ fn draw_block(dc: HDC, b: &Block, l: &Laid, x: i32, y: i32, width: i32, fonts: &
         }
         Block::Table(t) => {
             if let Some((cols, rows)) = &l.grid {
-                draw_table(dc, t, cols, rows, x, y);
+                draw_table(dc, t, cols, rows, x, y, fonts);
             }
         }
     }
@@ -1428,37 +1719,59 @@ fn scroll_document(state: &mut State, hwnd: HWND, body: &RECT, delta: i64) {
     }
 }
 
-fn sheet_row_height() -> i32 {
-    app::theme().fonts.ui_height + s(10)
+fn sheet_row_height(zoom: u32) -> i32 {
+    app::theme().fonts.ui_height * zoom as i32 / 100 + s(10)
+}
+
+/// 試算表用的字型（內容、欄名列號）：100% 時就是介面字型
+fn sheet_fonts(state: &mut State) -> (HFONT, HFONT) {
+    let t = app::theme();
+    let (zoom, dpi) = (state.zoom, t.dpi);
+    if zoom == 100 {
+        return (t.fonts.ui, t.fonts.small);
+    }
+    if let Some((z, d, ui, small)) = state.sheet_fonts {
+        if z == zoom && d == dpi {
+            return (ui, small);
+        }
+        unsafe {
+            DeleteObject(ui);
+            DeleteObject(small);
+        }
+    }
+    let fonts = (scaled_font(t.fonts.ui, zoom), scaled_font(t.fonts.small, zoom));
+    state.sheet_fonts = Some((zoom, dpi, fonts.0, fonts.1));
+    fonts
 }
 
 /// 試算表的欄寬（依前 200 列的內容）與列號欄的寬度
-fn sheet_columns(dc: HDC, book: &Workbook) -> (Vec<i32>, i32) {
-    let f = &app::theme().fonts;
+fn sheet_columns(dc: HDC, book: &Workbook, (ui, small): (HFONT, HFONT), zoom: u32) -> (Vec<i32>, i32) {
     let t = &book.table;
     let pad = s(CELL_PAD_X);
-    let mut cols: Vec<i32> = (0..t.cols).map(|c| (theme::text_width(dc, &office::column_name(c), f.small) + 2 * pad).max(s(44))).collect();
+    let scaled = |v: i32| v * zoom as i32 / 100;
+    let mut cols: Vec<i32> = (0..t.cols).map(|c| (theme::text_width(dc, &office::column_name(c), small) + 2 * pad).max(scaled(s(44)))).collect();
     for row in t.rows.iter().take(200) {
         for (c, cell) in row.iter().enumerate().take(t.cols) {
             if !cell.is_empty() {
-                let w = cell.lines().map(|l| theme::text_width(dc, l, f.ui)).max().unwrap_or(0);
-                cols[c] = cols[c].max(w.min(s(260)) + 2 * pad);
+                let w = cell.lines().map(|l| theme::text_width(dc, l, ui)).max().unwrap_or(0);
+                cols[c] = cols[c].max(w.min(scaled(s(260))) + 2 * pad);
             }
         }
     }
-    let gutter = theme::text_width(dc, &t.rows.len().max(1).to_string(), f.small) + 2 * pad;
-    (cols, gutter.max(s(36)))
+    let gutter = theme::text_width(dc, &t.rows.len().max(1).to_string(), small) + 2 * pad;
+    (cols, gutter.max(scaled(s(36))))
 }
 
 fn sheet_content(book: Workbook, caption: String) -> Content {
     let dpi = app::theme().dpi;
+    let fonts = (app::theme().fonts.ui, app::theme().fonts.small);
     let (cols, gutter) = unsafe {
         let dc = GetDC(0);
-        let r = sheet_columns(dc, &book);
+        let r = sheet_columns(dc, &book, fonts, 100);
         ReleaseDC(0, dc);
         r
     };
-    Content::Sheet { book, caption, cols, gutter, dpi }
+    Content::Sheet { book, caption, cols, gutter, dpi, zoom: 100 }
 }
 
 fn sheet_grid(body: &RECT) -> RECT {
@@ -1466,13 +1779,17 @@ fn sheet_grid(body: &RECT) -> RECT {
 }
 
 fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
+    let fonts = sheet_fonts(state);
+    let (ui, small) = fonts;
+    let current = state.zoom;
     let th = app::theme();
     let (p, f) = (&th.pal, &th.fonts);
     let (top, left) = (state.scroll, state.hscroll);
-    let Content::Sheet { book, cols, gutter, dpi, .. } = &mut state.content else { return };
-    if *dpi != th.dpi {
-        (*cols, *gutter) = sheet_columns(dc, book);
+    let Content::Sheet { book, cols, gutter, dpi, zoom, .. } = &mut state.content else { return };
+    if *dpi != th.dpi || *zoom != current {
+        (*cols, *gutter) = sheet_columns(dc, book, fonts, current);
         *dpi = th.dpi;
+        *zoom = current;
     }
     let t = &book.table;
     if t.rows.is_empty() {
@@ -1480,7 +1797,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
         return;
     }
     let grid = sheet_grid(body);
-    let rh = sheet_row_height();
+    let rh = sheet_row_height(current);
     let pad = s(CELL_PAD_X);
     let line = theme::blend(p.ink, p.surface, 0.12);
     let head_bg = theme::blend(p.ink, p.surface, 0.045);
@@ -1505,7 +1822,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
     theme::fill(dc, &RECT { left: grid.left, top: grid.top, right: grid.left + *gutter, bottom: rows_bottom }, head_bg);
     for &(c, x, w) in &visible {
         let r = RECT { left: x, top: grid.top, right: x + w, bottom: grid.top + rh };
-        theme::draw_text(dc, &office::column_name(c), &r, f.small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, &office::column_name(c), &r, small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     let mut y = grid.top + rh;
     for (ri, row) in t.rows.iter().enumerate().skip(top) {
@@ -1513,7 +1830,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
             break;
         }
         let num = RECT { left: grid.left, top: y, right: grid.left + *gutter - pad, bottom: y + rh };
-        theme::draw_text(dc, &(ri + 1).to_string(), &num, f.small, p.muted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, &(ri + 1).to_string(), &num, small, p.muted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         for &(c, x, w) in &visible {
             let Some(cell) = row.get(c).filter(|c| !c.is_empty()) else { continue };
             let text = if cell.contains('\n') { cell.replace('\n', " ") } else { cell.clone() };
@@ -1523,7 +1840,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
                 office::Align::Right => DT_RIGHT,
             };
             let r = RECT { left: x + pad, top: y, right: x + w - pad, bottom: y + rh };
-            theme::draw_text(dc, &text, &r, f.ui, p.ink, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            theme::draw_text(dc, &text, &r, ui, p.ink, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
         y += rh;
         theme::fill(dc, &RECT { left: grid.left, top: y - 1, right, bottom: y }, line);
@@ -1543,7 +1860,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
 fn scroll_sheet(state: &mut State, hwnd: HWND, body: &RECT, rows: i64, cols: i64) {
     let Content::Sheet { book, cols: widths, gutter, .. } = &state.content else { return };
     let grid = sheet_grid(body);
-    let rh = sheet_row_height().max(1);
+    let rh = sheet_row_height(state.zoom).max(1);
     let visible = ((grid.height() - rh) / rh).max(1) as usize;
     let max_top = book.table.rows.len().saturating_sub(visible);
     let avail = grid.width() - gutter;
@@ -1600,6 +1917,29 @@ fn cache_cost(loaded: &Loaded) -> Option<usize> {
     }
 }
 
+/// 系統縮圖快取裡現成的影像（不呼叫任何縮圖處理程式）。第二個值：夠大、不用再做
+fn cached_thumbnail(target: &Target, edge: i32, opts: Opts) -> Option<(Image, bool)> {
+    let video = match quicklook::classify(&target.name) {
+        Kind::Image if opts.images => false,
+        Kind::Video if opts.images => true,
+        _ => return None,
+    };
+    if target.is_dir || paths::is_device_path(&target.path) {
+        return None;
+    }
+    let (w, h, pixels) = unsafe {
+        let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let found = extract_with(&target.path, edge, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY);
+        if com >= 0 {
+            CoUninitialize();
+        }
+        found.ok()?
+    };
+    let caption = if video { tr!("影片縮圖", "Video thumbnail") } else { tr!("圖片", "Image") };
+    let sharp = w.max(h) >= edge * 3 / 4;
+    Some((Image { provisional: !sharp, width: w, height: h, pixels, caption: caption.to_string() }, sharp))
+}
+
 fn load(target: &Target, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     let path = target.path.as_str();
     // 手機裡的內容不在背景讀（不是檔案系統的路徑，而且手機可能很慢）
@@ -1647,7 +1987,7 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
     let target = Target { path: path.to_string(), name: paths::file_name(path).to_string(), is_dir: false, meta: String::new(), restore: false };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
-    let result = load(&target, edge, Opts { images: true, pdf: true, space: false, key: None }, &cancel);
+    let result = load(&target, edge, Opts { images: true, pdf: true, space: false, key: None, cache_first: false }, &cancel);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let what = match result {
         Ok(Loaded::Image(img)) => trf!("影像 {}×{}（{}）", "Image {}×{} ({})", img.width, img.height, img.caption),
@@ -1665,13 +2005,14 @@ fn load_content(target: &Target, size: u64, edge: i32, opts: Opts, cancel: &Atom
     match quicklook::classify(&target.name) {
         Kind::Image | Kind::Video if !opts.images => msg(tr!("設定中已關閉圖片與影片的快速預覽。", "Quick preview of images and videos is turned off in Settings.")),
         Kind::Pdf if !opts.pdf => msg(tr!("設定中已關閉 PDF 的快速預覽。", "Quick preview of PDFs is turned off in Settings.")),
-        Kind::Image if size > MAX_IMAGE_BYTES => msg(tr!("圖片超過 256 MiB，不產生預覽。", "The image is larger than 256 MiB, so no preview is made.")),
+        Kind::Image if size > MAX_IMAGE_BYTES => msg(tr!("圖片超過 1 GiB，不產生預覽。", "The image is larger than 1 GiB, so no preview is made.")),
         Kind::Image => thumbnail(path, edge, false, cancel),
         Kind::Video => thumbnail(path, edge, true, cancel),
-        Kind::Pdf if size > MAX_PDF_BYTES => msg(tr!("PDF 超過 64 MiB，不產生預覽。", "The PDF is larger than 64 MiB, so no preview is made.")),
         Kind::Pdf => pdf(path, edge, cancel),
-        Kind::Text(lang) => text(path, size, lang),
-        Kind::Office(_) if size > MAX_OFFICE_BYTES => msg(tr!("文件超過 64 MiB，不產生預覽。", "The document is larger than 64 MiB, so no preview is made.")),
+        Kind::Text(lang) => match paths::extension_lower(&target.name).as_str() {
+            ext @ ("csv" | "tsv") => delimited(path, size, ext == "tsv"),
+            _ => text(path, size, lang),
+        },
         Kind::Office(format) => office_doc(path, format, edge, opts, cancel),
         Kind::LegacyOffice => msg(tr!("舊版 Office 格式（.doc、.xls、.ppt）沒有內容預覽；用 Office 另存成 .docx、.xlsx 或 .pptx 就能預覽。按 Enter 開啟。", "Old Office formats (.doc, .xls, .ppt) have no content preview; save them as .docx, .xlsx or .pptx in Office to preview them. Press Enter to open.")),
         Kind::Other => {
@@ -1692,16 +2033,21 @@ static SHELL_OFFICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::
 
 fn office_doc(path: &str, format: Format, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     mark("背景：讀取 Office 文件");
-    let bytes = std::fs::read(paths::to_long_path(path)).map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}")))?;
+    // 只讀用到的部分（中央目錄和幾個 XML），文件裡的圖片、影片不讀，多大都可以
+    let file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_ALL).open(paths::to_long_path(path)).map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}")))?;
+    let zip = match office::opened(Zip::open_file(file)) {
+        Ok(zip) => zip,
+        Err(e) => return msg(&e),
+    };
     if cancel.load(Ordering::Relaxed) {
         return Err(FsError::Cancelled);
     }
     // 簡報：文件裡存了縮圖時，同時請 Windows 產生第 1 張投影片的影像當封面（和讀文字同時進行）
-    let want_cover = format.is_presentation() && opts.images && SHELL_OFFICE.load(Ordering::Relaxed) != 2 && office::has_thumbnail(&bytes);
+    let want_cover = format.is_presentation() && opts.images && SHELL_OFFICE.load(Ordering::Relaxed) != 2 && office::has_thumbnail(&zip);
     std::thread::scope(|scope| {
         let cover = want_cover.then(|| scope.spawn(move || thumbnail(path, edge.min(COVER_EDGE), false, cancel)));
         mark("背景：解析 Office 文件");
-        let extracted = office::extract(format, &bytes);
+        let extracted = office::read(format, &zip);
         mark("背景：解析 Office 文件完成");
         let cover = match cover.map(|h| h.join()) {
             Some(Ok(Ok(Loaded::Image(img)))) => {
@@ -1733,17 +2079,41 @@ fn office_doc(path: &str, format: Format, edge: i32, opts: Opts, cancel: &Atomic
     })
 }
 
-fn text(path: &str, size: u64, lang: Lang) -> Result<Loaded, FsError> {
-    mark("背景：讀取文字");
+/// CSV、TSV 排成表格；只有一欄（或二進位）時照純文字處理
+fn delimited(path: &str, size: u64, tab: bool) -> Result<Loaded, FsError> {
+    let Some((content, _)) = read_text(path)? else { return text(path, size, Lang::Plain) };
+    let book = office::delimited(&content, tab, size > MAX_TEXT_BYTES);
+    if book.table.cols < 2 {
+        return text(path, size, Lang::Plain);
+    }
+    let kind = if tab { "TSV" } else { "CSV" };
+    let mut caption = if book.rows_at_least {
+        trf!("{kind} · 超過 {} 列 × {} 欄", "{kind} · more than {} rows × {} columns", book.used_rows, book.used_cols)
+    } else {
+        trf!("{kind} · {} 列 × {} 欄", "{kind} · {} rows × {} columns", book.used_rows, book.used_cols)
+    };
+    if book.table.more_rows || book.table.more_cols {
+        caption.push_str(&trf!(" · 只顯示前 {} 列、{} 欄", " · only the first {} rows and {} columns are shown", book.table.rows.len(), book.table.cols));
+    }
+    Ok(Loaded::Office { office: Office::Workbook(book), cover: None, caption })
+}
+
+/// 文字檔的開頭（最多 1 MiB）解碼成文字，和編碼的說明；二進位檔案是 None
+fn read_text(path: &str) -> Result<Option<(String, &'static str)>, FsError> {
     let mut bytes = Vec::new();
     std::fs::File::open(paths::to_long_path(path))
         .and_then(|f| f.take(MAX_TEXT_BYTES).read_to_end(&mut bytes))
         .map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}")))?;
-    let (content, encoding) = match quicklook::decode(&bytes) {
-        Decoded::Text(t) => (t, ""),
-        Decoded::Binary => return msg(tr!("看起來是二進位檔案，沒有文字預覽。", "This looks like a binary file, so there's no text preview.")),
-        Decoded::Legacy => (legacy_decode(&bytes), tr!("系統字碼頁 · ", "System code page · ")),
-    };
+    Ok(match quicklook::decode(&bytes) {
+        Decoded::Text(t) => Some((t, "")),
+        Decoded::Binary => None,
+        Decoded::Legacy => Some((legacy_decode(&bytes), tr!("系統字碼頁 · ", "System code page · "))),
+    })
+}
+
+fn text(path: &str, size: u64, lang: Lang) -> Result<Loaded, FsError> {
+    mark("背景：讀取文字");
+    let Some((content, encoding)) = read_text(path)? else { return msg(tr!("看起來是二進位檔案，沒有文字預覽。", "This looks like a binary file, so there's no text preview.")) };
     mark("背景：語法上色");
     let doc = quicklook::highlight(&content, lang);
     mark("背景：語法上色完成");
@@ -1941,7 +2311,8 @@ fn run_child(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], envs: &[(&str
     let out_reader = std::thread::spawn(move || {
         let mut v = Vec::new();
         if let Some(s) = stdout.as_mut() {
-            let _ = s.take(16 * 1024 * 1024).read_to_end(&mut v);
+            // 放大用的影像最大（邊長 ZOOM_EDGE）約 36 MiB
+            let _ = s.take(64 * 1024 * 1024).read_to_end(&mut v);
         }
         v
     });
@@ -2011,11 +2382,11 @@ fn parse_worker_output(out: ChildOutput, video: bool) -> Result<(Image, u32, u32
     let h = u32_at(8) as i32;
     let (ow, oh) = (u32_at(12), u32_at(16));
     let dur = u64::from_le_bytes(b[20..28].try_into().unwrap_or([0; 8]));
-    if w < 1 || h < 1 || w > 2 * MAX_EDGE || h > 2 * MAX_EDGE || b.len() != 28 + (w * h * 4) as usize {
+    if w < 1 || h < 1 || w > 2 * ZOOM_EDGE || h > 2 * ZOOM_EDGE || b.len() != 28 + (w * h * 4) as usize {
         return Err(FsError::msg(tr!("預覽尺寸超過上限。", "The preview is larger than the size limit.")));
     }
     let pixels = b[28..].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    Ok((Image { width: w, height: h, pixels, caption: String::new() }, ow, oh, dur))
+    Ok((Image { provisional: false, width: w, height: h, pixels, caption: String::new() }, ow, oh, dur))
 }
 
 // ---------------------------------------------------------------- 工作程序（--preview-worker）
@@ -2058,7 +2429,7 @@ pub fn worker_main(path: &str, edge: Option<&str>) -> i32 {
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
-    let edge = edge.and_then(|e| e.parse::<i32>().ok()).unwrap_or(640).clamp(64, MAX_EDGE);
+    let edge = edge.and_then(|e| e.parse::<i32>().ok()).unwrap_or(640).clamp(64, ZOOM_EDGE);
     let result = unsafe { extract(path, edge) };
     match result {
         Ok((w, h, pixels)) => {
@@ -2141,7 +2512,7 @@ pub(super) unsafe fn extract_with(path: &str, edge: i32, flags: u32) -> Result<(
     let mut bm: BITMAP = std::mem::zeroed();
     GetObjectW(hbm, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as *mut std::ffi::c_void);
     let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());
-    if bw < 1 || bh < 1 || bw > 2 * MAX_EDGE || bh > 2 * MAX_EDGE {
+    if bw < 1 || bh < 1 || bw > 2 * ZOOM_EDGE || bh > 2 * ZOOM_EDGE {
         DeleteObject(hbm);
         return Err(tr!("縮圖尺寸無效。", "Invalid thumbnail size.").into());
     }
@@ -2163,7 +2534,7 @@ const PDF_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-$previewMemory = $null
+$previewSource = $null
 $previewRandom = $null
 $previewPage = $null
 $previewOutput = $null
@@ -2179,23 +2550,14 @@ try {
         $previewLeaf = $false
         $previewCurrent = [IO.Path]::GetDirectoryName($previewCurrent)
     }
+    # 直接從檔案讀（需要哪一段讀哪一段），不整個載進記憶體
     $previewSource = [IO.File]::Open($previewPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-    try {
-        if ($previewSource.Length -gt 67108864) { throw '檔案超過 64 MiB，不產生預覽。' }
-        $previewMemory = New-Object IO.MemoryStream
-        $previewBuffer = New-Object byte[] 65536
-        while (($previewRead = $previewSource.Read($previewBuffer, 0, $previewBuffer.Length)) -gt 0) {
-            if (($previewMemory.Length + $previewRead) -gt 67108864) { throw '檔案超過 64 MiB，不產生預覽。' }
-            $previewMemory.Write($previewBuffer, 0, $previewRead)
-        }
-    } finally { $previewSource.Dispose() }
-    $previewMemory.Position = 0
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     [Windows.Data.Pdf.PdfDocument,Windows.Data.Pdf,ContentType=WindowsRuntime] | Out-Null
     [Windows.Data.Pdf.PdfPageRenderOptions,Windows.Data.Pdf,ContentType=WindowsRuntime] | Out-Null
     [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null
     $previewAsTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
-    $previewRandom = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($previewMemory)
+    $previewRandom = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($previewSource)
     $previewOperation = [Windows.Data.Pdf.PdfDocument]::LoadFromStreamAsync($previewRandom)
     $previewTask = $previewAsTask.MakeGenericMethod([Windows.Data.Pdf.PdfDocument]).Invoke($null, @($previewOperation))
     $previewDocument = $previewTask.GetAwaiter().GetResult()
@@ -2226,6 +2588,6 @@ try {
     if ($null -ne $previewPage) { $previewPage.Dispose() }
     if ($null -ne $previewOutput) { $previewOutput.Dispose() }
     if ($null -ne $previewRandom) { $previewRandom.Dispose() }
-    if ($null -ne $previewMemory) { $previewMemory.Dispose() }
+    if ($null -ne $previewSource) { $previewSource.Dispose() }
 }
 "#;

@@ -85,6 +85,25 @@ pub struct EXCEPTION_POINTERS {
 
 pub const GENERIC_WRITE: u32 = 0x4000_0000;
 pub const FILE_SHARE_READ_WRITE: u32 = 0x3;
+/// 開著檔案時讓別人照樣讀、寫、改名、刪除
+pub const FILE_SHARE_ALL: u32 = 0x7;
+
+/// `GetFileInformationByHandleEx` 的 `FileIdInfo`
+pub const FILE_ID_INFO_CLASS: i32 = 18;
+
+#[repr(C)]
+pub struct FILE_ID_INFO {
+    pub volume: u64,
+    pub id: [u8; 16],
+}
+
+/// `OpenFileById` 要找的檔案：`kind` 0 是 64 位元的 `FileId`（NTFS，放在 `id` 前 8 位元組）、2 是 128 位元（ReFS）
+#[repr(C, align(8))]
+pub struct FILE_ID_DESCRIPTOR {
+    pub size: u32,
+    pub kind: i32,
+    pub id: [u8; 16],
+}
 pub const CREATE_ALWAYS: u32 = 2;
 pub const OPEN_ALWAYS: u32 = 4;
 pub const FILE_APPEND_DATA: u32 = 0x0004;
@@ -516,7 +535,8 @@ pub struct NMTREEVIEWW {
 pub struct NMTVKEYDOWN {
     pub hdr: NMHDR,
     pub wVKey: u16,
-    pub flags: u32,
+    /// commctrl.h 這個結構是緊密排列的：`flags` 緊接在 `wVKey` 後面（用兩個 u16 放到對的位置）
+    pub flags: [u16; 2],
 }
 
 #[repr(C)]
@@ -757,6 +777,25 @@ pub struct ACTCTXW {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct LOGFONTW {
+    pub height: i32,
+    pub width: i32,
+    pub escapement: i32,
+    pub orientation: i32,
+    pub weight: i32,
+    pub italic: u8,
+    pub underline: u8,
+    pub strike_out: u8,
+    pub char_set: u8,
+    pub out_precision: u8,
+    pub clip_precision: u8,
+    pub quality: u8,
+    pub pitch_and_family: u8,
+    pub face_name: [u16; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct GUID {
     pub data1: u32,
     pub data2: u16,
@@ -1103,6 +1142,17 @@ pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x0010;
 pub const SHGFI_ICON: u32 = 0x0100;
 pub const SHGFI_SYSICONINDEX: u32 = 0x4000;
 pub const SHGFI_PIDL: u32 = 0x0008;
+/// AssocQueryStringW：檔案類型登錄的殼層延伸（這裡用來找預覽處理常式）
+pub const ASSOCSTR_SHELLEXTENSION: i32 = 16;
+pub const ASSOCF_NOTRUNCATE: u32 = 0x20;
+/// 在別的程序建立 COM 物件
+pub const CLSCTX_LOCAL_SERVER: u32 = 4;
+pub const WS_EX_NOPARENTNOTIFY: u32 = 0x0000_0004;
+/// SetWindowPos 的 after：放到同層最上面
+pub const HWND_TOP: HWND = 0;
+/// PeekMessageW：只處理別的執行緒傳來的訊息
+pub const PM_QS_SENDMESSAGE: u32 = 0x0040 << 16;
+pub const VK_F6: u32 = 0x75;
 /// AssocQueryStringW：檔案類型登錄的圖示來源
 pub const ASSOCSTR_DEFAULTICON: i32 = 15;
 /// SHGetStockIconInfo：只要系統影像清單的索引
@@ -1114,7 +1164,11 @@ pub const SIID_DESKTOPPC: i32 = 94;
 pub const SIID_DEVICECELLPHONE: i32 = 99;
 /// 搭配 SHGFI_ICON：圖示加上捷徑箭頭
 pub const SHGFI_LINKOVERLAY: u32 = 0x8000;
-/// SHGetIconOverlayIndexW：捷徑箭頭
+pub const SHGFI_ADDOVERLAYS: u32 = 0x20;
+pub const SHGFI_OVERLAYINDEX: u32 = 0x40;
+pub const SIID_LOCK: i32 = 47;
+pub const FILE_ATTRIBUTE_ENCRYPTED: u32 = 0x4000;
+/// SHGetIconOverlayIndexW 的 `icon_index`（`path` 給 null）：捷徑箭頭
 pub const IDO_SHGIOI_LINK: i32 = 0x0FFF_FFFE;
 pub const SHCNE_UPDATEDIR: i32 = 0x0000_1000;
 pub const SHCNF_PATHW: u32 = 0x0005;
@@ -1143,6 +1197,7 @@ pub const DRIVE_RAMDISK: u32 = 6;
 
 pub const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
 pub const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+pub const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 pub const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -1387,6 +1442,9 @@ pub const CDRF_DODEFAULT: LRESULT = 0x0;
 pub const CDRF_SKIPDEFAULT: LRESULT = 0x4;
 pub const CDRF_NOTIFYPOSTPAINT: LRESULT = 0x10;
 pub const CDRF_NOTIFYITEMDRAW: LRESULT = 0x20;
+pub const CDRF_NOTIFYSUBITEMDRAW: LRESULT = 0x20;
+pub const CDRF_NEWFONT: LRESULT = 0x2;
+pub const CDDS_SUBITEM: u32 = 0x2_0000;
 pub const CDIS_SELECTED: u32 = 0x1;
 pub const CDIS_FOCUS: u32 = 0x10;
 pub const CDIS_HOT: u32 = 0x40;
@@ -1478,6 +1536,7 @@ pub const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
 
 // COM
 pub const S_OK: HRESULT = 0;
+pub const S_FALSE: HRESULT = 1;
 pub const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as HRESULT;
 pub const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as HRESULT;
 pub const E_POINTER: HRESULT = 0x8000_4003_u32 as HRESULT;
@@ -1556,6 +1615,10 @@ extern "system" {
     pub fn GetCurrentThread() -> HANDLE;
     pub fn SetThreadPriority(thread: HANDLE, priority: i32) -> BOOL;
     pub fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE;
+    pub fn GetFileInformationByHandleEx(file: HANDLE, class: i32, info: *mut c_void, size: u32) -> BOOL;
+    pub fn GetVolumeInformationByHandleW(file: HANDLE, name: *mut u16, name_len: u32, serial: *mut u32, component: *mut u32, flags: *mut u32, fs_name: *mut u16, fs_len: u32) -> BOOL;
+    pub fn OpenFileById(hint: HANDLE, id: *const FILE_ID_DESCRIPTOR, access: u32, share: u32, security: *const c_void, flags: u32) -> HANDLE;
+    pub fn GetFinalPathNameByHandleW(file: HANDLE, path: *mut u16, len: u32, flags: u32) -> u32;
     pub fn Process32FirstW(snapshot: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
     pub fn Process32NextW(snapshot: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
     pub fn GetModuleFileNameW(module: HMODULE, buf: *mut u16, len: u32) -> u32;
@@ -1662,6 +1725,8 @@ extern "system" {
     pub fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
     pub fn SetProcessDpiAwarenessContext(ctx: isize) -> BOOL;
     pub fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
+    /// 別的執行緒的視窗：不等它處理
+    pub fn ShowWindowAsync(hwnd: HWND, cmd: i32) -> BOOL;
     pub fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     pub fn FindWindowW(class: *const u16, name: *const u16) -> HWND;
     pub fn FindWindowExW(parent: HWND, after: HWND, class: *const u16, name: *const u16) -> HWND;
@@ -1749,6 +1814,7 @@ extern "system" {
     pub fn SetTextColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn SetBkColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+    pub fn CreateFontIndirectW(font: *const LOGFONTW) -> HFONT;
     pub fn GetTextExtentPoint32W(hdc: HDC, text: *const u16, len: i32, size: *mut SIZE) -> BOOL;
     pub fn GetTextFaceW(hdc: HDC, len: i32, buf: *mut u16) -> i32;
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
@@ -1797,7 +1863,7 @@ extern "system" {
     pub fn SHChangeNotify(event: i32, flags: u32, item1: *const c_void, item2: *const c_void);
     pub fn SHGetPropertyStoreFromParsingName(path: *const u16, bind: *mut c_void, flags: u32, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn SHGetImageList(kind: i32, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
-    pub fn SHGetIconOverlayIndexW(path: *const u16, icon_index: i32, flags: i32) -> i32;
+    pub fn SHGetIconOverlayIndexW(path: *const u16, icon_index: i32) -> i32;
     pub fn SHGetStockIconInfo(id: i32, flags: u32, info: *mut SHSTOCKICONINFO) -> HRESULT;
     pub fn SHCreateDataObject(folder: *const c_void, count: u32, items: *const *const c_void, inner: *mut c_void, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     /// 多個項目合在一起的「內容」（`data` 是 IDataObject）
@@ -1828,6 +1894,9 @@ extern "system" {
     pub fn CoGetCallerTID(tid: *mut u32) -> HRESULT;
     pub fn CoCreateInstance(clsid: *const GUID, outer: *mut c_void, ctx: u32, iid: *const GUID, out: *mut *mut c_void) -> HRESULT;
     pub fn OleInitialize(reserved: *mut c_void) -> HRESULT;
+    pub fn OleUninitialize();
+    pub fn CLSIDFromString(s: *const u16, clsid: *mut GUID) -> HRESULT;
+    pub fn CoTaskMemAlloc(size: usize) -> *mut c_void;
     pub fn OleSetClipboard(data: *mut c_void) -> HRESULT;
     pub fn OleGetClipboard(data: *mut *mut c_void) -> HRESULT;
     pub fn RegisterDragDrop(hwnd: HWND, target: *mut c_void) -> HRESULT;
@@ -1956,6 +2025,8 @@ pub unsafe fn proc_address(module: HMODULE, name: &str, ordinal: usize) -> *cons
 }
 
 /// 在已啟用 v6 啟用內容（activation context）後呼叫，載入 comctl32 v6 的函式。
+// 函式型別寫在 ComCtl 的欄位上，transmute 的目標由它推得
+#[allow(clippy::missing_transmute_annotations)]
 pub unsafe fn load_comctl() -> Result<(), String> {
     let name: Vec<u16> = "comctl32.dll\0".encode_utf16().collect();
     let module = LoadLibraryW(name.as_ptr());

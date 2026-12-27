@@ -31,7 +31,7 @@
   <tr><td align="center">04</td><td><a href="#sidebar"><b>Sidebar</b></a></td><td>Pins, your own sections, drive space, or just icons</td></tr>
   <tr><td align="center">05</td><td><a href="#navigate"><b>Get around fast</b></a></td><td>The path bar, Ctrl+P, and commands too</td></tr>
   <tr><td align="center">06</td><td><a href="#search"><b>Search and filter</b></a></td><td>Filter as you type, then by type, date and size</td></tr>
-  <tr><td align="center">07</td><td><a href="#list"><b>The list and views</b></a></td><td>A Notes column, folder sizes, eight views</td></tr>
+  <tr><td align="center">07</td><td><a href="#list"><b>The list and views</b></a></td><td>Status and due dates, notes, folder sizes, eight views</td></tr>
   <tr><td align="center">08</td><td><a href="#preview"><b>Quick preview</b></a></td><td>Look without opening, even without Office</td></tr>
   <tr><td align="center">09</td><td><a href="#clipboard"><b>Drag, copy and clipboard</b></a></td><td>Right-drag to extract; paste as a file</td></tr>
   <tr><td align="center">10</td><td><a href="#files"><b>Create, rename, delete, undo</b></a></td><td>Batch rename, Recycle Bin, Ctrl+Z</td></tr>
@@ -131,7 +131,7 @@ Keep several tabs in one window, split it in two when you want to compare, and d
 | Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+T | Reopen the tab you just closed (up to 20, with its place, history and selection) |
 | Right-click a tab | New, duplicate, copy path, move left, move right, close |
-| Middle-click a folder (list, sidebar or path bar) | Open it in a background tab (hold Shift to switch to it) |
+| Middle-click a folder (list, sidebar or path bar) | Open it in a new tab (hold Shift to open it in the background) |
 | Select several items and press Enter | Files open in their default apps, each folder in its own tab (asks first above 15) |
 
 ### Dragging tabs
@@ -208,7 +208,7 @@ User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive
 | Recycle Bin | Browse and restore deleted items; right-click to empty it (see [section 10](#files)) |
 | Drives | Named as in File Explorer ("Windows (C:)"), with a usage bar and free space that turns red under 10%; updated every 3 seconds while the window is in front. In a narrow sidebar the name comes first and the free space is shortened or left out; turn off **Show drive space in the sidebar** in **Settings › Sidebar** to list just the names |
 | This PC | Sidebar drives and phones sit under it, and its arrow tucks them away. Click it for one page with every drive and its usage; going up from a drive's root or typing "This PC" in the path bar gets there too, and it can be your start folder |
-| Phones and cameras | Plugged in with USB (set to "File transfer"), they show up under Drives and on This PC: browse, drag and drop, copy and paste, rename, delete and make folders; opening a file copies it to your PC first. No subfolder search, previews or notes |
+| Phones and cameras | Plugged in with USB (set to "File transfer"), they show up under Drives and on This PC: browse, drag and drop, copy and paste, rename, delete and make folders; opening a file copies it to your PC first. No subfolder search, previews, notes or statuses |
 | Network | The same list as Network in File Explorer: computers and devices on your local network, with the computers also listed when you expand Network in the sidebar. Double-click a computer for its shared folders (Windows asks you to sign in if needed); other devices are opened by Windows. Computers can be opened in a new tab, pinned, or have their path copied; right-click empty space or the sidebar entry to map or disconnect a network drive or open advanced sharing settings. With network discovery off the page is empty and offers a button to turn it on |
 
 <p align="center"><img src="docs/drives-en.png" width="80%" alt="The This PC page lists every drive with its usage bar and free space"></p>
@@ -290,6 +290,7 @@ Typing narrows the list right away; press Enter to search deeper.
 | Type (chips above the list) | All, Folders, Images, Documents, Media, Archives, Other, each with a count |
 | Date | Today, yesterday, this week, this month, this year, or a range of your own |
 | Size | Under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB, or your own (folders are left out) |
+| Status (appears when something in the list has one) | Not done, Overdue, In progress, Waiting, Not started, Done |
 
 Filters apply as soon as you change them, work with an empty search box, and **Clear filters** removes them all. Results are sorted by relevance, with a **Location** column; right-click › **Open file location**.
 
@@ -340,6 +341,16 @@ Show the list your way; each folder remembers its own.
 
 Notes show in the **Notes** column (which you can sort by), under the name in Tiles and Content views, in the status bar and in the tooltip. They live only in Stillfeather's own data, so **your files aren't changed**; renaming, moving, copying, or deleting and undoing in Stillfeather takes the note along.
 
+### Status and due dates
+
+| Do this | What happens |
+|---|---|
+| Right-click files or folders › **Status** | Mark them In progress, Waiting, Not started or Done (several at once if you like) |
+| **Status › Due date…** | Give them a date; anything not marked yet becomes In progress |
+| **Status › Clear status** | Removes the status and the due date |
+
+**Status** and **Due** columns appear only in lists that have something marked (you can turn them off in **Settings › List columns**), so other folders look as before. Due dates read "Today" or "Tomorrow", and past ones show in red, like "3 days overdue" (never for Done). Sort by either column, or use **Status** above the list to see only what isn't done or is overdue. Tiles and Content views show it under the name, and so do the status bar and preview pane. Statuses live only in Stillfeather's own data, so **your files aren't changed**; renaming, moving, or deleting and undoing in Stillfeather takes them along (copies start without one). On local NTFS drives they also follow files you rename or move in File Explorer or other programs, as long as they stay on the same drive.
+
 ### Views and sorting
 
 | Do this | What happens |
@@ -348,7 +359,7 @@ Notes show in the **Notes** column (which you can sort by), under the name in Ti
 | Buttons at the right of the status bar | Switch views in one click (Large, List and Details by default; up to 4, or none) |
 | Each folder | Remembers its own view and sorting; Downloads starts with the newest on top |
 | **View › Apply to all folders** | Makes them all use the current view |
-| Sort button or column headings | Name, date modified, size, type, date taken, dimensions, length or notes; either direction, folders always first |
+| Sort button or column headings | Name, date modified, size, type, date taken, dimensions, length, status, due date or notes; either direction, folders always first |
 | **Settings › List columns** | Choose the columns in Details view (Name always shows) |
 | Drag the right edge of the Name or Notes column | Resize and remember; the View menu can reset the widths |
 
@@ -362,6 +373,7 @@ Notes show in the **Notes** column (which you can sort by), under the name in Ti
 | Photo folders | Add Date taken, Dimensions and Length columns, use large icons by default (you can turn that off), and folder icons show the photos inside |
 | Thumbnails | Images and videos, plus PDF and PSD when a handler is installed |
 | Archives | Without an archive program they get Stillfeather’s own icon, so they don’t look like folders; with Bandizip, 7-Zip and the like installed, theirs is shown |
+| Icon marks | Marks that encryption software, OneDrive and others put on icons show as in File Explorer, and Windows-encrypted (EFS) files get a lock at the top right, so you can tell which files are encrypted; turn it off in **Settings › Browsing** |
 
 ### Display and selection
 
@@ -391,24 +403,30 @@ Rest the pointer on a file and a preview appears beside it, without opening anyt
 | **Hold Space** | Enlarges it in the middle; release to close; ↑ ↓ change items while holding |
 | Tap Space, or right-click › **Quick preview** | Stays open; ↑ ↓ change items, Enter opens, Space or Esc closes |
 | Press Space twice quickly | The first press previews as usual, the second closes it and goes up a level (not while renaming or searching) |
-| Scroll the wheel while enlarged | Scrolls text and documents (hold Shift to move sideways in spreadsheets) |
+| Scroll the wheel while enlarged | Scrolls text and documents (hold Shift to move sideways in spreadsheets and zoomed text) |
+| Ctrl + wheel while enlarged (Ctrl + Alt + wheel works too) | Zooms in and out; drag a zoomed picture to move around, double-click to go back |
 
 | Type | What you see |
 |---|---|
 | Word, Excel, PowerPoint, OpenDocument | Paragraphs, tables and slides, **without Office installed** |
-| PDF | The first page and the page count |
+| CSV, TSV | Shown as a table |
+| PDF | The first page and the page count (the preview pane shows the whole file) |
 | Text and code | Line numbers, syntax highlighting for 20+ languages (UTF-8, UTF-16, Big5) |
 | Images and video | A large picture (WebP and HEIC need a codec); videos show resolution and length |
 
-Office documents are read for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, choose **Preview with a key** under **Settings › Preview** (only while the key is held), or turn them off. The preview key is Space by default; change it under **Settings › Keyboard shortcuts**.
+Quick preview reads Office documents for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, choose **Preview with a key** under **Settings › Preview** (only while the key is held), or turn them off. The preview key is Space by default; change it under **Settings › Keyboard shortcuts**.
 
 ### Preview pane
 
 To keep the contents in view, press the **Preview pane** button at the top right, or **Alt+P**: the selected item's contents and details stay to the right of the list, like in File Explorer.
 
 - Drag its left edge to resize it; in dual-pane mode it follows the active pane
+- Where Windows has a preview component for the file (from Office, the built-in PDF one and so on), PDF, Word, Excel, PowerPoint and RTF files show with their real layout, every page; so do other types whose apps install one. Without one, the simple preview above is used
+- Large files preview too: the old 64 MB limit is gone
+- **Ctrl + wheel** (or Ctrl + Alt + wheel) zooms; drag to move around, double-click to go back to the original size
+- As in File Explorer, files downloaded from the internet get the simple preview until you tick **Unblock** in their Properties, or turn on **Full preview for downloaded files** under **Settings › Preview**
 - Several items show a count and total size; the This PC page shows drive capacity
-- Choose which details to show (size, date modified, dimensions, date taken, location, note and more) in **Settings › Preview**
+- Choose which details to show (size, date modified, dimensions, date taken, location, status, note and more) in **Settings › Preview**
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
@@ -472,7 +490,7 @@ Renamed, deleted or created the wrong thing? One **Ctrl+Z** usually takes it bac
 |---|---|
 | The **New folder** button, Ctrl+Shift+N, or right-click › New folder | Creates it and starts renaming |
 | Right-click › **New ▸** (text file, Office documents and so on) | Creates it and starts renaming too |
-| Select some items, right-click › **Move to new folder…** | Makes a folder, moves them in and lets you name it; one Ctrl+Z moves everything back |
+| Select some items, right-click › **Move to new folder…** | Makes a folder (named after what their file names share), moves them in and lets you rename it; one Ctrl+Z moves everything back |
 
 ### Rename
 
@@ -480,8 +498,9 @@ Renamed, deleted or created the wrong thing? One **Ctrl+Z** usually takes it bac
 |---|---|
 | F2 | Rename in place; Tab / Shift+Tab move to the next / previous; an invalid name stays in the box; click elsewhere to give up |
 | Select several and press F2, or right-click › **Rename all…** | Find and replace (match case, include extensions), or add numbers before or after names (start, digits, separator) |
+| Select folders, right-click › **Name from files inside** | Names each folder after what its file names share (SpringCafe_menu.ai + SpringCafe_quote.xlsx → SpringCafe). One folder: the name is filled in, and Enter or a click elsewhere applies it (Esc keeps the old name); several: a table you can edit first, and one Ctrl+Z undoes it all |
 
-Batch rename shows every name before and after as you type, flags duplicates and invalid names in orange and leaves them alone, and one Ctrl+Z restores all the old names.
+Batch rename shows every name before and after as you type, flags duplicates and invalid names in orange and leaves them alone, and one Ctrl+Z restores all the old names. Rename a folder and its sidebar pins and remembered view follow it.
 
 ### Delete and undo
 
@@ -560,7 +579,7 @@ No need to set everything up again. It's all in Settings › Import & export:
 
 | Button | What it does |
 |---|---|
-| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes and your sidebar picture to one file |
+| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes, statuses and your sidebar picture to one file |
 | Import settings… | Brings them back on another PC, matching Desktop, Documents, Downloads and so on to that PC; your previous settings are kept as `before-import.json` |
 | Copy File Explorer's pins | Adds the folders pinned in File Explorer to Favorites, skipping ones you have; File Explorer isn't changed |
 
@@ -713,6 +732,7 @@ Press `F1` to see your current keys (during a search, `F1` opens the syntax guid
 | Hold Space | Enlarged preview, release to close (arrow keys change items while held) |
 | Tap Space | Enlarged preview that stays open; press again or Esc to close |
 | Alt+P | Show or hide the preview pane |
+| Ctrl + wheel over a preview | Zoom in or out |
 | F12, Ctrl+, | Settings |
 | F1 | Help |
 
@@ -737,7 +757,7 @@ Stillfeather checks for new versions in the background (at most once every 20 ho
 
 - No usage data is collected or uploaded. The only regular connection is the update check against GitHub, which you can turn off.
 - Only when you press **Send** under Settings › Feedback is your note sent to the developer through the FormSubmit service, with the Stillfeather version, Windows version and interface language. Your email address isn't needed or sent, nor are your account, computer name, files or folder names.
-- Settings, notes and logs stay on your PC in `%LOCALAPPDATA%\Stillfeather`.
+- Settings, notes, statuses and logs stay on your PC in `%LOCALAPPDATA%\Stillfeather`.
 
 The easiest way to report a problem or ask for a feature is Settings › Feedback: write it and press **Send** (or Ctrl+Enter). If you're worried it didn't arrive, **Report on GitHub** on the same page opens [Issues](https://github.com/Pity0125/Stillfeather/issues) and copies what you wrote first.
 

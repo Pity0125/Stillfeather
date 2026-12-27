@@ -187,6 +187,7 @@ impl App {
         tab.filter = Category::All;
         tab.date = None;
         tab.size = None;
+        tab.mark_filter = None;
         tab.entries.clear();
         tab.refilter();
         tab.resummarize();
@@ -267,7 +268,7 @@ impl App {
                 }
             }
             Action::Open => self.navigate(id, &root, NavKind::Normal, vec![]),
-            Action::NewTab => self.open_in_background_tab(side, &root),
+            Action::NewTab => self.open_from_middle_click(side, &root),
             Action::Menu => {
                 let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
                 self.location_menu(root, false, None, pt);

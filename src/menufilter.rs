@@ -8,7 +8,7 @@
 use crate::json::{self, Value};
 
 /// Stillfeather 自己的項目：（代號, 預設顯示）。順序就是設定裡列出的順序
-pub const BUILTINS: [(&str, bool); 21] = [
+pub const BUILTINS: [(&str, bool); 23] = [
     ("open", true),
     ("newtab", true),
     ("powershell", true),
@@ -18,9 +18,11 @@ pub const BUILTINS: [(&str, bool); 21] = [
     ("copy", true),
     ("paste", true),
     ("rename", true),
+    ("namefrom", false),
     ("delete", true),
     ("pin", true),
     ("note", false),
+    ("status", false),
     ("tofolder", false),
     ("copypath", true),
     ("properties", true),

@@ -833,11 +833,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 return 0;
             }
         }
-        WM_SETCURSOR => {
-            if swallow_modal_click(hwnd, lparam) {
-                return 1;
-            }
-        }
+        WM_SETCURSOR if swallow_modal_click(hwnd, lparam) => return 1,
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)

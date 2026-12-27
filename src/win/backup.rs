@@ -6,6 +6,7 @@ use super::fs;
 use feather_core::folderviews::FolderViews;
 use feather_core::notes::Notes;
 use feather_core::settings::Settings;
+use feather_core::status::Statuses;
 use feather_core::transfer::{self, Package};
 
 /// 匯入前自動存的那一份（和設定檔放在同一個資料夾）
@@ -28,16 +29,16 @@ pub fn roots() -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// 匯出檔的文字：`settings` 與側欄圖片由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視與備註用目前的
+/// 匯出檔的文字：`settings` 與側欄圖片由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視、備註與狀態用目前的
 pub fn text(settings: &Settings, logo: Option<Vec<u8>>) -> Result<String, String> {
-    let (views, notes) = match app::app_opt() {
+    let (views, notes, statuses) = match app::app_opt() {
         Some(a) => {
             a.notes_reload();
-            (a.views.clone(), a.note_store.notes.clone())
+            (a.views.clone(), a.note_store.notes.clone(), a.note_store.statuses.clone())
         }
-        None => (FolderViews::default(), Notes::default()),
+        None => (FolderViews::default(), Notes::default(), Statuses::default()),
     };
-    transfer::export(settings, &views, &notes, logo.as_deref().filter(|_| settings.custom_logo), super::update::VERSION, &roots())
+    transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), super::update::VERSION, &roots())
 }
 
 /// 讀一個匯出檔（整份看得懂才回傳）
@@ -61,6 +62,11 @@ pub fn summary(p: &Package) -> String {
         trf!("・{views} 個資料夾的檢視方式", "• View settings for {views} folders"),
         trf!("・{notes} 則備註", "• {notes} notes"),
     ];
+    // 沒用過狀態的人不必看到「0 個狀態」
+    let statuses = p.statuses.len();
+    if statuses > 0 {
+        lines.push(trf!("・{statuses} 個狀態", "• {statuses} statuses"));
+    }
     if p.logo.is_some() {
         lines.push(tr!("・側欄圖片", "• Sidebar picture").to_string());
     }
@@ -111,6 +117,10 @@ impl App {
         app::write_folder_views(&views)?;
         self.views = views;
         self.notes_change(|notes| notes.merge(&p.notes))?;
+        if !p.statuses.live_is_empty() {
+            self.status_change(|statuses| statuses.merge(&p.statuses))?;
+            self.track_all_statuses();
+        }
 
         let language = new.language.resolve(super::sys::system_ui_langid());
         let missing = missing_pins(&new);

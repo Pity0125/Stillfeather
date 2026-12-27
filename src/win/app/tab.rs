@@ -63,6 +63,8 @@ pub(in crate::win) struct Tab {
     pub date: Option<(DateSpec, TimeRange)>,
     /// 篩選籤的大小條件（有大小條件時不顯示資料夾）
     pub size: Option<SizeRange>,
+    /// 篩選籤的狀態條件。只篩清單上現有的項目，不影響搜尋（搜尋執行緒不知道狀態）
+    pub mark_filter: Option<feather_core::status::Filter>,
     pub summary: Summary,
     /// 篩選籤上的數字：符合日期、大小條件的各類型數量
     pub counts: [usize; category::COUNT],
@@ -138,6 +140,7 @@ impl Tab {
             filter: Category::All,
             date: None,
             size: None,
+            mark_filter: None,
             summary: Summary::default(),
             counts: [0; category::COUNT],
             scores: Vec::new(),
@@ -239,7 +242,7 @@ impl Tab {
     }
 
     pub fn refilter(&mut self) {
-        let plain = self.date.is_none() && self.size.is_none() && self.live.is_none() && self.pick.as_ref().is_none_or(|p| p.is_all());
+        let plain = self.date.is_none() && self.size.is_none() && self.mark_filter.is_none() && self.live.is_none() && self.pick.as_ref().is_none_or(|p| p.is_all());
         self.rows = if plain {
             filter_rows(&self.entries, self.filter)
         } else {
@@ -247,9 +250,17 @@ impl Tab {
         };
     }
 
-    /// 符合篩選籤的日期與大小條件、搜尋框邊打邊篩的條件（不看類型）
+    /// 符合篩選籤的日期、大小、狀態條件、搜尋框邊打邊篩的條件（不看類型）
     pub(super) fn passes_conditions(&self, e: &Entry) -> bool {
-        self.size.is_none_or(|r| !e.is_dir && r.contains(e.size)) && self.date.as_ref().is_none_or(|(_, t)| t.contains(e.modified)) && self.matches_live(e)
+        self.size.is_none_or(|r| !e.is_dir && r.contains(e.size))
+            && self.date.as_ref().is_none_or(|(_, t)| t.contains(e.modified))
+            && self.matches_mark(e)
+            && self.matches_live(e)
+    }
+
+    /// 符合「狀態」條件（沒有條件時一律符合）
+    pub fn matches_mark(&self, e: &Entry) -> bool {
+        self.mark_filter.is_none_or(|f| f.matches(e.status, local_today()))
     }
 
     /// 符合搜尋框邊打邊篩的條件（沒有在篩時一律符合）
@@ -280,9 +291,14 @@ impl Tab {
         }
     }
 
-    /// 有篩選籤的條件（類型、日期或大小）
+    /// 有搜尋執行緒認得的篩選籤條件（類型、日期或大小）：只靠篩選條件搜尋時看這個
     pub fn has_chip_conditions(&self) -> bool {
         self.filter != Category::All || self.date.is_some() || self.size.is_some()
+    }
+
+    /// 有任何篩選籤條件（連「狀態」）：清單空著的說明、狀態列、「清除篩選」
+    pub fn has_conditions(&self) -> bool {
+        self.has_chip_conditions() || self.mark_filter.is_some()
     }
 
     /// 狀態列上的篩選條件：「文件、本週、> 10 MB」
@@ -299,6 +315,9 @@ impl Tab {
         }
         if let Some(s) = &self.size {
             parts.push(s.label());
+        }
+        if let Some(f) = self.mark_filter {
+            parts.push(f.label().into());
         }
         parts.join(tr!("、", ", "))
     }

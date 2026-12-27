@@ -389,6 +389,14 @@ impl App {
     }
 
     fn on_folder_event(&mut self, event: u32, first: Option<&str>, second: Option<&str>) {
+        // 加密軟體、同步軟體改了檔案的標記時會發更新通知：那個檔案下次畫到時重查
+        let mut marks_changed = false;
+        for path in [first, second].into_iter().flatten() {
+            marks_changed |= self.file_icons.touch_mark(path);
+        }
+        if marks_changed {
+            self.redraw_file_icons();
+        }
         let renamed = event & SHCNE_RENAMEFOLDER != 0;
         let folders: Vec<String> = self.watch.regs.iter().filter(|r| r.id != 0 && !r.recursive).map(|r| r.path.clone()).collect();
         // 刪到回收筒、從回收筒還原、清空（任何程式做的）：路徑在 $Recycle.Bin 底下
@@ -577,7 +585,8 @@ impl App {
                 return;
             }
         };
-        self.note_store.notes.attach(&mut listing.entries);
+        self.note_store.attach(&mut listing.entries);
+        self.track_missing(&path, &listing.entries);
         // 讀取期間換了排序方式：依目前的排序排好再比較
         sorting::sort_entries(&mut listing.entries, sort_col, desc, self.settings.folders_on_top);
         let Some(tab) = self.tabs.get(&id) else { return };

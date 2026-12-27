@@ -400,7 +400,7 @@ unsafe fn read_once(path: &str, cancel: &AtomicBool) -> Result<Vec<Entry>, FsErr
         let a = attributes(&item, SFGAO_FOLDER | SFGAO_STREAM | SFGAO_HIDDEN);
         let is_dir = a & SFGAO_FOLDER != 0 && a & SFGAO_STREAM == 0;
         let size = if is_dir { 0 } else { size_of_item(&item) };
-        out.push(Entry { name, dir: dir.clone(), is_dir, size, modified: modified(&item), is_link: false, hidden: a & SFGAO_HIDDEN != 0, media: None, note: None });
+        out.push(Entry { name, dir: dir.clone(), is_dir, size, modified: modified(&item), is_link: false, hidden: a & SFGAO_HIDDEN != 0, media: None, note: None, status: None });
     }
     Ok(out)
 }

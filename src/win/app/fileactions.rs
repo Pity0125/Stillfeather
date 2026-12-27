@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::win::device;
+use crate::win::foldernames::Why;
 
 /// 檔案有沒有被其他程式開著（見 resolve_in_use）
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,38 +58,61 @@ impl App {
         crate::win::crashlog::crumb("批次重新命名：開啟");
         let Some(pairs) = crate::win::batchrename::show(self.hwnd, items, known) else { return };
         crate::win::crashlog::crumb_value("批次重新命名：改名", pairs.len() as u64);
+        self.apply_renames(pairs);
+    }
+
+    /// 改名（含復原）之後，側欄的釘選、自訂標籤和各資料夾記住的檢視、排序跟著換到新路徑。
+    /// 只管改名，搬移不處理；沒有相關的路徑時不寫設定檔
+    pub(in crate::win) fn follow_renames(&mut self, pairs: &[(String, String)]) {
+        let names: HashMap<String, String> = pairs
+            .iter()
+            .filter(|(from, to)| !paths::is_device_path(from) && paths::parent(from).zip(paths::parent(to)).is_some_and(|(a, b)| paths::same_path(&a, &b)))
+            .map(|(from, to)| (paths::path_key(from), paths::file_name(to).to_string()))
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let mut settings = self.settings.clone();
+        let mut changed = false;
+        for path in settings.favorites.iter_mut().chain(settings.bookmark_groups.iter_mut().flat_map(|(_, members)| members.iter_mut())) {
+            if let Some(new) = paths::after_renames(path, &names) {
+                *path = new;
+                changed = true;
+            }
+        }
+        if changed {
+            match write_settings(&settings) {
+                Ok(()) => {
+                    self.settings = settings;
+                    self.build_tree();
+                    self.update_chrome();
+                }
+                Err(e) => self.show_error(&e),
+            }
+        }
+        if self.views.renamed(&names) {
+            if let Err(e) = write_folder_views(&self.views) {
+                self.show_error(&e);
+            }
+        }
+    }
+
+    /// 一次改一批名稱（批次重新命名、「用裡面的檔名命名」）：一次 Ctrl+Z 全部改回來
+    fn apply_renames(&mut self, pairs: Vec<(String, String)>) {
         self.sizes_stop(&pairs.iter().map(|p| p.0.as_str()).collect::<Vec<_>>());
+        self.inspector.release_file();
         let results = fileops::rename_all(&pairs);
         let done: Vec<(String, String)> = pairs.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
         self.sizes_renamed(&done);
         self.notes_moved(&done);
+        self.follow_renames(&done);
         let errors: Vec<(&String, &String)> = pairs.iter().zip(&results).filter_map(|((from, _), r)| r.as_ref().err().map(|e| (from, e))).collect();
         if !done.is_empty() {
             self.record_renames(done.clone());
         }
-        // 搜尋結果：直接改那幾列的名稱（不重新搜尋）
-        let new_names: HashMap<String, &str> = done.iter().map(|(from, to)| (paths::path_key(from), paths::file_name(to))).collect();
-        for t in self.tabs.values_mut().filter(|t| t.search_mode) {
-            let mut changed = false;
-            for e in &mut t.entries {
-                if let Some(name) = new_names.get(&paths::path_key(&e.full_path())) {
-                    e.name = name.to_string();
-                    e.media = None;
-                    changed = true;
-                }
-            }
-            if changed {
-                t.resummarize();
-                t.refilter();
-            }
-        }
         let targets: Vec<String> = done.iter().map(|(_, to)| to.clone()).collect();
         self.refresh_after_undo(&targets);
-        for s in [Side::Left, Side::Right] {
-            if self.bound[s.index()].and_then(|b| self.tabs.get(&b)).is_some_and(|t| t.search_mode) {
-                invalidate(self.lists[s.index()]);
-            }
-        }
+        self.rename_search_rows(&done);
         if let Some((from, e)) = errors.first() {
             self.show_error(&trf!(
                 "已重新命名 {} 個項目，{} 個無法重新命名。\n\n「{}」：{}",
@@ -107,6 +131,137 @@ impl App {
                 "Renamed {n} items (press Ctrl+Z to undo all of them)"
             ));
         }
+    }
+
+    /// 搜尋結果不會重新搜尋：改過名的那幾列直接換名稱（改名和復原改名都要）
+    pub(in crate::win) fn rename_search_rows(&mut self, pairs: &[(String, String)]) {
+        let names: HashMap<String, String> = pairs.iter().map(|(from, to)| (paths::path_key(from), paths::file_name(to).to_string())).collect();
+        for t in self.tabs.values_mut().filter(|t| t.search_mode) {
+            let mut changed = false;
+            // 改名的是上層的資料夾時，裡面找到的項目也要指到新的位置（不然雙擊打不開）。同一層的很多，算過的記下來
+            let mut dirs: HashMap<std::sync::Arc<str>, Option<std::sync::Arc<str>>> = HashMap::new();
+            for e in &mut t.entries {
+                let new_name = names.get(&paths::path_key(&e.full_path()));
+                let new_dir = dirs.entry(e.dir.clone()).or_insert_with(|| paths::after_renames(&e.dir, &names).map(Into::into));
+                if let Some(name) = new_name {
+                    e.name = name.clone();
+                    e.media = None;
+                    changed = true;
+                }
+                if let Some(dir) = new_dir {
+                    e.dir = dir.clone();
+                    changed = true;
+                }
+            }
+            if changed {
+                t.resummarize();
+                t.refilter();
+            }
+        }
+        let mut shown = false;
+        for s in [Side::Left, Side::Right] {
+            if self.bound[s.index()].and_then(|b| self.tabs.get(&b)).is_some_and(|t| t.search_mode) {
+                // 沒選取的列只有文字，要連背景一起重畫，不然新舊名稱會疊在一起
+                unsafe {
+                    InvalidateRect(self.lists[s.index()], std::ptr::null(), 1);
+                }
+                shown = true;
+            }
+        }
+        // 狀態列寫著選取項目的名稱，也換成新的
+        if shown {
+            self.update_selection_footer();
+        }
+    }
+
+    /// 「用裡面的檔名命名」能用時（選取的都是資料夾、這裡能改名），回傳它們的完整路徑
+    pub(in crate::win) fn folders_to_name(&self, side: Side) -> Option<Vec<String>> {
+        let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
+        let network = tab.path == paths::NETWORK_PAGE && !tab.search_mode;
+        if tab.working() || tab.drives || tab.recycle.is_some() || network || paths::unc_server(&tab.path).is_some() {
+            return None;
+        }
+        let selected = self.selected_entries(side);
+        let folders = !selected.is_empty() && selected.iter().all(|e| e.is_dir && !paths::is_device_path(&e.dir) && !paths::is_root(&e.full_path()));
+        folders.then(|| selected.iter().map(|e| e.full_path()).collect())
+    }
+
+    /// 右鍵「用裡面的檔名命名」。一個資料夾：背景讀完直接進入改名、先填好；多個：先看對照表再改
+    pub(in crate::win) fn name_from_files(&mut self) {
+        let side = self.active_side();
+        let id = self.active_tab_id();
+        let Some(folders) = self.folders_to_name(side) else { return };
+        if let [one] = folders.as_slice() {
+            self.name_one_folder(id, one.clone());
+            return;
+        }
+        if self.refuse_while_busy() {
+            return;
+        }
+        self.naming = None;
+        self.hide_preview();
+        crate::win::crashlog::crumb_value("用裡面的檔名命名：開啟", folders.len() as u64);
+        let Some(pairs) = crate::win::foldernames::show(self.hwnd, folders) else { return };
+        // 裡面有檔案被其他程式開著的資料夾改不了：說出是哪個程式（見 locks.rs），略過的不改、其他照改
+        let froms: Vec<String> = pairs.iter().map(|p| p.0.clone()).collect();
+        let pairs = match self.resolve_in_use(&froms, froms.len() > 1) {
+            InUse::Cancelled => return,
+            InUse::Skip(skipped) => {
+                let Some(rest) = without_skipped(self, froms, &skipped) else { return };
+                pairs.into_iter().filter(|p| rest.contains(&p.0)).collect()
+            }
+            InUse::NotLocked | InUse::Released => pairs,
+        };
+        self.apply_renames(pairs);
+    }
+
+    /// 在背景讀一個資料夾裡的名稱；讀到後 [`App::folder_name_ready`]。新的一次取代還沒完成的上一次
+    fn name_one_folder(&mut self, tab: TabId, path: String) {
+        if let Some(previous) = self.naming.take() {
+            previous.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.naming = Some(cancel.clone());
+        let hwnd = self.hwnd;
+        std::thread::spawn(move || {
+            let name = crate::win::foldernames::propose(&path, &cancel);
+            let done = Box::into_raw(Box::new(FolderName { tab, path, cancel, name }));
+            if unsafe { PostMessageW(hwnd, WM_APP_FOLDER_NAME, 0, done as LPARAM) } == 0 {
+                drop(unsafe { Box::from_raw(done) });
+            }
+        });
+    }
+
+    /// 背景讀完了：還在同一個地方、只選著那個資料夾時，進入改名並填好；不能命名時在狀態列說原因
+    pub(in crate::win) fn folder_name_ready(&mut self, done: FolderName) {
+        if !self.naming.as_ref().is_some_and(|c| Arc::ptr_eq(c, &done.cancel)) {
+            return;
+        }
+        self.naming = None;
+        let FolderName { tab, path, name, .. } = done;
+        let Some(side) = self.ws.side_of(tab).filter(|s| self.bound[s.index()] == Some(tab) && self.active_side() == *s) else { return };
+        // 換了資料夾或選取就什麼都不做
+        if self.selected_paths(side) != std::slice::from_ref(&path) {
+            return;
+        }
+        let why = match name {
+            Ok(name) => {
+                // 正在改別的名稱、焦點在別處（打字、開著視窗或選單、切到別的程式）就不要跳出來
+                let list = self.lists[side.index()];
+                let idle = unsafe { GetFocus() == list && IsWindowEnabled(self.hwnd) != 0 && GetCapture() == 0 };
+                if idle && self.renaming.is_none() {
+                    self.edit_row_with(tab, &path, &name);
+                }
+                return;
+            }
+            Err(why) => why,
+        };
+        self.show_footer(match why {
+            Why::Unreadable => tr!("讀不到這個資料夾", "Can't read this folder"),
+            Why::Empty => tr!("這個資料夾是空的", "This folder is empty"),
+            Why::NoCommon => tr!("裡面的檔名沒有共同的部分", "The names inside have nothing in common"),
+            Why::Same => tr!("名稱已經一樣", "Already named that"),
+        });
     }
 
     /// 上一個檔案作業還沒完成時，貼上、刪除、新增資料夾等要說明原因（沒反應會讓人以為壞了）。回傳是否正在忙。
@@ -190,6 +345,7 @@ impl App {
             self.set_footer(tr!("請先選取要搬進新資料夾的項目", "First select the items to move into a new folder").into());
             return;
         }
+        self.inspector.release_file();
         // 被其他程式開著的：先說出是哪個程式（見 locks.rs）；略過的不搬
         let sources = match self.resolve_in_use(&sources, sources.len() > 1) {
             InUse::Cancelled => return,
@@ -200,7 +356,11 @@ impl App {
             InUse::NotLocked | InUse::Released => sources,
         };
         crate::win::crashlog::crumb("移到新資料夾");
-        let folder = match fileops::create_new_folder(&dir) {
+        let folder = match self.common_name_of(id, &sources) {
+            Some(name) => fileops::create_folder_named(&dir, &name),
+            None => fileops::create_new_folder(&dir),
+        };
+        let folder = match folder {
             Ok(p) => p,
             Err(e) => {
                 self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}"));
@@ -236,6 +396,18 @@ impl App {
         self.navigate(id, &dir, NavKind::NoHistory, vec![folder]);
     }
 
+    /// 「移到新資料夾」的名稱：要搬的項目名稱的共同部分（只用清單上已經有的名稱，不多讀磁碟）。找不到，
+    /// 或只搬一個資料夾（一定和它自己同名）時是 None
+    fn common_name_of(&self, id: TabId, sources: &[String]) -> Option<String> {
+        let tab = self.tabs.get(&id)?;
+        let wanted: std::collections::HashSet<&str> = sources.iter().map(|p| paths::file_name(p)).collect();
+        let items: Vec<_> = (0..tab.row_count()).filter_map(|i| tab.row(i)).filter(|e| wanted.contains(e.name.as_str())).collect();
+        if matches!(items.as_slice(), [only] if only.is_dir) {
+            return None;
+        }
+        feather_core::foldername::common_name(items.iter().filter(|e| !e.hidden).map(|e| (e.name.as_str(), e.is_dir)))
+    }
+
     /// 把剛建立的項目加進分頁的清單（已經有了就不重複）。類型篩選會把它藏起來時換回「全部」。
     /// 回傳它在清單裡的列；分頁正在讀取、項目不在這個資料夾、讀不到項目時回傳 None。
     fn add_new_item(&mut self, id: TabId, path: &str) -> Option<usize> {
@@ -250,16 +422,20 @@ impl App {
         }
         if !tab.entries.iter().any(|e| paths::same_path(&e.full_path(), path)) {
             let mut entry = fs::entry_of(path)?;
-            self.note_store.notes.attach(std::slice::from_mut(&mut entry));
+            self.note_store.attach(std::slice::from_mut(&mut entry));
             tab.entries.push(entry);
             feather_core::sorting::sort_entries(&mut tab.entries, tab.sort_col, tab.desc, folders_on_top);
         }
         let entry = tab.entries.iter().find(|e| paths::same_path(&e.full_path(), path))?;
         // 篩選「圖片」時新增資料夾：換回「全部」，否則看不到正在改名的資料夾；搜尋框邊打邊篩的字同樣清掉
         let other_type = !tab.filter.matches(entry);
+        let other_mark = !tab.matches_mark(entry);
         let other_name = !tab.matches_live(entry);
         if other_type {
             tab.filter = Category::All;
+        }
+        if other_mark {
+            tab.mark_filter = None;
         }
         if other_name {
             tab.live = None;
@@ -670,6 +846,10 @@ impl App {
             )
             .into());
             return false;
+        }
+        // 預覽元件開著的檔案先放開（它也在別的程序裡）
+        if kind != OpKind::Copy {
+            self.inspector.release_file();
         }
         // 刪除、搬移前：被其他程式開著的檔案先說出是哪個程式；略過的不處理
         let sources = if kind == OpKind::Copy {

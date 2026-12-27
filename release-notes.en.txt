@@ -1,7 +1,9 @@
-Copy path, a compact sidebar and reorganized settings:
-• Right-click the path bar or a tab to Copy path; on the path bar you get the level you clicked
-• Settings › Sidebar has a new “Compact sidebar” that indents less, so you see more of long folder names
-• Settings are reorganized: sidebar options have their own Sidebar page, and Theme & colors is now part of Personalization
-• The introduction after an update appears right away
-• Shortcuts and programs show their own icons in Medium, Large and Tiles views too
-• Fixed the tab scroll buttons not working with many tabs, expand arrows on sidebar folders with no subfolders, and rows in Details view sometimes showing only a gray highlight
+Status and due dates, naming folders from their files, and better previews:
+• Right-click › Status marks files and folders In progress, Waiting, Not started or Done, with due dates; sort by them or show only what's not done or overdue
+• Right-click › Name from files inside renames folders after the files in them, with a table to check first when you pick several
+• Move to new folder fills in a name taken from the files you're moving
+• The preview pane uses Windows' own previewers, so PDF, Word, Excel and PowerPoint keep their layout; Ctrl+wheel zooms, and CSV shows as a table
+• Middle-click a folder to open it in a new tab and switch to it (hold Shift to open it in the background)
+• Icons show the same overlays as File Explorer, and encrypted files get a lock
+• Renaming a folder keeps its sidebar pins and remembered view
+• Fixed Ctrl+Z undoing only part of a batch rename, other tabs still showing old names after a rename, and missing arrows on shortcuts in icon views

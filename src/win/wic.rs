@@ -68,10 +68,6 @@ struct FrameVtbl {
     commit: unsafe extern "system" fn(*mut c_void) -> HRESULT,
 }
 
-fn same_guid(a: &GUID, b: &GUID) -> bool {
-    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
-}
-
 unsafe fn vtbl<T>(obj: *mut c_void) -> &'static T {
     &**(obj as *mut *const T)
 }
@@ -141,7 +137,7 @@ pub fn save_png(path: &str, pixels: &Pixels) -> Result<(), String> {
         check((vtbl::<FrameVtbl>(frame.0).initialize)(frame.0, options), "Frame.Initialize")?;
         check((vtbl::<FrameVtbl>(frame.0).set_size)(frame.0, pixels.width, pixels.height), "SetSize")?;
         check((vtbl::<FrameVtbl>(frame.0).set_pixel_format)(frame.0, &mut format), "SetPixelFormat")?;
-        if !same_guid(&format, &wanted) {
+        if format != wanted {
             return Err("SetPixelFormat".into());
         }
         check((vtbl::<FrameVtbl>(frame.0).write_pixels)(frame.0, pixels.height, stride, data.len() as u32, data.as_ptr()), "WritePixels")?;

@@ -170,13 +170,26 @@ pub fn default_digits(start: u32, count: usize) -> u32 {
     (last.to_string().len() as u32).max(2)
 }
 
+/// `name` 是不是 `base` 後面加編號：「報告 (2)」
+fn is_numbered(name: &str, base: &str) -> bool {
+    name.strip_prefix(base).and_then(|r| r.strip_prefix(" (")).and_then(|r| r.strip_suffix(')')).is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n >= 2))
+}
+
+/// 名稱本身能不能用。`ext` 是保留下來的副檔名（沒有時給 ""）：只剩副檔名也算空的
+pub fn name_problem(new_name: &str, ext: &str) -> Option<Problem> {
+    if new_name.trim().is_empty() || (!ext.is_empty() && new_name.len() == ext.len()) {
+        Some(Problem::Empty)
+    } else if !paths::valid_name(new_name) {
+        Some(Problem::Invalid)
+    } else if paths::is_reserved_device_name(new_name) {
+        Some(Problem::Reserved)
+    } else {
+        None
+    }
+}
+
 /// 算出每個項目的新名稱與問題。`exists(dir, name_key)`：資料夾裡有沒有這個名稱的項目（不必管這批裡的項目，這裡會排除）
 pub fn plan(items: &[Item], rule: &Rule, exists: impl Fn(&str, &str) -> bool) -> Vec<Planned> {
-    // 這批項目原本的名稱（依資料夾）：改名後會空出來，不算和別人同名
-    let mut olds: HashSet<(String, String)> = HashSet::new();
-    for it in items {
-        olds.insert((name_key(&it.dir), name_key(&it.name)));
-    }
     let mut out: Vec<Planned> = items
         .iter()
         .enumerate()
@@ -185,21 +198,21 @@ pub fn plan(items: &[Item], rule: &Rule, exists: impl Fn(&str, &str) -> bool) ->
             let unchanged = new_name == it.name;
             // 副檔名前面的部分變成空的（「a.txt」取代掉 a 只剩「.txt」）也算空的
             let ext = if rule.include_ext { "" } else { split_ext(&it.name, it.is_dir).1 };
-            let problem = if new_name.trim().is_empty() || (!ext.is_empty() && new_name.len() == ext.len()) {
-                Some(Problem::Empty)
-            } else if !paths::valid_name(&new_name) {
-                Some(Problem::Invalid)
-            } else if paths::is_reserved_device_name(&new_name) {
-                Some(Problem::Reserved)
-            } else {
-                None
-            };
+            let problem = name_problem(&new_name, ext);
             Planned { new_name, unchanged, problem }
         })
         .collect();
+    check_conflicts(items, &mut out, exists);
+    out
+}
+
+/// 新名稱都決定好之後，標出互相重複、和其他項目同名的（批次重新命名與「用裡面的檔名命名」共用）
+fn check_conflicts(items: &[Item], out: &mut [Planned], exists: impl Fn(&str, &str) -> bool) {
+    // 這批項目原本的名稱（依資料夾）：改名後會空出來，不算和別人同名
+    let olds: HashSet<(String, String)> = items.iter().map(|it| (name_key(&it.dir), name_key(&it.name))).collect();
     // 互相重複：同一個資料夾裡新名稱相同的（不改名的項目也算，它的名稱還在）
     let mut seen: HashMap<(String, String), Vec<usize>> = HashMap::new();
-    for (i, (it, p)) in items.iter().zip(&out).enumerate() {
+    for (i, (it, p)) in items.iter().zip(out.iter()).enumerate() {
         seen.entry((name_key(&it.dir), name_key(&p.new_name))).or_default().push(i);
     }
     for idx in seen.values().filter(|v| v.len() > 1) {
@@ -225,25 +238,89 @@ pub fn plan(items: &[Item], rule: &Rule, exists: impl Fn(&str, &str) -> bool) ->
         }
     }
     // 這批裡有問題、不會改名的項目還佔著原本的名稱：要改成那個名稱的也改不了。
-    // 這又讓那一個留在原地、佔著它的名稱，所以重複到沒有變化為止。
-    loop {
-        let kept: HashSet<(String, String)> =
-            items.iter().zip(&out).filter(|(_, p)| p.problem.is_some()).map(|(it, _)| (name_key(&it.dir), name_key(&it.name))).collect();
-        let mut changed = false;
-        for (it, p) in items.iter().zip(out.iter_mut()) {
-            if !p.will_rename() {
-                continue;
-            }
-            let key = name_key(&p.new_name);
-            if key != name_key(&it.name) && kept.contains(&(name_key(&it.dir), key)) {
-                p.problem = Some(Problem::Exists);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
+    // 這又讓那一個留在原地、佔著它的名稱，一個接一個往下找（整批往後編號時會一路連到底，只走一遍）。
+    let mut wanting: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (i, (it, p)) in items.iter().zip(out.iter()).enumerate() {
+        let key = name_key(&p.new_name);
+        if p.will_rename() && key != name_key(&it.name) {
+            wanting.entry((name_key(&it.dir), key)).or_default().push(i);
         }
     }
+    let mut stuck: Vec<usize> = (0..out.len()).filter(|&i| out[i].problem.is_some()).collect();
+    while let Some(i) = stuck.pop() {
+        let Some(blocked) = wanting.remove(&(name_key(&items[i].dir), name_key(&items[i].name))) else { continue };
+        for j in blocked {
+            if out[j].problem.is_none() {
+                out[j].problem = Some(Problem::Exists);
+                stuck.push(j);
+            }
+        }
+    }
+}
+
+/// 名稱已經各自決定好的改名表（「用裡面的檔名命名」）：`auto` 是算出來的名稱（None：不改），`typed` 是使用者
+/// 手動改的（優先）。算出來的名稱和同一個位置的其他項目同名時自動加 (2)、(3)；手動改的照打的，有問題就標出來
+pub fn plan_names(items: &[Item], auto: &[Option<String>], typed: &[Option<String>], exists: impl Fn(&str, &str) -> bool) -> Vec<Planned> {
+    let dir_keys: Vec<String> = items.iter().map(|it| name_key(&it.dir)).collect();
+    let wanted: Vec<&str> = (0..items.len()).map(|i| typed[i].as_deref().or(auto[i].as_deref()).unwrap_or(&items[i].name)).collect();
+    // 會改名的項目空出原本的名稱（手動打了不能用的名稱的不會改）
+    let leaving: HashSet<(String, String)> = (0..items.len())
+        .filter(|&i| wanted[i] != items[i].name && typed[i].as_deref().is_none_or(|t| name_problem(t, "").is_none()))
+        .map(|i| (dir_keys[i].clone(), name_key(&items[i].name)))
+        .collect();
+    // 先佔位：不改名的留著原名，手動打的用打的
+    let mut taken: HashSet<(String, String)> =
+        (0..items.len()).filter(|&i| typed[i].is_some() || wanted[i] == items[i].name).map(|i| (dir_keys[i].clone(), name_key(wanted[i]))).collect();
+    let mut names: Vec<String> = wanted.iter().map(|s| s.to_string()).collect();
+    let used = |i: usize, key: &(String, String), taken: &HashSet<(String, String)>| {
+        taken.contains(key) || (key.1 != name_key(&items[i].name) && !leaving.contains(key) && exists(&items[i].dir, &key.1))
+    };
+    // 本來就叫「名稱 (2)」、而那個名稱別人也要用或已經有了的，留著自己的名稱，不要換成 (3)
+    let mut wanting: HashMap<(String, String), usize> = HashMap::new();
+    for i in 0..items.len() {
+        *wanting.entry((dir_keys[i].clone(), name_key(wanted[i]))).or_default() += 1;
+    }
+    for i in 0..items.len() {
+        if typed[i].is_some() || !is_numbered(&name_key(&items[i].name), &name_key(wanted[i])) {
+            continue;
+        }
+        let base = (dir_keys[i].clone(), name_key(wanted[i]));
+        let rival = wanting[&base] > 1;
+        if rival || used(i, &base, &taken) {
+            names[i] = items[i].name.clone();
+            taken.insert((dir_keys[i].clone(), name_key(&names[i])));
+        }
+    }
+    // 同一個名稱下一個要試的號碼：試過的都佔掉了，不必每次從 (2) 找起（幾千個資料夾同名時差很多）
+    let mut next: HashMap<(String, String), usize> = HashMap::new();
+    for i in 0..items.len() {
+        if typed[i].is_some() || names[i] == items[i].name {
+            continue;
+        }
+        let dir = &dir_keys[i];
+        let base = names[i].clone();
+        if used(i, &(dir.clone(), name_key(&base)), &taken) {
+            let n = next.entry((dir.clone(), name_key(&base))).or_insert(2);
+            loop {
+                names[i] = format!("{base} ({n})");
+                *n += 1;
+                if !used(i, &(dir.clone(), name_key(&names[i])), &taken) {
+                    break;
+                }
+            }
+        }
+        taken.insert((dir.clone(), name_key(&names[i])));
+    }
+    let mut out: Vec<Planned> = items
+        .iter()
+        .zip(names)
+        .map(|(it, new_name)| {
+            let unchanged = new_name == it.name;
+            let problem = if unchanged { None } else { name_problem(&new_name, "") };
+            Planned { new_name, unchanged, problem }
+        })
+        .collect();
+    check_conflicts(items, &mut out, exists);
     out
 }
 
@@ -296,6 +373,35 @@ mod tests {
         assert_eq!(new_name("v1.2", true, &r, 0), "v1-2");
         assert_eq!(replace_all("aaa", "aa", "b", true), "ba");
         assert_eq!(replace_all("Straße", "STRASSE", "x", false), "Straße");
+    }
+
+    #[test]
+    fn folder_names_are_numbered_and_checked() {
+        let folder = |dir: &str, name: &str| Item { dir: dir.into(), name: name.into(), is_dir: true };
+        let at = |name: &str| folder(r"C:\案子", name);
+        let some = |s: &str| Some(s.to_string());
+        let items = [at("A"), at("B"), at("空的"), at("春日咖啡 (2)"), at("E")];
+        let auto = [some("春日咖啡"), some("春日咖啡"), None, some("春日咖啡"), some("舊案")];
+        let sibling = |_: &str, key: &str| key == name_key("舊案") || items.iter().any(|i| name_key(&i.name) == key);
+        let names = |out: &[Planned]| out.iter().map(|p| p.new_name.clone()).collect::<Vec<_>>();
+        let out = plan_names(&items, &auto, &vec![None; 5], sibling);
+        assert_eq!(names(&out), ["春日咖啡", "春日咖啡 (3)", "空的", "春日咖啡 (2)", "舊案 (2)"]);
+        assert!(out.iter().all(|p| p.problem.is_none()));
+        assert!(out[2].unchanged && out[3].unchanged);
+        // 手動改的照打的；不能用的、和別人同名的標出來
+        let typed = [some("春:日"), some("E"), None, None, None];
+        let out = plan_names(&items, &auto, &typed, sibling);
+        assert_eq!(out[0].problem, Some(Problem::Invalid));
+        assert_eq!((out[1].new_name.as_str(), out[1].problem), ("E", None));
+        assert_eq!(names(&out)[3..], ["春日咖啡", "舊案 (2)"]);
+        let typed = [some("舊案"), None, None, None, None];
+        assert_eq!(plan_names(&items, &auto, &typed, sibling)[0].problem, Some(Problem::Exists));
+        // 不同資料夾的同一個名稱不用編號；只差大小寫也算改名
+        let items = [folder(r"C:\甲", "1"), folder(r"C:\乙", "2"), folder(r"C:\乙", "abc")];
+        let auto = [some("合約"), some("合約"), some("ABC")];
+        let out = plan_names(&items, &auto, &vec![None; 3], |_, key| key == "abc");
+        assert_eq!(names(&out), ["合約", "合約", "ABC"]);
+        assert!(out.iter().all(|p| p.will_rename()));
     }
 
     #[test]
@@ -395,5 +501,24 @@ mod tests {
         // 只改大小寫不繞
         let pairs = vec![(r"C:\d\a.JPG".to_string(), r"C:\d\a.jpg".to_string())];
         assert_eq!(steps(&pairs, |_| unreachable!()).len(), 1);
+    }
+
+    #[test]
+    fn thousands_of_folders_wanting_the_same_name() {
+        // 選很多資料夾時每讀一批就重算一次：同名的編號和「佔住名稱」的連鎖都只能走一遍
+        let n = 3000;
+        let folder = |name: String| Item { dir: r"C:\a".into(), name, is_dir: true };
+        let items: Vec<Item> = (0..n).map(|i| folder(format!("舊{i}"))).collect();
+        let auto = vec![Some("春日".to_string()); n];
+        let typed = vec![None; n];
+        let out = plan_names(&items, &auto, &typed, |_, key| key == "春日 (3)");
+        assert!(out.iter().all(|p| p.will_rename()));
+        assert_eq!([out[0].new_name.as_str(), out[1].new_name.as_str(), out[2].new_name.as_str()], ["春日", "春日 (2)", "春日 (4)"]);
+        assert_eq!(out[n - 1].new_name, format!("春日 ({})", n + 1));
+        // 整批往後編號、最後一個被占住：一個擋一個，全部都改不了
+        let items: Vec<Item> = (0..n).map(|i| folder(i.to_string())).collect();
+        let typed: Vec<Option<String>> = (0..n).map(|i| Some((i + 1).to_string())).collect();
+        let out = plan_names(&items, &vec![None; n], &typed, |_, key| key == n.to_string());
+        assert!(out.iter().all(|p| p.problem == Some(Problem::Exists)));
     }
 }

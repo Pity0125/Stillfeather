@@ -384,10 +384,9 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
         }
         // 滑鼠在置中的快速預覽上：滾輪捲動預覽的內容（試算表也可左右捲動），而不是清單
         if preview::is_open(&a.preview) {
-            let mut pt = POINT::default();
+            let pt = cursor_pos();
             let mut r = RECT::default();
             unsafe {
-                GetCursorPos(&mut pt);
                 GetWindowRect(a.preview.popup, &mut r);
             }
             if pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom {
@@ -400,10 +399,20 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
                 return true;
             }
         }
-        // 滑鼠在右側的預覽窗格上：捲動窗格裡的內容
-        if a.inspector.contains(msg.pt) && unsafe { WindowFromPoint(msg.pt) } == a.inspector.hwnd {
-            a.inspector.wheel(((msg.wParam >> 16) & 0xFFFF) as u16 as i16 as i32, horizontal);
-            return true;
+        // 滑鼠在右側的預覽窗格上：捲動窗格裡的內容（按住 Ctrl 是縮放）
+        if a.inspector.contains(msg.pt) {
+            let under = unsafe { WindowFromPoint(msg.pt) };
+            if under == a.inspector.hwnd {
+                a.inspector.wheel(((msg.wParam >> 16) & 0xFFFF) as u16 as i16 as i32, horizontal);
+                return true;
+            }
+            // 在 Windows 預覽元件上，但滾輪送給了有焦點的清單：轉給元件
+            if msg.hwnd != under && unsafe { IsChild(a.inspector.hwnd, under) } != 0 {
+                unsafe {
+                    PostMessageW(under, msg.message, msg.wParam, msg.lParam);
+                }
+                return true;
+            }
         }
         if horizontal {
             a.reset_hover();

@@ -1,9 +1,17 @@
 //! 唯讀的 ZIP 讀取（Office Open XML 與 OpenDocument 文件都是 ZIP）。只用標準函式庫。
 //!
 //! 讀中央目錄找檔案，支援不壓縮與 DEFLATE；加密或 ZIP64 的檔案回傳錯誤。
+//! 內容可以在記憶體裡，也可以直接從檔案讀（[`Zip::open_file`]：只讀用到的部分，文件多大都可以）。
 //! 每個檔案解壓後的大小有上限（防止壓縮炸彈），任何不合法的輸入都回傳錯誤，不會 panic。
 
 use crate::inflate;
+use std::borrow::Cow;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::Mutex;
+
+/// 從檔案讀時，中央目錄和單一項目壓縮後最多讀這麼多
+const MAX_CHUNK: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -16,8 +24,46 @@ pub struct Entry {
 }
 
 pub struct Zip<'a> {
-    data: &'a [u8],
+    source: Source<'a>,
     entries: Vec<Entry>,
+}
+
+/// ZIP 的內容在哪裡
+enum Source<'a> {
+    Bytes(&'a [u8]),
+    File(Mutex<File>, u64),
+}
+
+impl<'a> Source<'a> {
+    fn len(&self) -> u64 {
+        match self {
+            Source::Bytes(b) => b.len() as u64,
+            Source::File(_, len) => *len,
+        }
+    }
+
+    /// 從 `offset` 起剛好 `len` 位元組；超出範圍（或讀不到）是 None
+    fn read_at(&self, offset: u64, len: usize) -> Option<Cow<'a, [u8]>> {
+        if offset.checked_add(len as u64)? > self.len() {
+            return None;
+        }
+        match self {
+            Source::Bytes(b) => {
+                let start = usize::try_from(offset).ok()?;
+                b.get(start..start + len).map(Cow::Borrowed)
+            }
+            Source::File(file, _) => {
+                if len as u64 > MAX_CHUNK {
+                    return None;
+                }
+                let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+                file.seek(SeekFrom::Start(offset)).ok()?;
+                let mut buf = vec![0; len];
+                file.read_exact(&mut buf).ok()?;
+                Some(Cow::Owned(buf))
+            }
+        }
+    }
 }
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
@@ -36,31 +82,42 @@ pub const OLE_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0x
 
 impl<'a> Zip<'a> {
     pub fn open(data: &'a [u8]) -> Result<Zip<'a>, String> {
-        if data.starts_with(&OLE_SIGNATURE) {
+        Zip::from_source(Source::Bytes(data))
+    }
+
+    /// 直接讀檔案：只讀中央目錄和之後用到的項目
+    pub fn open_file(file: File) -> Result<Zip<'static>, String> {
+        let len = file.metadata().map_err(|e| trf!("無法讀取：{e}", "Couldn't read: {e}"))?.len();
+        Zip::from_source(Source::File(Mutex::new(file), len))
+    }
+
+    fn from_source(source: Source<'a>) -> Result<Zip<'a>, String> {
+        let len = source.len();
+        if source.read_at(0, OLE_SIGNATURE.len()).is_some_and(|h| h[..] == OLE_SIGNATURE) {
             return Err("ole".into());
         }
         // 中央目錄結尾記錄在檔案最後（後面可能有最多 65535 位元組的註解）
-        let min = data.len().saturating_sub(22 + 65535);
-        let mut eocd = None;
-        let mut i = data.len().saturating_sub(22);
-        loop {
-            if u32_at(data, i) == Some(EOCD) {
-                eocd = Some(i);
-                break;
-            }
-            if i == min || i == 0 {
-                break;
-            }
-            i -= 1;
-        }
-        let e = eocd.ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found)."))?;
-        let count = u16_at(data, e + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-        let cd_offset = u32_at(data, e + 16).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
+        let tail_len = len.min(22 + 65535);
+        let tail = source.read_at(len - tail_len, tail_len as usize).ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found)."))?;
+        let e = (0..=tail.len().saturating_sub(22))
+            .rev()
+            .find(|&i| u32_at(&tail, i) == Some(EOCD))
+            .ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found)."))?;
+        let count = u16_at(&tail, e + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
+        let cd_offset = u32_at(&tail, e + 16).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?;
         if count == 0xFFFF || cd_offset == 0xFFFF_FFFF {
             return Err(tr!("不支援 ZIP64 格式的大型檔案。", "Large ZIP64 files aren't supported.").into());
         }
+        // 中央目錄在結尾記錄之前；從它的開頭讀到檔尾
+        let cd_offset = u64::from(cd_offset);
+        let directory = if count == 0 {
+            Cow::Borrowed(&[][..])
+        } else {
+            len.checked_sub(cd_offset).and_then(|n| source.read_at(cd_offset, n as usize)).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?
+        };
+        let data: &[u8] = &directory;
         let mut entries = Vec::with_capacity(count.min(10_000));
-        let mut p = cd_offset;
+        let mut p = 0usize;
         for _ in 0..count.min(100_000) {
             if u32_at(data, p) != Some(CENTRAL) {
                 return Err(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.").into());
@@ -77,7 +134,7 @@ impl<'a> Zip<'a> {
             entries.push(Entry { name: String::from_utf8_lossy(name).replace('\\', "/"), method, flags, compressed, size, offset });
             p += 46 + name_len + extra_len + comment_len;
         }
-        Ok(Zip { data, entries })
+        Ok(Zip { source, entries })
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -96,13 +153,14 @@ impl<'a> Zip<'a> {
 
     /// 讀出檔案內容；解壓後超過 `limit` 位元組回傳錯誤。
     pub fn read(&self, name: &str, limit: usize) -> Result<Vec<u8>, String> {
-        let (e, raw) = self.raw(name)?;
+        let e = self.entry(name)?;
         if e.size > limit {
             return Err(tr!("文件內容過大。", "The document is too large.").into());
         }
+        let raw = self.raw(e, e.compressed)?;
         match e.method {
-            0 => Ok(raw.to_vec()),
-            8 => inflate::inflate_with_hint(raw, limit, e.size),
+            0 => Ok(raw.into_owned()),
+            8 => inflate::inflate_with_hint(&raw, limit, e.size),
             m => Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).")),
         }
     }
@@ -116,30 +174,40 @@ impl<'a> Zip<'a> {
     /// 只讀出前面 `max` 位元組（大型的 XML 只需要開頭）。回傳文字與是否完整；
     /// 從中間切斷時，最後一個不完整的字元會變成替代字元。
     pub fn read_string_prefix(&self, name: &str, max: usize) -> Result<(String, bool), String> {
-        let (e, raw) = self.raw(name)?;
+        let e = self.entry(name)?;
         let (bytes, complete) = match e.method {
-            0 => (raw[..raw.len().min(max)].to_vec(), raw.len() <= max),
-            8 => inflate::inflate_prefix(raw, max, e.size)?,
+            // 沒壓縮的只讀要的那一段
+            0 => (self.raw(e, e.compressed.min(max))?.into_owned(), e.compressed <= max),
+            8 => inflate::inflate_prefix(&self.raw(e, e.compressed)?, max, e.size)?,
             m => return Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).")),
         };
         Ok((to_text(bytes), complete))
     }
 
-    /// 項目與它的原始（壓縮過的）資料
-    fn raw(&self, name: &str) -> Result<(&Entry, &'a [u8]), String> {
+    /// 依名稱找可以讀的項目
+    fn entry(&self, name: &str) -> Result<&Entry, String> {
         let e = self.find(name).ok_or_else(|| trf!("文件裡缺少 {name}。", "{name} is missing from the document."))?;
         if e.flags & 1 != 0 {
             return Err(tr!("文件已加密。", "The document is encrypted.").into());
         }
-        let d = self.data;
-        if u32_at(d, e.offset) != Some(LOCAL) {
-            return Err(tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged.").into());
+        Ok(e)
+    }
+
+    /// 項目原始（壓縮過的）資料的前 `len` 位元組
+    fn raw(&self, e: &Entry, len: usize) -> Result<Cow<'a, [u8]>, String> {
+        let damaged = || -> String { tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged.").into() };
+        let header = self.source.read_at(e.offset as u64, 30).ok_or_else(damaged)?;
+        if u32_at(&header, 0) != Some(LOCAL) {
+            return Err(damaged());
         }
-        let name_len = u16_at(d, e.offset + 26).ok_or(tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged."))? as usize;
-        let extra_len = u16_at(d, e.offset + 28).ok_or(tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged."))? as usize;
-        let start = e.offset + 30 + name_len + extra_len;
-        let raw = d.get(start..start.checked_add(e.compressed).ok_or(tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged."))?).ok_or(tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged."))?;
-        Ok((e, raw))
+        let name_len = u16_at(&header, 26).ok_or_else(damaged)? as u64;
+        let extra_len = u16_at(&header, 28).ok_or_else(damaged)? as u64;
+        let start = e.offset as u64 + 30 + name_len + extra_len;
+        // 整段壓縮資料都要在檔案裡（只讀前面一段時也一樣）
+        if start.checked_add(e.compressed as u64).is_none_or(|end| end > self.source.len()) {
+            return Err(damaged());
+        }
+        self.source.read_at(start, len).ok_or_else(damaged)
     }
 }
 
@@ -173,6 +241,22 @@ mod tests {
         assert!(z.read("missing.txt", 100).is_err());
         assert!(z.read("dir/big.txt", 100).is_err(), "超過上限");
         assert!(z.contains("dir/") || z.entries().iter().any(|e| e.name.starts_with("dir")));
+    }
+
+    #[test]
+    fn reads_the_same_from_a_file() {
+        let data = include_bytes!("../testdata/sample.zip");
+        let path = std::env::temp_dir().join(format!("stillfeather-zip-test-{}.zip", std::process::id()));
+        std::fs::write(&path, data).unwrap();
+        let from_file = Zip::open_file(std::fs::File::open(&path).unwrap()).unwrap();
+        let from_memory = Zip::open(data).unwrap();
+        for e in from_memory.entries().to_vec() {
+            assert_eq!(from_file.read(&e.name, 1 << 20), from_memory.read(&e.name, 1 << 20), "{}", e.name);
+        }
+        assert_eq!(from_file.read_string_prefix("hello.txt", 5).unwrap().0, "hello");
+        std::fs::write(&path, b"not a zip").unwrap();
+        assert!(Zip::open_file(std::fs::File::open(&path).unwrap()).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

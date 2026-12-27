@@ -30,10 +30,6 @@ const NMCSAEI_EDIT: u32 = 0x1;
 /// IShellView::SelectItem 的旗標：SVSI_EDIT 是 0x3（含 SVSI_SELECT），只看多出來的那一位
 const SVSI_EDIT_BIT: u32 = 0x2;
 
-fn same(a: &GUID, b: &GUID) -> bool {
-    a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
-}
-
 #[repr(C)]
 struct Site {
     /// 第一個指標是 IServiceProvider（也是 IUnknown 的身分）
@@ -66,11 +62,11 @@ unsafe fn query(site: *mut Site, riid: *const GUID, out: *mut *mut c_void) -> HR
         return E_POINTER;
     }
     let riid = &*riid;
-    let p: *mut c_void = if same(riid, &IID_IUNKNOWN) || same(riid, &IID_ISERVICE_PROVIDER) {
+    let p: *mut c_void = if *riid == IID_IUNKNOWN || *riid == IID_ISERVICE_PROVIDER {
         &mut (*site).sp as *mut _ as *mut c_void
-    } else if same(riid, &IID_ISHELL_VIEW) || same(riid, &IID_IOLE_WINDOW) {
+    } else if *riid == IID_ISHELL_VIEW || *riid == IID_IOLE_WINDOW {
         &mut (*site).sv as *mut _ as *mut c_void
-    } else if same(riid, &IID_INEWMENUCLIENT) {
+    } else if *riid == IID_INEWMENUCLIENT {
         &mut (*site).nmc as *mut _ as *mut c_void
     } else {
         return E_NOINTERFACE;

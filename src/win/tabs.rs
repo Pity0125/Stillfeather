@@ -391,10 +391,10 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
         d.seen = None;
     }
     let mut x = left;
-    for i in first..first + count {
-        let tab = RECT { left: x, top, right: x + widths[i], bottom };
+    for (i, &width) in widths.iter().enumerate().skip(first).take(count) {
+        let tab = RECT { left: x, top, right: x + width, bottom };
         out.tabs.push((i, tab, close_box(&tab)));
-        x += widths[i];
+        x += width;
     }
     if scrolling {
         let arrows_left = right - plus_w - 2 * arrow_w;

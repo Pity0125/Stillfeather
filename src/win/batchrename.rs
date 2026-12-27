@@ -3,10 +3,11 @@
 //! 規則與檢查在 `feather_core::batchrename`；實際改名與復原見 fileops::rename_all、undo.rs。
 
 use super::app;
-use super::controls::{self, Kind, Surface};
+use super::controls::{self, Kind};
 use super::modal;
-use super::scrollbar::{self, Thin, TIMER_THIN};
+use super::scrollbar::Thin;
 use super::sys::*;
+use super::tabledialog::{self as table, Fonts};
 use super::theme;
 use super::util::*;
 use feather_core::batchrename::{self, Item, NumberAt, Planned, Rule};
@@ -36,27 +37,9 @@ const ID_SUMMARY: u16 = 331;
 const ID_NOTE: u16 = 332;
 
 /// 沒有宣告在 sys.rs 的常數（安裝程式也會引入 sys.rs，這裡另外寫避免重複定義）
-const LVS_NOSORTHEADER: u32 = 0x8000;
 const ES_NUMBER: u32 = 0x2000;
-const CDRF_NEWFONT: LRESULT = 0x2;
 
 const NUMBER_AT: [NumberAt; 3] = [NumberAt::None, NumberAt::Before, NumberAt::After];
-
-struct Fonts {
-    normal: HFONT,
-    bold: HFONT,
-    heading: HFONT,
-}
-
-impl Drop for Fonts {
-    fn drop(&mut self) {
-        unsafe {
-            DeleteObject(self.normal);
-            DeleteObject(self.bold);
-            DeleteObject(self.heading);
-        }
-    }
-}
 
 struct State {
     items: Vec<Item>,
@@ -89,7 +72,7 @@ struct State {
 
 impl State {
     fn k(&self, v: i32) -> i32 {
-        scale(v * self.percent as i32 / 100, app::theme().dpi)
+        table::px(v, self.percent)
     }
 
     fn rule(&self) -> Rule {
@@ -125,12 +108,7 @@ impl State {
         }
         set_window_text(self.summary, &text);
         controls::set_enabled(self.ok, changes > 0);
-        unsafe {
-            SendMessageW(self.list, LVM_SETITEMCOUNT, self.items.len(), LVSICF_NOSCROLL as LPARAM);
-            InvalidateRect(self.list, std::ptr::null(), 0);
-            let dlg = GetParent(self.list);
-            self.thin.reset(dlg, scrollbar::window_range(self.list, false).unwrap_or_default());
-        }
+        table::set_count(self.list, self.items.len(), &mut self.thin);
     }
 }
 
@@ -148,18 +126,10 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     let t = app::theme();
     let work = modal::work_area(owner);
     // 跟著文字大小放大；放不進螢幕的工作區時縮小（最小 100%）
-    let px = |v: i32, pct: u32| scale(v * pct as i32 / 100, t.dpi);
-    let mut percent = t.text_size.max(100);
-    while percent > 100 && (px(BASE_W, percent) > work.width() * 96 / 100 || px(BASE_H, percent) > work.height() * 92 / 100) {
-        percent -= 5;
-    }
-    let fonts = Fonts {
-        normal: theme::ui_font(9, percent, false, t.dpi),
-        bold: theme::ui_font(9, percent, true, t.dpi),
-        heading: theme::ui_font(13, percent, true, t.dpi),
-    };
+    let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
+    let fonts = Fonts::new(percent);
     let heading = trf!("重新命名 {} 個項目", "Rename {} items", items.len());
-    let (cw, ch) = (px(BASE_W, percent), px(BASE_H, percent));
+    let (cw, ch) = (table::px(BASE_W, percent), table::px(BASE_H, percent));
     let dlg = modal::create(owner, CLASS, tr!("重新命名", "Rename"), cw, ch, &work);
     if dlg == 0 {
         return None;
@@ -190,42 +160,42 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
         done: false,
         accepted: false,
     });
-    let k = |v: i32| px(v, percent);
+    let k = |v: i32| table::px(v, percent);
     let x0 = k(MARGIN);
     let right = cw - k(MARGIN);
     let field_x = x0 + k(LABEL_W);
     // 尋找、取代為
     let mut y = k(64);
-    label(dlg, tr!("尋找", "Find"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("尋找", "Find"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
     st.find = edit(dlg, ID_FIND, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("要找的文字（留空：整個名稱換掉）", "Text to find (leave empty to replace the whole name)"));
     y += k(ROW_H) + k(10);
-    label(dlg, tr!("取代為", "Replace with"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("取代為", "Replace with"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
     st.replace = edit(dlg, ID_REPLACE, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("新的文字（留空：刪掉找到的文字）", "New text (leave empty to remove what's found)"));
     y += k(ROW_H) + k(10);
     let toggle_w = k(170);
-    st.case = button(dlg, ID_CASE, Kind::Toggle, tr!("區分大小寫", "Match case"), RECT::new(field_x, y, toggle_w, k(30)), &st.fonts);
-    st.ext = button(dlg, ID_EXT, Kind::Toggle, tr!("連副檔名一起改", "Include extension"), RECT::new(field_x + toggle_w + k(12), y, k(200), k(30)), &st.fonts);
+    st.case = table::button(dlg, ID_CASE, Kind::Toggle, tr!("區分大小寫", "Match case"), RECT::new(field_x, y, toggle_w, k(30)), &st.fonts);
+    st.ext = table::button(dlg, ID_EXT, Kind::Toggle, tr!("連副檔名一起改", "Include extension"), RECT::new(field_x + toggle_w + k(12), y, k(200), k(30)), &st.fonts);
     // 編號
     y += k(30) + k(18);
-    label(dlg, tr!("編號", "Numbers"), RECT::new(x0, y, k(LABEL_W), k(30)), st.fonts.normal, 0);
+    table::label(dlg, tr!("編號", "Numbers"), RECT::new(x0, y, k(LABEL_W), k(30)), st.fonts.normal, 0);
     let seg_labels = [tr!("不加", "None"), tr!("加在前面", "Before"), tr!("加在後面", "After")];
     let seg_w = k(104);
     for (i, text) in seg_labels.iter().enumerate() {
-        st.number[i] = button(dlg, ID_NUM_FIRST + i as u16, Kind::Segment, text, RECT::new(field_x + i as i32 * (seg_w + k(6)), y, seg_w, k(30)), &st.fonts);
+        st.number[i] = table::button(dlg, ID_NUM_FIRST + i as u16, Kind::Segment, text, RECT::new(field_x + i as i32 * (seg_w + k(6)), y, seg_w, k(30)), &st.fonts);
     }
     controls::set_checked(st.number[0], true);
     y += k(30) + k(10);
     let small = k(64);
     let mut x = field_x;
-    label(dlg, tr!("從", "Start at"), RECT::new(x, y, k(58), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("從", "Start at"), RECT::new(x, y, k(58), k(ROW_H)), st.fonts.normal, 0);
     x += k(58);
     st.start = edit(dlg, ID_START, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_NUMBER, "");
     x += small + k(18);
-    label(dlg, tr!("位數", "Digits"), RECT::new(x, y, k(52), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("位數", "Digits"), RECT::new(x, y, k(52), k(ROW_H)), st.fonts.normal, 0);
     x += k(52);
     st.digits = edit(dlg, ID_DIGITS, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_NUMBER, "");
     x += small + k(18);
-    label(dlg, tr!("分隔", "Separator"), RECT::new(x, y, k(70), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("分隔", "Separator"), RECT::new(x, y, k(70), k(ROW_H)), st.fonts.normal, 0);
     x += k(70);
     st.sep = edit(dlg, ID_SEP, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_AUTOHSCROLL, "");
     set_window_text(st.start, "1");
@@ -240,17 +210,16 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     let note_h = k(44);
     let list_rect = RECT::new(x0, y, right - x0, (bar_top - k(14) - note_h - k(8)) - y);
     st.list_rect = list_rect;
-    st.list = create_list(dlg, list_rect, &st);
-    let header = client_rect(send(st.list, LVM_GETHEADER, 0, 0) as HWND).height();
-    st.thin.place(list_rect.right + t.s(10), list_rect.top + header, list_rect.bottom);
-    st.summary = label(dlg, "", RECT::new(x0, list_rect.bottom + k(8), right - x0, note_h), st.fonts.normal, ID_SUMMARY);
+    let columns = [(tr!("原本的名稱", "Current name"), 36), (tr!("新名稱", "New name"), 36), (tr!("說明", "Note"), 28)];
+    st.list = table::list(dlg, ID_LIST, list_rect, &columns, st.fonts.normal, k(4), &mut st.thin);
+    st.summary = table::label(dlg, "", RECT::new(x0, list_rect.bottom + k(8), right - x0, note_h), st.fonts.normal, ID_SUMMARY);
     // 底部：重新命名、取消
     let by = bar_top + (k(68) - k(36)) / 2;
-    let cancel = button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
-    st.ok = button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
+    let cancel = table::button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
+    st.ok = table::button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
     controls::set_primary(st.ok);
     let _ = cancel;
-    label(
+    table::label(
         dlg,
         tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo all of it."),
         RECT::new(x0, by, right - k(96) - k(10) - k(120) - k(12) - x0, k(36)),
@@ -291,181 +260,17 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     }
 }
 
-fn label(parent: HWND, text: &str, r: RECT, font: HFONT, id: u16) -> HWND {
-    let class = wide("Static");
-    let t = wide(text);
-    unsafe {
-        let h = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            t.as_ptr(),
-            WS_CHILD | WS_VISIBLE | SS_NOPREFIX | if id == 0 { 0x0200 /* SS_CENTERIMAGE */ } else { 0 },
-            r.left,
-            r.top,
-            r.width(),
-            r.height(),
-            parent,
-            id as HMENU,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        );
-        SendMessageW(h, WM_SETFONT, font as WPARAM, 1);
-        h
-    }
-}
-
-/// 文字框：`frame` 是外框（自己畫圓角框），文字框在裡面垂直置中
+/// 文字框和它的圓角外框
 fn edit(parent: HWND, id: u16, frame: RECT, st: &mut State, style: u32, cue: &str) -> HWND {
-    let h_edit = theme::line_height(st.fonts.normal) + app::theme().s(2);
-    let r = RECT {
-        left: frame.left + st.k(8),
-        top: frame.top + (frame.height() - h_edit) / 2,
-        right: frame.right - st.k(8),
-        bottom: frame.top + (frame.height() - h_edit) / 2 + h_edit,
-    };
-    let class = wide("Edit");
-    unsafe {
-        let h = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            std::ptr::null(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
-            r.left,
-            r.top,
-            r.width(),
-            r.height(),
-            parent,
-            id as HMENU,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        );
-        SendMessageW(h, WM_SETFONT, st.fonts.normal as WPARAM, 1);
-        SendMessageW(h, EM_LIMITTEXT, 255, 0);
-        if !cue.is_empty() {
-            let w = wide(cue);
-            SendMessageW(h, EM_SETCUEBANNER, 1, w.as_ptr() as LPARAM);
-        }
-        st.frames.push((frame, h));
-        h
-    }
+    let h = table::edit(parent, id, frame, st.k(8), st.fonts.normal, style, cue);
+    st.frames.push((frame, h));
+    h
 }
 
 fn set_enabled_edit(h: HWND, on: bool) {
     unsafe {
         EnableWindow(h, on as BOOL);
         InvalidateRect(GetParent(h), std::ptr::null(), 0);
-    }
-}
-
-fn button(parent: HWND, id: u16, kind: Kind, text: &str, r: RECT, fonts: &Fonts) -> HWND {
-    let h = controls::create(parent, id, kind, text, Surface::Card, true);
-    controls::set_fonts(h, fonts.normal, fonts.bold);
-    move_window(h, r);
-    h
-}
-
-fn create_list(parent: HWND, r: RECT, st: &State) -> HWND {
-    let t = app::theme();
-    let class = wide("SysListView32");
-    let name = wide(tr!("改名前後的對照", "Names before and after"));
-    // Windows 捲軸放在看得到的範圍外面（裁掉），右邊改畫細線
-    let (native, _) = scrollbar::native_size(t.dpi);
-    unsafe {
-        let list = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            name.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-            r.left,
-            r.top,
-            r.width() + native,
-            r.height(),
-            parent,
-            ID_LIST as HMENU,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        );
-        let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
-        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex as usize, ex as LPARAM);
-        SendMessageW(list, WM_SETFONT, st.fonts.normal as WPARAM, 1);
-        (comctl().set_window_subclass)(list, list_proc, 0, 0);
-        SetWindowPos(list, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        scrollbar::clip(list, Some((r.width(), r.height())));
-        let inner = r.width() - st.k(4);
-        let widths = [inner * 36 / 100, inner * 36 / 100, inner - 2 * (inner * 36 / 100)];
-        let titles = [tr!("原本的名稱", "Current name"), tr!("新名稱", "New name"), tr!("說明", "Note")];
-        for (i, (title, w)) in titles.iter().zip(widths).enumerate() {
-            let mut text = wide(title);
-            let col = LVCOLUMNW {
-                mask: LVCF_FMT | LVCF_WIDTH | LVCF_TEXT | LVCF_SUBITEM,
-                fmt: LVCFMT_LEFT,
-                cx: w,
-                pszText: text.as_mut_ptr(),
-                cchTextMax: 0,
-                iSubItem: i as i32,
-                iImage: 0,
-                iOrder: 0,
-                cxMin: 0,
-                cxDefault: 0,
-                cxIdeal: 0,
-            };
-            SendMessageW(list, LVM_INSERTCOLUMNW, i, &col as *const LVCOLUMNW as LPARAM);
-        }
-        let p = &t.pal;
-        theme::apply_explorer_theme(list, p.dark);
-        theme::apply_header_theme(SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND, p.dark);
-        SendMessageW(list, LVM_SETBKCOLOR, 0, p.background as LPARAM);
-        SendMessageW(list, LVM_SETTEXTBKCOLOR, 0, 0xFFFF_FFFFu32 as LPARAM); // CLR_NONE
-        SendMessageW(list, LVM_SETTEXTCOLOR, 0, p.ink as LPARAM);
-        list
-    }
-}
-
-/// 對照表：用戶區固定空出 Windows 捲軸的寬度，捲動和滑鼠靠近右緣時讓對話方塊畫細線
-unsafe extern "system" fn list_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
-    let dlg = GetParent(hwnd);
-    match msg {
-        WM_NCCALCSIZE => {
-            let window = *(lparam as *const RECT);
-            let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
-            scrollbar::reserve_right(lparam, window, scrollbar::native_size(app::theme().dpi).0);
-            return result;
-        }
-        WM_MOUSEMOVE => {
-            if let Some(st) = state(dlg) {
-                let mut pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
-                ClientToScreen(hwnd, &mut pt);
-                ScreenToClient(dlg, &mut pt);
-                st.thin.hover(dlg, Some((pt.x, pt.y)));
-                track_mouse_leave(hwnd);
-            }
-        }
-        WM_MOUSELEAVE => {
-            if let Some(st) = state(dlg) {
-                st.thin.hover(dlg, None);
-            }
-        }
-        _ => {}
-    }
-    let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
-    // 不管怎麼捲的（滾輪、鍵盤），重畫時看位置變了沒
-    if msg == WM_PAINT {
-        if let Some(st) = state(dlg) {
-            st.thin.scrolled(dlg, scrollbar::window_range(hwnd, false).unwrap_or_default());
-        }
-    }
-    result
-}
-
-/// 細線拖到的位置：清單的捲動單位是列
-fn scroll_list(list: HWND, to: i32) {
-    let Some(range) = scrollbar::window_range(list, false) else { return };
-    let mut row = RECT { left: LVIR_BOUNDS, ..RECT::default() };
-    send(list, LVM_GETITEMRECT, 0, &mut row as *mut RECT as LPARAM);
-    let dy = (i64::from(to) - i64::from(range.pos)) * i64::from(row.height().max(1));
-    send(list, LVM_SCROLL, 0, dy.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as isize);
-    unsafe {
-        UpdateWindow(list);
     }
 }
 
@@ -504,7 +309,7 @@ unsafe fn on_notify(st: &mut State, lparam: LPARAM) -> Option<LRESULT> {
                         Some(x) if x.unchanged => p.muted,
                         _ => p.ink,
                     };
-                    Some(CDRF_NEWFONT)
+                    Some(table::CDRF_NEWFONT)
                 }
                 _ => Some(0),
             }
@@ -515,49 +320,16 @@ unsafe fn on_notify(st: &mut State, lparam: LPARAM) -> Option<LRESULT> {
 
 unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let Some(st) = state(hwnd) else { return DefWindowProcW(hwnd, msg, wparam, lparam) };
-    let t = app::theme();
+    if let Some(r) = table::thin_message(hwnd, msg, wparam, lparam, &mut st.thin, st.list) {
+        return r;
+    }
     match msg {
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
-            let mut ps: PAINTSTRUCT = std::mem::zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            let rect = client_rect(hwnd);
-            {
-                let buf = theme::Buffered::new(hdc, rect);
-                theme::fill(buf.hdc, &rect, t.pal.surface);
-                let head = RECT { left: st.k(MARGIN), top: st.k(16), right: rect.right - st.k(MARGIN), bottom: st.k(54) };
-                theme::draw_text(buf.hdc, &st.heading, &head, st.fonts.heading, t.pal.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                let focus = GetFocus();
-                for (frame, edit) in &st.frames {
-                    let border = if focus == *edit {
-                        t.pal.accent
-                    } else if IsWindowEnabled(*edit) == 0 {
-                        theme::blend(t.pal.line, t.pal.surface, 0.5)
-                    } else {
-                        t.pal.line
-                    };
-                    theme::round_rect(buf.hdc, frame, st.k(8), Some(t.pal.surface), Some(border));
-                }
-                // 對照表的外框與右邊的細線
-                let lr = st.list_rect;
-                let frame = RECT { left: lr.left - 1, top: lr.top - 1, right: lr.right + 1, bottom: lr.bottom + 1 };
-                theme::fill(buf.hdc, &frame, t.pal.line);
-                st.thin.paint(hwnd, buf.hdc, t.pal.muted, t.pal.surface);
-                let bar_top = rect.bottom - st.k(68);
-                let line = RECT { left: 0, top: bar_top, right: rect.right, bottom: bar_top + 1 };
-                theme::fill(buf.hdc, &line, t.pal.line);
-            }
-            EndPaint(hwnd, &ps);
+            table::paint(hwnd, &st.heading, &st.fonts, st.percent, &st.frames, st.list_rect, &st.thin);
             return 0;
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
-            let hdc = wparam as HDC;
-            let id = GetWindowLongPtrW(lparam as HWND, -12 /* GWLP_ID */) as u16;
-            let disabled = IsWindowEnabled(lparam as HWND) == 0;
-            SetTextColor(hdc, if id == ID_NOTE || disabled { t.pal.muted } else { t.pal.ink });
-            SetBkColor(hdc, t.pal.surface);
-            return t.brushes.surface;
-        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => return table::ctl_color(wparam, lparam, ID_NOTE),
         WM_NOTIFY => {
             if let Some(r) = on_notify(st, lparam) {
                 return r;
@@ -601,47 +373,6 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             st.done = true;
             return 0;
         }
-        // 對照表右邊的細線捲軸：靠近變粗、可以拖、按在上下空白翻頁
-        WM_MOUSEMOVE => {
-            let (x, y) = (get_x_lparam(lparam), get_y_lparam(lparam));
-            if let Some(to) = st.thin.drag(y) {
-                scroll_list(st.list, to);
-            } else {
-                st.thin.hover(hwnd, Some((x, y)));
-                track_mouse_leave(hwnd);
-            }
-            return 0;
-        }
-        WM_MOUSELEAVE => {
-            st.thin.hover(hwnd, None);
-            return 0;
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            match st.thin.press(hwnd, get_x_lparam(lparam), get_y_lparam(lparam)) {
-                Some(Some(to)) => scroll_list(st.list, to),
-                Some(None) => {
-                    SetCapture(hwnd);
-                }
-                None => {}
-            }
-            return 0;
-        }
-        WM_LBUTTONUP => {
-            if st.thin.dragging() {
-                ReleaseCapture();
-                st.thin.release(hwnd);
-            }
-            return 0;
-        }
-        WM_CAPTURECHANGED => {
-            st.thin.release(hwnd);
-            return 0;
-        }
-        WM_TIMER if wparam == TIMER_THIN => {
-            st.thin.timer(hwnd);
-            return 0;
-        }
-        WM_SETTINGCHANGE => st.thin.settings_changed(hwnd),
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)

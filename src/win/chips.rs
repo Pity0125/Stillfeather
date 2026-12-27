@@ -18,16 +18,17 @@ pub const CHIPS_CLASS: &str = "FeatherFiles.Chips";
 pub const WM_APP_CHIP: u32 = WM_APP + 11;
 
 pub const ACTION_FILTER: usize = 0;
-/// 開啟「日期」或「大小」選單（value 是 [`Which`]）
+/// 開啟「日期」「大小」或「狀態」選單（value 是 [`Which`]）
 pub const ACTION_MENU: usize = 3;
-/// 按了「日期」或「大小」按鈕上的 ×
+/// 按了下拉按鈕上的 ×
 pub const ACTION_CLEAR: usize = 4;
 
-/// 下拉按鈕：日期或大小
+/// 下拉按鈕：日期、大小或狀態
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Which {
     Date = 0,
     Size = 1,
+    Status = 2,
 }
 
 impl Which {
@@ -35,6 +36,7 @@ impl Which {
         match i {
             0 => Some(Which::Date),
             1 => Some(Which::Size),
+            2 => Some(Which::Status),
             _ => None,
         }
     }
@@ -43,6 +45,7 @@ impl Which {
         match self {
             Which::Date => tr!("日期", "Date"),
             Which::Size => tr!("大小", "Size"),
+            Which::Status => tr!("狀態", "Status"),
         }
     }
 }
@@ -50,8 +53,21 @@ impl Which {
 pub struct Model {
     pub counts: [usize; category::COUNT],
     pub filter: Category,
-    /// 「日期」「大小」按鈕目前的條件（「本週」「> 1 GB」）；None 是不限
-    pub conditions: [Option<String>; 2],
+    /// 「日期」「大小」「狀態」按鈕目前的條件（「本週」「> 1 GB」「逾期」）；None 是不限
+    pub conditions: [Option<String>; 3],
+    /// 清單裡有設了狀態的項目，或正在用狀態篩選：顯示「狀態」按鈕
+    pub status: bool,
+}
+
+impl Model {
+    /// 要顯示的下拉按鈕
+    fn drops(&self) -> &'static [Which] {
+        if self.status {
+            &[Which::Date, Which::Size, Which::Status]
+        } else {
+            &[Which::Date, Which::Size]
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -70,9 +86,9 @@ struct Data {
     /// 各類型篩選籤的「作用中」與懸停程度
     active: [Tween; category::COUNT],
     hover: [Tween; category::COUNT],
-    /// 「日期」「大小」按鈕：有條件（實心）、懸停
-    drop_active: [Tween; 2],
-    drop_hover: [Tween; 2],
+    /// 「日期」「大小」「狀態」按鈕：有條件（實心）、懸停
+    drop_active: [Tween; 3],
+    drop_hover: [Tween; 3],
     /// 哪個按鈕的選單正開著（按鈕維持按下的樣子）
     menu_open: Option<Which>,
 }
@@ -94,8 +110,8 @@ pub fn create(parent: HWND) -> HWND {
         ready: false,
         active: [Tween::new(0.0); category::COUNT],
         hover: [Tween::new(0.0); category::COUNT],
-        drop_active: [Tween::new(0.0); 2],
-        drop_hover: [Tween::new(0.0); 2],
+        drop_active: [Tween::new(0.0); 3],
+        drop_hover: [Tween::new(0.0); 3],
         menu_open: None,
     });
     let class = wide(CHIPS_CLASS);
@@ -165,7 +181,7 @@ pub fn natural_width(hwnd: HWND, model: &Model) -> i32 {
     unsafe {
         let hdc = GetDC(hwnd);
         let chips: i32 = chip_widths(model, hdc).iter().map(|(_, w)| w + t.s(8)).sum();
-        let drops: i32 = [Which::Date, Which::Size].iter().map(|w| drop_width(model, *w, hdc) + t.s(8)).sum();
+        let drops: i32 = model.drops().iter().map(|w| drop_width(model, *w, hdc) + t.s(8)).sum();
         ReleaseDC(hwnd, hdc);
         chips + drops
     }
@@ -177,18 +193,32 @@ fn layout(hwnd: HWND, model: &Model, hdc: HDC) -> Layout {
     // 文字大小放大時籤也跟著加高
     let h = t.s(32).max(t.fonts.body_height + t.s(10)).min(r.height());
     let y = (r.height() - h) / 2;
-    // 類型篩選籤，放不下的省略；後面一定留「日期」「大小」的位置
+    // 類型篩選籤，放不下的省略；後面一定留下拉按鈕的位置
     let limit = r.right;
-    let drop_ws: Vec<(Which, i32)> = [Which::Date, Which::Size].into_iter().map(|w| (w, drop_width(model, w, hdc))).collect();
+    let drop_ws: Vec<(Which, i32)> = model.drops().iter().map(|&w| (w, drop_width(model, w, hdc))).collect();
     let drops_total: i32 = drop_ws.iter().map(|(_, w)| w + t.s(8)).sum();
     let mut filters = Vec::new();
     let mut x = 0;
-    for (c, w) in chip_widths(model, hdc) {
-        if x + w + t.s(8) + drops_total > limit + t.s(8) {
+    let widths = chip_widths(model, hdc);
+    let too_wide = |x: i32, w: i32| x + w + t.s(8) + drops_total > limit + t.s(8);
+    for &(c, w) in &widths {
+        if too_wide(x, w) {
             break;
         }
         filters.push((c, RECT { left: x, top: y, right: x + w, bottom: y + h }));
         x += w + t.s(8);
+    }
+    // 多了「狀態」籤才放不下的：正在用的類型籤不能跟著不見，改收它前面的
+    if model.status && !filters.iter().any(|(c, _)| *c == model.filter) {
+        if let Some(&(c, w)) = widths.iter().find(|(c, _)| *c == model.filter) {
+            while filters.len() > 1 && too_wide(x, w) {
+                if let Some((_, gone)) = filters.pop() {
+                    x = gone.left;
+                }
+            }
+            filters.push((c, RECT { left: x, top: y, right: x + w, bottom: y + h }));
+            x += w + t.s(8);
+        }
     }
     let mut drops = Vec::new();
     for (which, w) in drop_ws {
@@ -375,7 +405,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
             theme::draw_text(dc, &num, &RECT { left: x, right: r.right, ..*r }, t.fonts.body_small_bold, count_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
 
-        // 「日期」「大小」：沒有條件時是淡框的「日期 ⌄」；有條件時實心顯示條件與 ×
+        // 下拉按鈕：沒有條件時是淡框的「日期 ⌄」；有條件時實心顯示條件與 ×
         for (which, r, clear) in &l.drops {
             let i = *which as usize;
             let on = model.conditions[i].is_some();

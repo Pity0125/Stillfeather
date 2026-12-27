@@ -175,15 +175,6 @@ fn redraw(list: HWND, r: Option<RECT>) {
     }
 }
 
-fn cursor_in(hwnd: HWND) -> POINT {
-    let mut pt = POINT::default();
-    unsafe {
-        GetCursorPos(&mut pt);
-        ScreenToClient(hwnd, &mut pt);
-    }
-    pt
-}
-
 /// 方框視窗：蓋滿清單放列的地方，方框以外畫成透明色。填色視窗（外框寬度 0）整個再半透明，外框視窗不透明。
 /// 視窗的 GWLP_USERDATA 是顏色，外框寬度放在高 32 位元；方框在 `BOX`。不接收滑鼠、不會被啟用。
 /// 只畫需要重畫的地方（`ps.rcPaint`，畫到外面的會被裁掉）：拖曳時每次只有方框邊緣那幾條。

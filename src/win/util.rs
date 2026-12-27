@@ -258,6 +258,15 @@ pub fn cursor_pos() -> POINT {
     p
 }
 
+/// 滑鼠在 `hwnd` 用戶區的位置
+pub fn cursor_in(hwnd: HWND) -> POINT {
+    let mut p = cursor_pos();
+    unsafe {
+        ScreenToClient(hwnd, &mut p);
+    }
+    p
+}
+
 pub fn invalidate(hwnd: HWND) {
     unsafe {
         InvalidateRect(hwnd, std::ptr::null(), 0);

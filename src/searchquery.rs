@@ -71,7 +71,7 @@ impl Ymd {
     }
 
     /// 自 1970-01-01 起的天數（Howard Hinnant 的 days_from_civil）
-    fn days(self) -> i64 {
+    pub(crate) fn days(self) -> i64 {
         let y = self.y as i64 - if self.m <= 2 { 1 } else { 0 };
         let era = y.div_euclid(400);
         let yoe = y - era * 400;

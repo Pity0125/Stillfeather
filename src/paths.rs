@@ -264,6 +264,31 @@ pub fn same_path(a: &str, b: &str) -> bool {
     eq_ignore_case(trim_end_sep(&normalize_separators(a)), trim_end_sep(&normalize_separators(b)))
 }
 
+/// 一批改名（`names`：原路徑的 [`path_key`] → 新名稱）之後 `path` 在哪裡：它自己和上層裡改了名的那幾層
+/// 換掉。每一層都照原本的路徑比對，名稱互換、上下層一起改都對。沒有受影響時是 None
+pub fn after_renames(path: &str, names: &std::collections::HashMap<String, String>) -> Option<String> {
+    let whole = path_key(path);
+    // 自己和上層都沒改名（大多數是這樣）就不用拆開路徑。一層一層查表：改幾千個、又要比對幾萬條路徑時也不會慢
+    if !whole.match_indices('\\').map(|(i, _)| &whole[..i]).chain([whole.as_str()]).any(|p| names.contains_key(p)) {
+        return None;
+    }
+    let mut current = trim_end_sep(path).to_string();
+    // 從最裡層往外
+    let mut tail = Vec::new();
+    let mut changed = false;
+    while let Some(up) = parent(&current) {
+        tail.push(match names.get(&path_key(&current)) {
+            Some(new) => {
+                changed = true;
+                new.clone()
+            }
+            None => file_name(&current).to_string(),
+        });
+        current = up;
+    }
+    changed.then(|| tail.iter().rev().fold(current, |dir, name| join(&dir, name)))
+}
+
 /// 查表用的鍵：兩個路徑 [`same_path`] 時鍵相同。要在很多項目裡找路徑時先做成集合或對照表，
 /// 一項一項比對的話項目多時畫面會卡住
 pub fn path_key(p: &str) -> String {
@@ -673,6 +698,26 @@ pub fn segments(path: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paths_follow_renames() {
+        use super::{after_renames, path_key};
+        let names = |pairs: &[(&str, &str)]| pairs.iter().map(|(from, to)| (path_key(from), to.to_string())).collect::<std::collections::HashMap<_, _>>();
+        let one = names(&[(r"C:\案子\舊名", "新名")]);
+        assert_eq!(after_renames(r"C:\案子\舊名", &one), Some(r"C:\案子\新名".into()));
+        assert_eq!(after_renames(r"c:\案子\舊名\子資料夾", &one), Some(r"c:\案子\新名\子資料夾".into()));
+        // 只是開頭一樣的不算
+        assert_eq!(after_renames(r"C:\案子\舊名 2", &one), None);
+        assert_eq!(after_renames(r"C:\案子\舊名 2\子資料夾", &one), None);
+        assert_eq!(after_renames("C:\\案子\\舊名\\子\\", &one), Some(r"C:\案子\新名\子".into()));
+        assert_eq!(after_renames(r"C:\案子", &one), None);
+        // 互換名稱、上下層一起改
+        let swap = names(&[(r"D:\A", "B"), (r"D:\B", "A"), (r"D:\A\x", "y")]);
+        assert_eq!(after_renames(r"D:\A\x\檔案", &swap), Some(r"D:\B\y\檔案".into()));
+        assert_eq!(after_renames(r"D:\B", &swap), Some(r"D:\A".into()));
+        let share = names(&[(r"\\nas\共用\a", "b")]);
+        assert_eq!(after_renames(r"\\nas\共用\a\1", &share), Some(r"\\nas\共用\b\1".into()));
+    }
+
     #[test]
     fn command_line_paths() {
         use super::clean_arg;

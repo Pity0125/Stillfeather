@@ -6,7 +6,7 @@
 
 use crate::paths;
 use crate::plan::Stamp;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// 最多記住幾個可以復原的操作
 pub const MAX_UNDO: usize = 30;
@@ -130,6 +130,21 @@ impl History {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+}
+
+/// 批次重新命名的復原：挑出能改回原本名稱的。`items` 是（原本的位置, 改名後的位置），`exists` 看磁碟上有沒有。
+/// 要在改名後的位置、原本的名稱也得空著；被這批裡另一個也會改回去的項目佔著的（兩個名稱互換、接龍）也算空著，
+/// 改回去時會經過暫時的名稱。只改大小寫的是同一個項目
+pub fn restorable(mut items: Vec<(String, String)>, exists: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    items.retain(|(_, to)| exists(to));
+    loop {
+        let leaving: HashSet<String> = items.iter().map(|(_, to)| paths::path_key(to)).collect();
+        let before = items.len();
+        items.retain(|(from, to)| paths::eq_ignore_case(from, to) || leaving.contains(&paths::path_key(from)) || !exists(from));
+        if items.len() == before {
+            return items;
+        }
     }
 }
 
@@ -273,6 +288,25 @@ pub fn pick_restore(candidates: &[RecycleInfo], original: &str, since: u64, unti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapped_names_can_be_undone() {
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let disk = |names: &'static [&'static str]| move |p: &str| names.iter().any(|n| paths::eq_ignore_case(n, p));
+        // 互換、接龍：原本的名稱被這批裡的另一個佔著
+        let swap = pairs(&[("C:\\a\\甲", "C:\\a\\乙"), ("C:\\a\\乙", "C:\\a\\甲")]);
+        assert_eq!(restorable(swap.clone(), disk(&["C:\\a\\甲", "C:\\a\\乙"])), swap);
+        let chain = pairs(&[("C:\\a\\1", "C:\\a\\2"), ("C:\\a\\2", "C:\\a\\3")]);
+        assert_eq!(restorable(chain.clone(), disk(&["C:\\a\\2", "C:\\a\\3"])), chain);
+        // 只改大小寫
+        let case = pairs(&[("C:\\a\\abc", "C:\\a\\ABC")]);
+        assert_eq!(restorable(case.clone(), disk(&["C:\\a\\ABC"])), case);
+        // 接龍的後面那個改不回去（原本的名稱被別的項目用掉了），前面那個也跟著改不回去
+        let blocked = pairs(&[("C:\\a\\1", "C:\\a\\2"), ("C:\\a\\2", "C:\\a\\3"), ("C:\\a\\x", "C:\\a\\y")]);
+        assert_eq!(restorable(blocked, disk(&["C:\\a\\1", "C:\\a\\2", "C:\\a\\3", "C:\\a\\y"])), pairs(&[("C:\\a\\x", "C:\\a\\y")]));
+        // 改名後的項目不見了
+        assert!(restorable(pairs(&[("C:\\a\\1", "C:\\a\\2")]), disk(&[])).is_empty());
+    }
 
     fn info_v2(path: &str, deleted: u64, size: u64) -> Vec<u8> {
         let mut b = Vec::new();

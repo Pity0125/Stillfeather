@@ -15,6 +15,39 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.7",
+        items: &[
+            (
+                "右鍵「狀態」標進行中、等待中、未開始或完成，可以設到期日；清單能依它排序、只看未完成或逾期的。",
+                "Right-click › Status marks items In progress, Waiting, Not started or Done, with due dates; sort by them or show only what's open or overdue.",
+            ),
+            (
+                "右鍵「用裡面的檔名命名」：依裡面檔案的名稱幫資料夾改名；選多個先看對照表，按一次 Ctrl+Z 全部改回。",
+                "Right-click › Name from files inside names folders after their files; with several you check a table first, and one Ctrl+Z undoes it.",
+            ),
+            (
+                "「移到新資料夾」會依要搬的檔名先把名稱填好。",
+                "Move to new folder now fills in a name taken from the files you're moving.",
+            ),
+            (
+                "改了資料夾名稱，側欄的釘選和記住的檢視方式跟著換。",
+                "Renaming a folder keeps its sidebar pins and remembered view.",
+            ),
+            (
+                "預覽窗格改用 Windows 內建的預覽元件：PDF、Word、Excel、PowerPoint 照原本版面顯示；Ctrl＋滾輪可以縮放。",
+                "The preview pane uses Windows' own previewers, so PDF, Word, Excel and PowerPoint files keep their layout, and Ctrl+wheel zooms.",
+            ),
+            (
+                "中鍵點資料夾直接在新分頁開啟並切過去；按住 Shift 才在背景開。",
+                "Middle-click a folder to open it in a new tab and switch to it; hold Shift to open it in the background.",
+            ),
+            (
+                "圖示上顯示和檔案總管一樣的標記（OneDrive 等），加密的檔案畫鎖頭。",
+                "Icons show the same overlays as File Explorer (OneDrive and others), and encrypted files get a lock.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.6.1",
         items: &[
             (

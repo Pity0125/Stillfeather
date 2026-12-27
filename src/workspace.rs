@@ -207,7 +207,7 @@ impl Workspace {
         id
     }
 
-    /// 在背景開分頁（中鍵點資料夾）：插在第 `at` 個位置，原本選取的分頁維持選取、作用中的欄位不變
+    /// 在背景開分頁（Shift＋中鍵點資料夾）：插在第 `at` 個位置，原本選取的分頁維持選取、作用中的欄位不變
     pub fn insert_tab_background(&mut self, side: Side, at: usize) -> TabId {
         let id = self.alloc();
         let g = &mut self.groups[side.index()];

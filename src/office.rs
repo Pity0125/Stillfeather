@@ -118,15 +118,23 @@ pub enum Office {
 
 /// 讀出文件內容。
 pub fn extract(format: Format, data: &[u8]) -> Result<Office, String> {
-    let zip = match Zip::open(data) {
-        Ok(z) => z,
-        Err(e) if e == "ole" => return Err(tr!("這個檔案有密碼保護，或是舊版 Office 格式，沒有內容預覽。按 Enter 開啟。", "This file is password-protected or uses an old Office format, so there's no content preview. Press Enter to open it.").into()),
-        Err(_) => return Err(tr!("檔案不是有效的 Office 文件，或已經損壞。", "This isn't a valid Office document, or it's damaged.").into()),
-    };
+    read(format, &opened(Zip::open(data))?)
+}
+
+/// 開啟 Office 文件的 ZIP；打不開時回傳給使用者看的說明
+pub fn opened<'a>(zip: Result<Zip<'a>, String>) -> Result<Zip<'a>, String> {
+    zip.map_err(|e| match e.as_str() {
+        "ole" => tr!("這個檔案有密碼保護，或是舊版 Office 格式，沒有內容預覽。按 Enter 開啟。", "This file is password-protected or uses an old Office format, so there's no content preview. Press Enter to open it.").into(),
+        _ => tr!("檔案不是有效的 Office 文件，或已經損壞。", "This isn't a valid Office document, or it's damaged.").into(),
+    })
+}
+
+/// 讀出開好的文件內容
+pub fn read(format: Format, zip: &Zip) -> Result<Office, String> {
     let result = match format {
-        Format::Word => word(&zip).map(Office::Document),
-        Format::PowerPoint => powerpoint(&zip).map(Office::Document),
-        Format::Excel => excel(&zip).map(Office::Workbook),
+        Format::Word => word(zip).map(Office::Document),
+        Format::PowerPoint => powerpoint(zip).map(Office::Document),
+        Format::Excel => excel(zip).map(Office::Workbook),
         Format::OdText | Format::OdPresentation => {
             let (xml, complete) = zip.read_string_prefix("content.xml", MAX_BODY_PREFIX)?;
             let mut doc = if format == Format::OdText { odf_text(&xml) } else { odf_presentation(&xml) };
@@ -148,11 +156,11 @@ pub fn extract(format: Format, data: &[u8]) -> Result<Office, String> {
 
 /// 文件裡有沒有存縮圖（PowerPoint 預設會存第 1 張投影片；OpenDocument 一律有）。
 /// 有的話 Windows 的 Office 縮圖處理程式才可能產生影像。
-pub fn has_thumbnail(data: &[u8]) -> bool {
-    Zip::open(data).is_ok_and(|z| z.entries().iter().any(|e| {
+pub fn has_thumbnail(zip: &Zip) -> bool {
+    zip.entries().iter().any(|e| {
         let n = e.name.to_ascii_lowercase();
         n.starts_with("docprops/thumbnail.") || n.starts_with("thumbnails/thumbnail.")
-    }))
+    })
 }
 
 impl Office {
@@ -885,6 +893,121 @@ fn cell_ref(r: &str) -> Option<(usize, usize)> {
     Some((col, row))
 }
 
+/// CSV、TSV 這類分隔文字排成表格（預覽用）。`tab` 為 true 時用 Tab 分隔，否則看第一行哪個多：逗號、分號或 Tab。
+/// 引號裡的分隔字元和換行照 RFC 4180 處理；`cut` 是文字只讀了檔案開頭。
+pub fn delimited(text: &str, tab: bool, cut: bool) -> Workbook {
+    let separator = if tab { '\t' } else { separator_of(text) };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let (mut row, mut cell): (Vec<String>, String) = (Vec::new(), String::new());
+    let (mut total, mut widest, mut in_row, mut chars) = (0usize, 0usize, 0usize, 0usize);
+    let (mut quoted, mut more_cols, mut ended) = (false, false, true);
+    let mut it = text.chars().peekable();
+    loop {
+        let c = it.next();
+        // 目前這格要不要收（超過欄數、列數上限的只算數量）
+        let keep = in_row < MAX_COLS && total < MAX_SHEET_ROWS;
+        match c {
+            Some('"') if quoted => {
+                if it.peek() == Some(&'"') {
+                    it.next();
+                    if keep && chars < MAX_CELL_CHARS {
+                        cell.push('"');
+                        chars += 1;
+                    }
+                } else {
+                    quoted = false;
+                }
+            }
+            Some('"') if cell.is_empty() && chars == 0 => {
+                quoted = true;
+                ended = false;
+            }
+            Some(c) if c == separator && !quoted => {
+                if keep {
+                    row.push(std::mem::take(&mut cell));
+                }
+                cell.clear();
+                chars = 0;
+                in_row += 1;
+                ended = false;
+            }
+            Some('\r') if !quoted => {}
+            None | Some('\n') if !quoted => {
+                if !ended {
+                    if keep {
+                        row.push(std::mem::take(&mut cell));
+                    }
+                    in_row += 1;
+                    widest = widest.max(in_row);
+                    more_cols |= in_row > MAX_COLS;
+                    if total < MAX_SHEET_ROWS {
+                        rows.push(std::mem::take(&mut row));
+                    }
+                    total += 1;
+                } else if c.is_some() && total < MAX_SHEET_ROWS {
+                    rows.push(Vec::new());
+                    total += 1;
+                } else if c.is_some() {
+                    total += 1;
+                }
+                row.clear();
+                cell.clear();
+                chars = 0;
+                in_row = 0;
+                ended = true;
+                if c.is_none() {
+                    break;
+                }
+            }
+            None => {
+                // 引號沒收好：照已經讀到的內容收尾
+                if keep {
+                    row.push(std::mem::take(&mut cell));
+                }
+                widest = widest.max(in_row + 1);
+                if total < MAX_SHEET_ROWS {
+                    rows.push(std::mem::take(&mut row));
+                }
+                total += 1;
+                break;
+            }
+            Some(c) => {
+                ended = false;
+                if keep && chars < MAX_CELL_CHARS {
+                    cell.push(if c == '\n' || c == '\r' { ' ' } else { c });
+                    chars += 1;
+                }
+            }
+        }
+    }
+    let more_rows = total > MAX_SHEET_ROWS || cut;
+    let table = finish_rows(rows, more_rows, more_cols);
+    Workbook { sheets: Vec::new(), shown: 0, table, used_rows: total, used_cols: widest, rows_at_least: cut }
+}
+
+/// 第一行（引號外）最常出現的分隔字元；都沒有就用逗號
+fn separator_of(text: &str) -> char {
+    let mut counts = [0usize; 3];
+    let mut quoted = false;
+    for c in text.chars().take(64 * 1024) {
+        match c {
+            '"' => quoted = !quoted,
+            '\n' if !quoted => break,
+            ',' if !quoted => counts[0] += 1,
+            ';' if !quoted => counts[1] += 1,
+            '\t' if !quoted => counts[2] += 1,
+            _ => {}
+        }
+    }
+    let mut best = 0;
+    for i in 1..counts.len() {
+        if counts[i] > counts[best] {
+            best = i;
+        }
+    }
+    [',', ';', '\t'][best]
+}
+
 /// 欄名：0 → A、26 → AA
 pub fn column_name(mut col: usize) -> String {
     let mut s = Vec::new();
@@ -1512,6 +1635,45 @@ fn odf_sheet(xml: &str) -> Workbook {
 }
 
 #[cfg(test)]
+mod delimited_tests {
+    use super::*;
+
+    #[test]
+    fn csv_with_quotes_and_newlines() {
+        let w = delimited("\u{4ea4}\u{6613},\"a,b\",\"say \"\"hi\"\"\"\r\n1,\"two\nlines\",3\r\n", false, false);
+        assert_eq!(w.table.rows, vec![vec!["\u{4ea4}\u{6613}", "a,b", "say \"hi\""], vec!["1", "two lines", "3"]]);
+        assert_eq!((w.used_rows, w.used_cols, w.table.cols, w.table.more_rows), (2, 3, 3, false));
+    }
+
+    #[test]
+    fn detects_semicolons_and_tabs() {
+        assert_eq!(delimited("a;b;c\n1;2,5;3", false, false).table.rows[1], vec!["1", "2,5", "3"]);
+        assert_eq!(delimited("a\tb\n1\t2", false, false).table.cols, 2);
+        assert_eq!(delimited("a,b\tc\n", true, false).table.rows[0], vec!["a,b", "c"]);
+    }
+
+    #[test]
+    fn counts_rows_and_columns_beyond_the_limits() {
+        let line = (0..MAX_COLS + 3).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let text = format!("{line}\n").repeat(MAX_SHEET_ROWS + 7);
+        let w = delimited(&text, false, false);
+        assert_eq!((w.used_rows, w.used_cols), (MAX_SHEET_ROWS + 7, MAX_COLS + 3));
+        assert_eq!((w.table.rows.len(), w.table.cols), (MAX_SHEET_ROWS, MAX_COLS));
+        assert!(w.table.more_rows && w.table.more_cols && !w.rows_at_least);
+        assert!(delimited("a\n", false, true).rows_at_least);
+    }
+
+    #[test]
+    fn odd_input_does_not_panic() {
+        for text in ["", "\n\n", "\"unterminated,1\n2", ",,,", "\"\"", "a\""] {
+            let _ = delimited(text, false, false);
+        }
+        assert_eq!(delimited("", false, false).table.rows.len(), 0);
+        assert_eq!(delimited("\"x,y", false, false).table.rows, vec![vec!["x,y"]]);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1697,8 +1859,8 @@ mod tests {
         assert_eq!(fit_columns(&[50, 400, 300], 400, 30), [50, 175, 175]);
         assert_eq!(fit_columns(&[100, 100, 100, 100], 100, 40), [40, 40, 40, 40]);
         assert_eq!(fit_columns(&[], 100, 40), Vec::<i32>::new());
-        assert!(has_thumbnail(include_bytes!("../testdata/office/sample.pptx")));
-        assert!(!has_thumbnail(include_bytes!("../testdata/office/sample.docx")));
+        assert!(has_thumbnail(&Zip::open(include_bytes!("../testdata/office/sample.pptx")).unwrap()));
+        assert!(!has_thumbnail(&Zip::open(include_bytes!("../testdata/office/sample.docx")).unwrap()));
         assert!(extract(Format::Word, include_bytes!("../testdata/sample.zip")).unwrap_err().starts_with("無法讀取文件內容"));
         assert_eq!(Format::from_ext("pptx"), Some(Format::PowerPoint));
         assert_eq!(Format::from_ext("doc"), None);

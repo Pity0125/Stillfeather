@@ -1,6 +1,6 @@
 //! 設定的匯出與匯入（換電腦用，見設定視窗的「匯入與匯出」）。
 //!
-//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、自訂的側欄圖片。
+//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、狀態、自訂的側欄圖片。
 //!
 //! - 桌面、文件、下載等資料夾和使用者資料夾底下的路徑寫成代號（`%DESKTOP%\…`、`%USERPROFILE%\…`），
 //!   匯入時換成那台電腦的位置：換了帳號名稱、桌面改由 OneDrive 保管都對得上
@@ -13,6 +13,7 @@ use crate::json::{self, Value};
 use crate::notes::Notes;
 use crate::paths;
 use crate::settings::Settings;
+use crate::status::Statuses;
 
 /// 匯入的檔案最大多少（備註檔本身最多 32 MB）
 pub const MAX_FILE_BYTES: u64 = 48 * 1024 * 1024;
@@ -41,6 +42,8 @@ pub struct Package {
     pub settings: Settings,
     pub views: FolderViews,
     pub notes: Notes,
+    /// 舊版匯出的檔案沒有這一段：是空的
+    pub statuses: Statuses,
     pub logo: Option<Vec<u8>>,
 }
 
@@ -102,7 +105,8 @@ fn parsed(text: &str, change: &dyn Fn(&str) -> Option<String>) -> Result<Value, 
 }
 
 /// 匯出檔的文字。`roots`：（代號, 這台電腦上的資料夾）
-pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, logo: Option<&[u8]>, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses: &Statuses, logo: Option<&[u8]>, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
     let portable = |v: &str| to_portable(v, roots);
     let mut main = parsed(&settings.to_json(), &portable)?;
     if let Value::Obj(items) = &mut main {
@@ -110,14 +114,17 @@ pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, logo: Opt
     }
     let views = parsed(&views.to_json(), &portable)?;
     let notes = parsed(&notes.live_only().to_json(), &portable)?;
+    // 收起來的（在資源回收筒裡的）和這台電腦才有用的檔案識別碼不匯出
+    let statuses = parsed(&statuses.portable().to_json(), &portable)?;
     let logo = logo.map_or("null".to_string(), |b| json::quote(&base64::encode(b)));
     Ok(format!(
-        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Logo\": {logo}\n}}\n",
+        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Statuses\": {},\n\"Logo\": {logo}\n}}\n",
         json::quote(KIND),
         json::quote(app_version),
         json::write(&main),
         json::write(&views),
         json::write(&notes),
+        json::write(&statuses),
     ))
 }
 
@@ -145,18 +152,24 @@ pub fn import(text: &str, roots: &[(&str, String)]) -> Result<Package, String> {
         Some(t) => Notes::from_json(&t)?,
         None => Notes::default(),
     };
+    let statuses = match part("Statuses") {
+        Some(t) => Statuses::from_json(&t)?,
+        None => Statuses::default(),
+    };
     let logo = match root.get("Logo") {
         Some(Value::Str(s)) => base64::decode(s).filter(|b| Logo::decode(b).is_some()),
         _ => None,
     };
     settings.custom_logo &= logo.is_some();
     settings.validate()?;
-    Ok(Package { settings, views, notes, logo })
+    Ok(Package { settings, views, notes, statuses, logo })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::searchquery::Ymd;
+    use crate::status::{FileKey, Mark, Record, State};
 
     fn roots(home: &str, desktop: &str) -> Vec<(&'static str, String)> {
         vec![(DESKTOP, desktop.to_string()), (DOCUMENTS, format!(r"{home}\Documents")), (PROFILE, home.to_string())]
@@ -179,7 +192,11 @@ mod tests {
         s.start_folder = Some(r"C:\Users\amy".into());
         let mut notes = Notes::default();
         notes.set(r"C:\Users\amy\code\a.txt", r"C:\Users\amy 裡的說明");
-        let text = export(&s, &FolderViews::default(), &notes, None, "0.2.5", &old).unwrap();
+        let mut statuses = Statuses::default();
+        let waiting = Mark::new(State::Waiting, Ymd::new(2027, 1, 5));
+        statuses.set(r"C:\Users\amy\code\a.txt", Some(waiting));
+        statuses.set_file(r"C:\Users\amy\code\a.txt", Some(FileKey { volume: 1, id: 2 }));
+        let text = export(&s, &FolderViews::default(), &notes, &statuses, None, "0.2.5", &old).unwrap();
         assert!(!text.to_lowercase().contains(r"c:\\users\\amy\\"), "{text}");
         assert!(text.contains(r"%DESKTOP%\\專案"), "{text}");
         let got = import(&text, &new).unwrap();
@@ -198,6 +215,8 @@ mod tests {
         assert_eq!(got.settings.start_folder.as_deref(), Some(r"C:\Users\Bob Chen"));
         // 備註的路徑換了，使用者打的字不動
         assert_eq!(got.notes.get(r"C:\Users\Bob Chen\code\a.txt"), Some(r"C:\Users\amy 裡的說明"));
+        // 狀態和到期日跟著換路徑；這台電腦的檔案識別碼不帶過去
+        assert_eq!(got.statuses.record(r"C:\Users\Bob Chen\code\a.txt"), Some(Record { mark: waiting, file: None }));
     }
 
     #[test]
@@ -217,7 +236,7 @@ mod tests {
         s.recent_searches.push(crate::recent::RecentSearch { text: "私人的搜尋".into(), global: true, recursive: true, category: crate::category::Category::All, date: None, size: None });
         s.add_group("照片", None).unwrap();
         let logo = Logo::from_decoded(2, 2, vec![0xFF00_00FF; 4]).unwrap().encode();
-        let text = export(&s, &FolderViews::default(), &Notes::default(), Some(&logo), "0.2.5", &roots).unwrap();
+        let text = export(&s, &FolderViews::default(), &Notes::default(), &Statuses::default(), Some(&logo), "0.2.5", &roots).unwrap();
         let got = import(&text, &roots).unwrap();
         assert_eq!(got.logo.as_deref(), Some(logo.as_slice()));
         assert!(got.settings.custom_logo);
@@ -243,5 +262,7 @@ mod tests {
         let roots = roots(r"C:\Users\amy", r"C:\Users\amy\Desktop");
         let got = import(r#"{"Kind":"Stillfeather-Settings","Version":1,"Settings":{"CustomLogo":true},"Logo":"AAAA"}"#, &roots).unwrap();
         assert!(got.logo.is_none() && !got.settings.custom_logo);
+        // 沒有「Statuses」的舊匯出檔照樣讀得進來
+        assert!(got.statuses.is_empty());
     }
 }

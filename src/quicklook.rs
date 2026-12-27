@@ -23,6 +23,34 @@ pub enum Kind {
     Other,
 }
 
+/// 這種檔案有 Windows 預覽處理常式時，預覽窗格用它顯示（版面、格式和原檔一樣）。
+/// 圖片、影片、文字和程式碼用內建的：已經夠快，也比較一致。
+pub fn uses_preview_handler(kind: Kind) -> bool {
+    matches!(kind, Kind::Pdf | Kind::Office(_) | Kind::LegacyOffice | Kind::Other)
+}
+
+/// NTFS 的 Zone.Identifier 內容是不是網際網路或受限網站（ZoneId 3、4）
+pub fn zone_is_internet(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim();
+        line.get(..7).is_some_and(|k| k.eq_ignore_ascii_case("ZoneId=")) && line[7..].trim().parse::<u32>().is_ok_and(|z| z >= 3)
+    })
+}
+
+/// 網際網路區域的網路位置：Windows 把名稱帶「.」的伺服器（網域或 IP）當成網際網路
+/// （`\\wsl.localhost` 是本機的 Linux，不算）
+pub fn is_internet_share(path: &str) -> bool {
+    let rest = match path.get(..8) {
+        Some(p) if p.eq_ignore_ascii_case("\\\\?\\UNC\\") => &path[8..],
+        _ => match path.strip_prefix("\\\\") {
+            Some(rest) if !rest.starts_with('?') && !rest.starts_with('.') => rest,
+            _ => return false,
+        },
+    };
+    let server = rest.split('\\').next().unwrap_or_default();
+    server.contains('.') && !server.eq_ignore_ascii_case("wsl.localhost")
+}
+
 /// 文字與程式碼的語言（決定上色規則）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -1118,6 +1146,37 @@ mod tests {
 
     fn has(v: &[(String, Tok)], text: &str, tok: Tok) -> bool {
         v.iter().any(|(t, k)| t == text && *k == tok)
+    }
+
+    #[test]
+    fn preview_handler_only_for_documents_and_unknown_types() {
+        for name in ["a.pdf", "b.docx", "c.pptx", "d.xlsx", "e.ppt", "f.doc", "g.msg", "h.mp3"] {
+            assert!(uses_preview_handler(classify(name)), "{name}");
+        }
+        for name in ["a.jpg", "b.mp4", "c.txt", "d.rs", "e.csv", ".gitignore"] {
+            assert!(!uses_preview_handler(classify(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn mark_of_the_web_zones() {
+        assert!(zone_is_internet("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.pdf\r\n"));
+        assert!(zone_is_internet("[ZoneTransfer]\nzoneid= 4"));
+        assert!(!zone_is_internet("[ZoneTransfer]\r\nZoneId=1\r\n"));
+        assert!(!zone_is_internet("[ZoneTransfer]\r\nZoneId=0"));
+        assert!(!zone_is_internet(""));
+        assert!(!zone_is_internet("ZoneId=abc"));
+    }
+
+    #[test]
+    fn internet_shares_have_dotted_server_names() {
+        assert!(is_internet_share(r"\\192.168.1.5\share\a.pdf"));
+        assert!(is_internet_share(r"\\files.example.com\share\a.pdf"));
+        assert!(is_internet_share(r"\\?\UNC\files.example.com\share\a.pdf"));
+        assert!(!is_internet_share(r"\\NAS\share\a.pdf"));
+        assert!(!is_internet_share(r"\\wsl.localhost\Ubuntu\home\a.pdf"));
+        assert!(!is_internet_share(r"\\?\C:\a.b\c.pdf"));
+        assert!(!is_internet_share(r"C:\dir.name\a.pdf"));
     }
 
     #[test]

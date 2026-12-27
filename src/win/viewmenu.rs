@@ -143,6 +143,14 @@ impl App {
         more.push(Item::radio(id::SORT_DIMENSIONS, tr!("尺寸（大的在前）", "Dimensions (largest first)"), col == sorting::COL_DIMENSIONS));
         more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)"), col == sorting::COL_DURATION));
         if !recycle {
+            // 清單裡有設了狀態、到期日的項目（或正在依它排序）才列出
+            let tab = self.active_tab();
+            if col == sorting::COL_STATUS || tab.is_some_and(|t| t.entries.iter().any(|e| e.status.is_some())) {
+                more.push(Item::radio(id::SORT_STATUS, tr!("狀態", "Status"), col == sorting::COL_STATUS));
+            }
+            if col == sorting::COL_DUE || tab.is_some_and(|t| t.entries.iter().any(|e| e.status.is_some_and(|m| m.due().is_some()))) {
+                more.push(Item::radio(id::SORT_DUE, tr!("到期日（近的在前）", "Due date (soonest first)"), col == sorting::COL_DUE));
+            }
             more.push(Item::radio(id::SORT_NOTE, tr!("備註", "Notes"), col == sorting::COL_NOTE));
         }
         let mut items = Vec::new();
@@ -221,6 +229,8 @@ impl App {
             id::SORT_DIMENSIONS => pick(sorting::COL_DIMENSIONS),
             id::SORT_DURATION => pick(sorting::COL_DURATION),
             id::SORT_NOTE => pick(sorting::COL_NOTE),
+            id::SORT_STATUS => pick(sorting::COL_STATUS),
+            id::SORT_DUE => pick(sorting::COL_DUE),
             id::SORT_RELEVANCE => (sorting::COL_RELEVANCE, false),
             id::SORT_ASC => (col, false),
             id::SORT_DESC => (col, true),

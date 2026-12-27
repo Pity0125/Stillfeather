@@ -589,7 +589,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         (tr!("滑鼠側鍵", "Mouse side buttons"), tr!("上一頁／下一頁", "Back/forward")),
         (tr!("上一頁／下一頁按鈕按右鍵", "Right-click Back or Forward"), tr!("列出去過的資料夾，點了直接跳過去", "List the folders you've been to and jump straight to one")),
         (tr!("分頁上按中鍵", "Middle-click a tab"), tr!("關閉分頁", "Close the tab")),
-        (tr!("資料夾上按中鍵", "Middle-click a folder"), tr!("在新分頁開啟，不切過去（按住 Shift 時切過去）；清單、側欄與路徑列都可以", "Open it in a new tab without switching to it (hold Shift to switch); works in the list, the sidebar and the path bar")),
+        (tr!("資料夾上按中鍵", "Middle-click a folder"), tr!("在新分頁開啟並切過去（按住 Shift 時在背景開，不切過去）；清單、側欄與路徑列都可以", "Open it in a new tab and switch to it (hold Shift to open it in the background); works in the list, the sidebar and the path bar")),
         (tr!("拖曳側欄的標籤標題", "Drag a sidebar section heading"), tr!("調整「常用位置」「磁碟」與自訂標籤的順序", "Reorder Favorites, Drives and your own sections")),
         (tr!("拖曳分頁", "Drag a tab"), tr!("調整順序；雙欄時也可以拖到另一欄；拖到另一個 Stillfeather 視窗的分頁列就移過去（例如把獨立視窗的分頁拖回主視窗）；拖出視窗外放開就開新視窗。拖曳時游標旁的卡片說明放開會怎樣", "Reorder tabs; in dual-pane mode you can drag to the other pane; drop it on another Stillfeather window's tabs to move it there (for example, back from a separate window into the main window); drop it outside the window to open a new window. A card next to the pointer says what happens when you let go")),
         (tr!("拖曳空白處", "Drag in empty space"), tr!("框選多個項目（Ctrl 反轉、Shift 加入原本的選取）", "Select several items with a box (Ctrl inverts, Shift adds)")),
@@ -613,8 +613,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("篩選條件", "Filters"))),
             Block::Text(s(tr!(
-                "篩選籤列可以只看資料夾、圖片、文件、影音或壓縮檔；後面的「日期」可選今天、昨天、本週、本月、今年或自訂範圍，「大小」可選小於 1 MB、1～100 MB、100 MB～1 GB、大於 1 GB 或自訂。選了的條件顯示在按鈕上，按 × 清除，底部狀態列的「清除篩選」一次清掉；篩選後沒有項目時，清單中間也有「清除篩選」按鈕。條件一改，現有的結果馬上跟著篩選，不必重新搜尋；有大小條件時不顯示資料夾。",
-                "The filter row shows only folders, images, documents, media or archives. After it, “Date” offers today, yesterday, this week, this month, this year or a custom range, and “Size” offers under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB or custom. A chosen condition shows on its button; click × to clear it, or “Clear filters” in the status bar to clear them all; when nothing matches, the empty list has a “Clear filters” button too. Changing a condition filters the current results right away, without searching again. Folders are hidden while a size condition is set."
+                "篩選籤列可以只看資料夾、圖片、文件、影音或壓縮檔；後面的「日期」可選今天、昨天、本週、本月、今年或自訂範圍，「大小」可選小於 1 MB、1～100 MB、100 MB～1 GB、大於 1 GB 或自訂。選了的條件顯示在按鈕上，按 × 清除，底部狀態列的「清除篩選」一次清掉；篩選後沒有項目時，清單中間也有「清除篩選」按鈕。條件一改，現有的結果馬上跟著篩選，不必重新搜尋；有大小條件時不顯示資料夾。清單裡有標過狀態的項目時，「大小」後面多一個「狀態」。",
+                "The filter row shows only folders, images, documents, media or archives. After it, “Date” offers today, yesterday, this week, this month, this year or a custom range, and “Size” offers under 1 MB, 1–100 MB, 100 MB–1 GB, over 1 GB or custom. A chosen condition shows on its button; click × to clear it, or “Clear filters” in the status bar to clear them all; when nothing matches, the empty list has a “Clear filters” button too. Changing a condition filters the current results right away, without searching again. Folders are hidden while a size condition is set. When something in the list has a status, a “Status” filter appears after “Size”."
             ))),
             Block::Text(s(tr!(
                 "搜尋框空著也可以搜尋，只要選了篩選條件：例如在「下載」選「文件」「本週」後按 Enter，就列出這週的文件。只寫條件、不寫檔名也可以（例如 ext:pdf dm:thisweek）。",
@@ -694,17 +694,28 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         blocks: about.into_iter().chain([
             Block::Section(s(tr!("預覽窗格", "Preview pane"))),
             Block::Text(pane_text),
+            Block::Keys(rows(&[
+                (tr!("Ctrl＋滾輪", "Ctrl + wheel"), tr!("放大、縮小內容（Ctrl＋Alt＋滾輪也可以）", "Zoom in and out (Ctrl + Alt + wheel works too)")),
+                (tr!("拖曳", "Drag"), tr!("移動放大後的圖片", "Move around a zoomed image")),
+                (tr!("Shift＋滾輪", "Shift + wheel"), tr!("左右捲動放大的文字和表格", "Scroll zoomed text and tables sideways")),
+                (tr!("點兩下", "Double-click"), tr!("回到原本大小", "Back to the original size")),
+            ])),
+            Block::Note(s(tr!(
+                "電腦上裝有 Windows 預覽元件時（例如 Office、內建的 PDF 元件），窗格裡的 PDF、Word、Excel、PowerPoint 等照原本版面顯示，沒有時改用簡易預覽。從網路下載的檔案和檔案總管一樣只做簡易預覽：在檔案的「內容」勾「解除封鎖」，或到 設定 › 預覽視窗 開啟「網路下載的檔案也用完整預覽」。",
+                "When Windows has a preview component for the file (from Office, or the built-in PDF one, for example), the pane shows PDF, Word, Excel, PowerPoint and similar files with their real layout; otherwise it shows the simple preview. As in File Explorer, files downloaded from the internet get the simple preview: tick Unblock in the file's Properties, or turn on “Full preview for downloaded files” in Settings › Preview."
+            ))),
             Block::Section(s(tr!("可以預覽的檔案", "What can be previewed"))),
             Block::Keys(rows(&[
                 (tr!("圖片", "Images"), tr!("常見格式都可以；WebP、HEIC 等只要系統裝有解碼器也可以", "Common formats; WebP, HEIC and others when Windows has the codec")),
                 (tr!("影片", "Video"), tr!("縮圖、解析度與長度", "Thumbnail, resolution and length")),
-                ("PDF", tr!("第一頁與總頁數", "First page and page count")),
+                ("PDF", tr!("快速預覽顯示第一頁與總頁數；預覽窗格可以整份翻閱", "Quick preview shows the first page and page count; the preview pane pages through the whole file")),
                 (tr!("文字與程式碼", "Text and code"), tr!("自動判斷 UTF-8、UTF-16 或 Big5，附行號，二十多種語言有語法上色", "Detects UTF-8, UTF-16 or Big5, with line numbers and syntax highlighting for 20+ languages")),
                 (tr!("Office 文件", "Office files"), tr!("Word、Excel、PowerPoint、OpenDocument：不需要安裝 Office，直接讀出段落、標題、清單、投影片與表格", "Word, Excel, PowerPoint, OpenDocument: no Office needed; paragraphs, headings, lists, slides and tables are read directly")),
+                ("CSV／TSV", tr!("以表格顯示", "Shown as a table")),
             ])),
             Block::Note(s(tr!(
-                "預覽 Office 文件時只讀取文字與表格，不會執行巨集或任何內嵌內容。雲端尚未下載的檔案不會因為預覽而被下載。",
-                "Office previews only read text and tables; macros and embedded content are never run. Cloud files that aren't downloaded yet won't be downloaded just to preview them."
+                "簡易預覽只讀取文字與表格，不會執行巨集或任何內嵌內容。雲端尚未下載的檔案不會因為預覽而被下載。",
+                "The simple preview only reads text and tables; macros and embedded content are never run. Cloud files that aren't downloaded yet won't be downloaded just to preview them."
             ))),
         ]).collect(),
     });
@@ -734,8 +745,13 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ]),
             Block::Section(s(tr!("備註", "Notes"))),
             Block::Text(s(tr!(
-                "在檔案或資料夾上按右鍵「新增備註…」寫一段自己看的說明（路徑只能用英文的檔案，也可以用中文寫它是什麼）；已經有的按「編輯備註…」，清空就拿掉，選多個時寫同一則。備註顯示在「備註」欄、並排與內容檢視的名稱下面和狀態列。它只記在 Stillfeather 裡，不改檔名和檔案內容；在 Stillfeather 裡改名、搬移、複製、刪除再復原時跟著走，用其他程式改的就跟不上。",
-                "Right-click a file or folder and choose “Add note…” to write a note for yourself (handy when a path has to be in English). “Edit note…” changes it, clearing it removes it, and with several items selected they all get the same note. Notes show in the Notes column, under names in Tiles and Content views and in the status bar. They're kept only in Stillfeather, without touching the file's name or contents, and follow the file when you rename, move, copy, or delete and undo it in Stillfeather; changes made by other programs aren't followed."
+                "在檔案或資料夾上按右鍵「新增備註…」寫一段自己看的說明（路徑只能用英文的檔案，也可以用中文寫它是什麼）；已經有的按「編輯備註…」，清空就拿掉，選多個時寫同一則。備註顯示在「備註」欄、並排與內容檢視的名稱下面和狀態列。它只記在 Stillfeather 裡，不改檔名和檔案內容；在 Stillfeather 裡改名、搬移、複製、刪除再復原時跟著走，用其他程式改的就跟不上（同時標了狀態的項目例外）。",
+                "Right-click a file or folder and choose “Add note…” to write a note for yourself (handy when a path has to be in English). “Edit note…” changes it, clearing it removes it, and with several items selected they all get the same note. Notes show in the Notes column, under names in Tiles and Content views and in the status bar. They're kept only in Stillfeather, without touching the file's name or contents, and follow the file when you rename, move, copy, or delete and undo it in Stillfeather; changes made by other programs aren't followed (unless the item also has a status)."
+            ))),
+            Block::Section(s(tr!("狀態與到期日", "Status and due dates"))),
+            Block::Text(s(tr!(
+                "在檔案或資料夾上按右鍵「狀態」，標成進行中、等待中、未開始或完成；「到期日…」另外設一個日期（還沒標過的會一起標成進行中），「清除狀態」兩個都拿掉，可以一次選多個。清單裡有標過的項目時，詳細資料檢視才多出「狀態」「到期」兩欄（設定 › 清單欄位 可以關），到期寫日期、「今天」「明天」或紅字「逾期 3 天」（完成的不算逾期）。可以依狀態、到期日排序（沒有的排最後），或用清單上方的「狀態」只看未完成、逾期或某一種狀態；並排、內容檢視寫在名稱下面，狀態列和預覽窗格也看得到，圖示檢視不顯示。它只記在 Stillfeather 裡，不改檔名和檔案內容；在 Stillfeather 裡改名、搬移、刪除再復原時跟著走（複製出來的沒有）。本機 NTFS、ReFS 磁碟上，用其他程式改名或搬到同一顆磁碟的別處也找得回來；搬到別的磁碟、FAT／exFAT 或網路位置就跟不上。",
+                "Right-click a file or folder and choose “Status” to mark it In progress, Waiting, Not started or Done. “Due date…” adds a date (anything not marked yet becomes In progress) and “Clear status” removes both; they work on several items at once. Lists with something marked get Status and Due columns in Details view (turn them off in Settings › List columns). Due shows the date, Today, Tomorrow or, in red, “3 days overdue” (Done items are never overdue). Sort by status or due date (items without come last), or use “Status” above the list to show what's not done, overdue or in one state. Tiles and Content views show it under names, as do the status bar and preview pane; icon views don't. It's kept only in Stillfeather, without touching the file's name or contents, and follows the file when you rename, move, or delete and undo it in Stillfeather (copies don't get it). On local NTFS and ReFS drives it also follows renames and moves made by other programs, as long as the file stays on the same drive; not to other drives, FAT/exFAT or network places."
             ))),
             Block::Section(s(tr!("批次重新命名", "Renaming several items"))),
             Block::Bullets(vec![
@@ -745,6 +761,11 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("下面即時列出改名前後的對照；名稱無效、互相重複或和資料夾裡其他項目同名的以橘色標出，不會改名。編號照清單上的順序。", "The list below shows the names before and after as you type; names that are invalid, repeated or already used in the folder are shown in orange and won't be renamed. Numbers follow the order in the list.")),
                 s(tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo the whole batch.")),
             ]),
+            Block::Section(s(tr!("用裡面的檔名命名", "Naming folders from their files"))),
+            Block::Text(s(tr!(
+                "選的都是資料夾時，按右鍵「用裡面的檔名命名」：用裡面檔案名稱的共同部分當資料夾名稱，例如「春日咖啡_菜單.ai」「春日咖啡_報價.xlsx」得到「春日咖啡」。版本、複製記號和相機、截圖自動取的名稱不算；一個檔案都沒有時看子資料夾。選一個資料夾直接進入改名、名稱先填好，按 Enter 或點別的地方就改好，按 Esc 不改；選多個先看對照表，新名稱可以改（F2 或點兩下），按一次 Ctrl+Z 全部改回來。只看名稱、不打開檔案。",
+                "With only folders selected, right-click › Name from files inside names each folder after what the file names in it have in common: SpringCafe_menu.ai and SpringCafe_quote.xlsx give SpringCafe. Version and copy markers and camera or screenshot names don't count, and subfolders are used when there are no files. With one folder the name is filled in: press Enter or click elsewhere to apply it, or Esc to keep the old name. With several you get a table first where new names can be edited (F2 or double-click), and one Ctrl+Z undoes it all. Only names are read; files aren't opened."
+            ))),
             Block::Section(s(tr!("刪除與復原", "Delete and undo"))),
             Block::Bullets(vec![
                 s(tr!("Delete 送到資源回收筒；要不要先確認照 Windows 資源回收筒「內容」裡的設定。", "Delete sends items to the Recycle Bin; whether it asks first follows the Recycle Bin's own setting in Windows.")),
@@ -752,7 +773,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 s(tr!("側欄的「資源回收筒」列出刪除的項目：按右鍵（或在預覽視窗）按「還原」放回原處，原位置已經有同名項目時不覆蓋；右鍵也可以開啟原始位置。", "Recycle Bin in the sidebar lists deleted items: right-click (or use the preview) and choose Restore to put them back; an existing item of the same name is never overwritten. The menu can also open the original location.")),
                 s(tr!("回收筒裡按 Delete 永久刪除選取的項目；「清空回收筒」（或在側欄按右鍵）全部刪掉。兩個都一定先確認。", "In the Recycle Bin, Delete removes the selected items for good; Empty bin (or right-click it in the sidebar) removes everything. Both always ask first.")),
                 s(tr!("Ctrl+Z 復原最近 30 個操作：重新命名、移動、刪除，以及剛新增的資料夾和檔案（還沒動過的直接刪掉）；原位置已經有同名檔案時不會覆蓋它。", "Ctrl+Z undoes your last 30 operations: renames, moves, deletes and newly created folders and files (removed only if still untouched); it never overwrites a file of the same name.")),
-                s(tr!("右鍵「移到新資料夾…」把選取的項目搬進一個新資料夾並直接改名；按一次 Ctrl+Z 全部搬回原處、刪掉那個資料夾。", "Right-click › Move to new folder… puts the selected items in a new folder and lets you name it; one Ctrl+Z moves them all back and removes the folder.")),
+                s(tr!("右鍵「移到新資料夾…」把選取的項目搬進一個新資料夾並直接改名（檔名有共同部分時先幫你填好）；按一次 Ctrl+Z 全部搬回原處、刪掉那個資料夾。", "Right-click › Move to new folder… puts the selected items in a new folder and lets you name it (filled in from what their names have in common); one Ctrl+Z moves them all back and removes the folder.")),
             ]),
             Block::Section(s(tr!("正在使用中的檔案", "Files in use"))),
             Block::Text(s(tr!(
@@ -792,7 +813,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("換電腦與從檔案總管搬過來", "Moving to another PC or from File Explorer"))),
             Block::Bullets(vec![
-                s(tr!("設定 › 匯入與匯出 的「匯出設定…」把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、側欄圖片存成一個檔案；在另一台電腦「匯入設定…」就照樣能用，桌面、文件、下載這些位置會自動換成那台電腦的。匯入前的設定另外存成 before-import.json。「Windows 整合」的選項要在那台電腦自己開。", "Settings › Import & export › Export settings… saves your settings, sidebar pins and sections, folder views, notes and sidebar picture to one file; Import settings… on another PC brings them back, with Desktop, Documents, Downloads and similar folders matched to that PC. Your settings from before the import are kept in before-import.json. Turn on the Windows integration options there yourself.")),
+                s(tr!("設定 › 匯入與匯出 的「匯出設定…」把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、狀態、側欄圖片存成一個檔案；在另一台電腦「匯入設定…」就照樣能用，桌面、文件、下載這些位置會自動換成那台電腦的。匯入前的設定另外存成 before-import.json。「Windows 整合」的選項要在那台電腦自己開。", "Settings › Import & export › Export settings… saves your settings, sidebar pins and sections, folder views, notes, statuses and sidebar picture to one file; Import settings… on another PC brings them back, with Desktop, Documents, Downloads and similar folders matched to that PC. Your settings from before the import are kept in before-import.json. Turn on the Windows integration options there yourself.")),
                 s(tr!("同一頁的「複製檔案總管的釘選資料夾」把檔案總管側欄釘選的資料夾加進「常用位置」，已經有的略過；檔案總管不會改變。", "“Copy File Explorer's pins” on the same page adds the folders pinned in File Explorer to Favorites, skipping ones you already have; File Explorer isn't changed.")),
             ]),
         ],
@@ -808,8 +829,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         glyph: glyph::VIEW_DETAILS,
         blocks: vec![
             Block::Text(s(tr!(
-                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。兩者都記在各個資料夾（「下載」預設最新的在最上面），「檢視 › 套用到所有資料夾」可以把檢視統一。詳細資料的名稱欄可以拉寬，「檢視 › 名稱欄回到自動寬度」改回來；要顯示哪些欄在 設定 › 清單欄位 選。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。",
-                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it, and Settings › List columns chooses which columns show. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered."
+                "標題右側的「排序」「檢視」可以換排序方式與檢視模式。兩者都記在各個資料夾（「下載」預設最新的在最上面），「檢視 › 套用到所有資料夾」可以把檢視統一。詳細資料的名稱欄可以拉寬，「檢視 › 名稱欄回到自動寬度」改回來；要顯示哪些欄在 設定 › 清單欄位 選。顯示隱藏的項目、副檔名與精簡檢視在「檢視 › 顯示」，是整體設定，會一直記住。加密軟體、OneDrive 等加在圖示上的小標記和檔案總管一樣顯示，Windows 加密（EFS）的檔案右上角有鎖頭；設定 › 檔案瀏覽 的「顯示加密等圖示標記」可以關掉。",
+                "Use “Sort” and “View” to the right of the title to change the sort order and view. Each folder remembers both (Downloads starts with the newest on top); “View › Apply to all folders” makes the views all the same. Drag the Name column wider in Details view; “View › Reset name column width” undoes it, and Settings › List columns chooses which columns show. Hidden items, file name extensions and compact view are under “View › Show”; they apply everywhere and are always remembered. Marks that encryption software, OneDrive and others put on icons show as in File Explorer, and Windows-encrypted (EFS) files get a lock at the top right; “Lock & sync marks” in Settings › Browsing turns this off."
             ))),
             Block::Text(s(tr!(
                 "「檢視 › 文字大小」（或設定 › 文字與語言）可以把檔名、欄位、側欄、分頁、路徑列、篩選籤、選單與對話方塊的字放大到 150%。檔案清單上方那一排按鈕（新增資料夾、剪下、複製…排序、檢視）的圖示另外在 設定 › 檔案瀏覽 的「工具列圖示大小」放大到 175%；檔案、資料夾、分頁與側欄的右鍵選單在 設定 › 右鍵選單 的「右鍵選單大小」放大到 150%。",
@@ -850,8 +871,8 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             ))),
             Block::Section(s(tr!("手機與相機", "Phones and cameras"))),
             Block::Text(s(tr!(
-                "用 USB 接上手機（解鎖後在手機上把 USB 用途選「傳輸檔案」），它會出現在側欄「磁碟」和「本機」頁，可以像一般資料夾一樣瀏覽、拖放、複製貼上、改名、刪除和新增資料夾。打開手機裡的檔案會先複製到電腦；手機裡不能搜尋子資料夾、預覽、寫備註或釘選，刪除的檔案不會進資源回收筒。",
-                "Plug in a phone with USB (unlock it and set USB to “File transfer” on the phone) and it appears under Drives in the sidebar and on This PC, where you can browse, drag and drop, copy and paste, rename, delete and make folders as usual. Opening a file on it copies it to your PC first; folder search, previews, notes and pinning aren't available on it, and deleted files don't go to the Recycle Bin."
+                "用 USB 接上手機（解鎖後在手機上把 USB 用途選「傳輸檔案」），它會出現在側欄「磁碟」和「本機」頁，可以像一般資料夾一樣瀏覽、拖放、複製貼上、改名、刪除和新增資料夾。打開手機裡的檔案會先複製到電腦；手機裡不能搜尋子資料夾、預覽、寫備註、標狀態或釘選，刪除的檔案不會進資源回收筒。",
+                "Plug in a phone with USB (unlock it and set USB to “File transfer” on the phone) and it appears under Drives in the sidebar and on This PC, where you can browse, drag and drop, copy and paste, rename, delete and make folders as usual. Opening a file on it copies it to your PC first; folder search, previews, notes, statuses and pinning aren't available on it, and deleted files don't go to the Recycle Bin."
             ))),
             Block::Section(s(tr!("「網路」：電腦和裝置", "Network: computers and devices"))),
             Block::Text(s(tr!(

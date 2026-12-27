@@ -179,6 +179,11 @@ pub fn opaque_bounds(px: &[u32], size: usize) -> Option<(usize, usize, usize, us
     b
 }
 
+/// 鎖頭標記在邊長 `icon` 的圖示右上角佔的邊長
+pub fn lock_px(icon: i32) -> i32 {
+    (icon * 2 / 5).max(9).min(icon.max(1))
+}
+
 /// 系統的 256 像素圖示若其實只在角落畫了一個小圖（沒有大尺寸版本的舊圖示），就不該整張縮放。
 pub fn is_small_in_big(px: &[u32], size: usize) -> bool {
     match opaque_bounds(px, size) {
@@ -207,6 +212,13 @@ pub fn center_into(src: &[u32], src_px: usize, dst_px: usize) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_mark_size() {
+        assert_eq!(lock_px(16), 9);
+        assert_eq!(lock_px(48), 19);
+        assert_eq!(lock_px(6), 6);
+    }
 
     #[test]
     fn names_roundtrip_and_digits() {

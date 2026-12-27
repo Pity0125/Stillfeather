@@ -7,6 +7,7 @@
 //! - 副檔名、隱藏項目等顯示選項是整體設定，不在這裡。
 
 use crate::json::{self, Value};
+use crate::paths;
 use crate::sorting;
 use crate::view::ViewMode;
 use std::collections::HashMap;
@@ -164,6 +165,21 @@ impl FolderViews {
         self.trim();
     }
 
+    /// 改名之後（`names` 見 [`paths::after_renames`]）：資料夾和它底下的記錄跟著換到新路徑。回傳內容是否有變
+    pub fn renamed(&mut self, names: &HashMap<String, String>) -> bool {
+        let moved: Vec<(String, Record)> =
+            self.map.iter().filter_map(|(k, r)| paths::after_renames(&r.path, names).map(|path| (k.clone(), Record { path, ..r.clone() }))).collect();
+        // 先全部拿掉再放回去：名稱互換也不會互相蓋掉
+        for (k, _) in &moved {
+            self.map.remove(k);
+        }
+        let changed = !moved.is_empty();
+        for (_, record) in moved {
+            self.map.insert(key(&record.path), record);
+        }
+        changed
+    }
+
     /// 依最後修改的順序（舊到新）
     fn ordered(&self) -> Vec<&Record> {
         let mut v: Vec<_> = self.map.values().collect();
@@ -228,6 +244,22 @@ impl FolderViews {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_follow_renamed_folders() {
+        let mut v = FolderViews::default();
+        v.set(r"C:\甲", ViewMode::Large, ViewMode::Details);
+        v.set(r"C:\甲\裡面", ViewMode::List, ViewMode::Details);
+        v.set(r"C:\乙", ViewMode::Tiles, ViewMode::Details);
+        let names = [(r"C:\甲", "乙"), (r"C:\乙", "甲")].map(|(from, to)| (crate::paths::path_key(from), to.to_string()));
+        assert!(v.renamed(&names.into_iter().collect()));
+        assert_eq!(v.get(r"C:\乙"), Some(ViewMode::Large));
+        assert_eq!(v.get(r"C:\乙\裡面"), Some(ViewMode::List));
+        assert_eq!(v.get(r"C:\甲"), Some(ViewMode::Tiles));
+        assert_eq!(v.len(), 3);
+        let other = [(crate::paths::path_key(r"C:\沒記過"), "x".to_string())].into_iter().collect();
+        assert!(!v.renamed(&other));
+    }
 
     #[test]
     fn keys_ignore_case_and_trailing_slash() {

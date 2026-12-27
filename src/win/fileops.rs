@@ -558,8 +558,13 @@ fn check(kind: OpKind, p: &Planned) -> Result<(), String> {
 
 /// 在指定資料夾建立「新增資料夾」，名稱重複時加上 (2)、(3)…
 pub fn create_new_folder(dir: &str) -> Result<String, String> {
+    create_folder_named(dir, tr!("新增資料夾", "New folder"))
+}
+
+/// 在指定資料夾建立名為 `base` 的資料夾，名稱重複時加上 (2)、(3)…
+pub fn create_folder_named(dir: &str, base: &str) -> Result<String, String> {
     for i in 1..1000 {
-        let name = if i == 1 { tr!("新增資料夾", "New folder").to_string() } else { trf!("新增資料夾 ({i})", "New folder ({i})") };
+        let name = if i == 1 { base.to_string() } else { format!("{base} ({i})") };
         let path = feather_core::paths::join(dir, &name);
         if fs::attributes(&path).is_some() {
             continue;
