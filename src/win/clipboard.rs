@@ -16,7 +16,7 @@ impl Clipboard {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        Err(tr!("剪貼簿正被其他程式使用，請稍後再試。", "The clipboard is being used by another program. Try again later.").into())
+        Err(tr!("剪貼簿正被其他程式使用，請稍後再試。", "The clipboard is being used by another program. Try again later.", "クリップボードは別のプログラムで使用されています。後でもう一度お試しください。").into())
     }
 }
 
@@ -31,12 +31,12 @@ impl Drop for Clipboard {
 unsafe fn global_from_bytes(bytes: &[u8]) -> Result<HGLOBAL, String> {
     let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len().max(1));
     if h == 0 {
-        return Err(tr!("記憶體不足。", "Out of memory.").into());
+        return Err(tr!("記憶體不足。", "Out of memory.", "メモリが不足しています。").into());
     }
     let p = GlobalLock(h) as *mut u8;
     if p.is_null() {
         GlobalFree(h);
-        return Err(tr!("記憶體不足。", "Out of memory.").into());
+        return Err(tr!("記憶體不足。", "Out of memory.", "メモリが不足しています。").into());
     }
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
     GlobalUnlock(h);
@@ -115,7 +115,7 @@ pub fn cut_files(owner: HWND) -> Vec<String> {
 
 /// 手機上的項目沒有檔案路徑：放殼層的資料物件（檔案總管也貼得上）
 pub fn set_shell_items(owner: HWND, paths: &[String], cut: bool) -> Result<(), String> {
-    let failed = || tr!("無法把手機上的項目放到剪貼簿。", "Couldn't put the items from the device on the clipboard.").to_string();
+    let failed = || tr!("無法把手機上的項目放到剪貼簿。", "Couldn't put the items from the device on the clipboard.", "デバイスの項目をクリップボードに配置できませんでした。").to_string();
     let data = super::dragdrop::data_object(owner, paths).ok_or_else(failed)?;
     unsafe {
         super::dragdrop::set_dword(data, drop_effect_format(), if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY });

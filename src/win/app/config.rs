@@ -14,7 +14,7 @@ impl App {
             Ok(()) => self.settings = new,
             Err(e) => {
                 self.settings.show_hidden = self.show_hidden;
-                self.set_footer(trf!("隱藏項目已切換，但無法儲存設定：{e}", "Hidden items were toggled, but the settings couldn't be saved: {e}"));
+                self.set_footer(trf!("隱藏項目已切換，但無法儲存設定：{e}", "Hidden items were toggled, but the settings couldn't be saved: {e}", "隠し項目の表示を切り替えましたが、設定を保存できませんでした: {e}"));
             }
         }
         let visible: Vec<TabId> = self.ws.visible_sides().iter().filter_map(|s| self.ws.current(*s)).collect();
@@ -68,7 +68,7 @@ impl App {
                 self.apply_settings(o);
             }
             if current != self.settings {
-                self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values."));
+                self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values.", "設定が別のウィンドウで変更されました。最新の設定を編集するには、設定を開き直してください。"));
             } else {
                 self.import_settings(*package);
             }
@@ -79,7 +79,7 @@ impl App {
                 if let Some(o) = original {
                     self.apply_settings(o);
                 }
-                self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values."));
+                self.show_error(tr!("設定已在其他視窗變更，請重新開啟設定。", "Settings changed in another window. Reopen Settings to edit the latest values.", "設定が別のウィンドウで変更されました。最新の設定を編集するには、設定を開き直してください。"));
                 return;
             }
             let saved = match write_settings(&new) {
@@ -92,7 +92,7 @@ impl App {
                     if let Some(o) = original {
                         self.apply_settings(o);
                     }
-                    self.show_error(&trf!("設定未儲存，保留先前設定：{e}", "Settings weren't saved; the previous settings are kept: {e}"));
+                    self.show_error(&trf!("設定未儲存，保留先前設定：{e}", "Settings weren't saved; the previous settings are kept: {e}", "設定は保存されませんでした。以前の設定が保持されます: {e}"));
                     false
                 }
             };
@@ -105,7 +105,7 @@ impl App {
             if want.default_fm != was.default_fm {
                 self.set_default_file_manager(want.default_fm);
             } else if want.win_e != was.win_e && want.default_fm {
-                self.set_footer(if want.win_e { tr!("Win+E 會開 Stillfeather（在背景攔截按鍵）", "Win+E opens Stillfeather (the key is intercepted in the background)").into() } else { tr!("已停止攔截 Win+E", "Stopped intercepting Win+E").into() });
+                self.set_footer(if want.win_e { tr!("Win+E 會開 Stillfeather（在背景攔截按鍵）", "Win+E opens Stillfeather (the key is intercepted in the background)", "Win+EでStillfeatherを開く（キーはバックグラウンドで捕捉されます）").into() } else { tr!("已停止攔截 Win+E", "Stopped intercepting Win+E", "Win+Eの横取りを停止しました").into() });
             }
             if want.default_fm != was.default_fm || want.win_e != was.win_e || want.in_use != was.in_use {
                 // 依「設為預設檔案總管」「攔截 Win+E」「檔案使用中」啟動或停止背景程序（已經在執行時請它重新看要開哪些功能）
@@ -173,19 +173,19 @@ impl App {
         let old = feather_core::i18n::lang();
         feather_core::i18n::set_language(lang);
         let body = if self.settings.startup == Startup::Restore {
-            tr!("新的語言會在重新開啟 Stillfeather 後套用。分頁會照現在的樣子開回來。", "The new language applies after Stillfeather restarts. Your tabs will be reopened as they are now.")
+            tr!("新的語言會在重新開啟 Stillfeather 後套用。分頁會照現在的樣子開回來。", "The new language applies after Stillfeather restarts. Your tabs will be reopened as they are now.", "新しい言語は、Stillfeatherの再起動後に適用されます。タブは現在の状態のまま再度開かれます。")
         } else {
-            tr!("新的語言會在重新開啟 Stillfeather 後套用。", "The new language applies after Stillfeather restarts.")
+            tr!("新的語言會在重新開啟 Stillfeather 後套用。", "The new language applies after Stillfeather restarts.", "新しい言語は、Stillfeatherの再起動後に適用されます。")
         };
-        let choice = dialog::Spec::new(Icon::Question, tr!("要現在重新開啟嗎？", "Restart now?"))
+        let choice = dialog::Spec::new(Icon::Question, tr!("要現在重新開啟嗎？", "Restart now?", "今すぐ再起動しますか？"))
             .body(body)
-            .buttons(vec![dialog::Button::primary(1, tr!("立即重新開啟", "Restart now")), dialog::Button::normal(0, tr!("稍後", "Later"))], 0)
+            .buttons(vec![dialog::Button::primary(1, tr!("立即重新開啟", "Restart now", "今すぐ再起動")), dialog::Button::normal(0, tr!("稍後", "Later", "後で"))], 0)
             .show(self.hwnd);
         feather_core::i18n::set_language(old);
         if choice == 1 {
             self.restart();
         } else {
-            self.set_footer(tr!("新的語言會在下次開啟 Stillfeather 時套用", "The new language applies the next time Stillfeather starts").into());
+            self.set_footer(tr!("新的語言會在下次開啟 Stillfeather 時套用", "The new language applies the next time Stillfeather starts", "新しい言語は、次回Stillfeatherを起動したときに適用されます").into());
         }
     }
 
@@ -198,7 +198,7 @@ impl App {
             Ok(_) => unsafe {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
             },
-            Err(e) => self.show_error(&trf!("無法重新開啟 Stillfeather：{e}", "Couldn't restart Stillfeather: {e}")),
+            Err(e) => self.show_error(&trf!("無法重新開啟 Stillfeather：{e}", "Couldn't restart Stillfeather: {e}", "Stillfeatherを再起動できませんでした：{e}")),
         }
     }
 
@@ -227,16 +227,16 @@ impl App {
         let result = if on {
             match current_exe_path() {
                 Some(exe) => shellreg::set_default_file_manager(&exe),
-                None => Err(tr!("找不到 Stillfeather 程式的位置。", "Can't find where the Stillfeather program is.").into()),
+                None => Err(tr!("找不到 Stillfeather 程式的位置。", "Can't find where the Stillfeather program is.", "Stillfeatherプログラムの場所が見つかりません。").into()),
             }
         } else {
             shellreg::restore_default_file_manager()
         };
         crate::win::shellwin::refresh();
         match result {
-            Ok(()) if on => self.set_footer(tr!("已設為預設檔案總管：Win+E 與開啟資料夾都會使用 Stillfeather", "Set as the default file manager: Win+E and opening folders both use Stillfeather").into()),
-            Ok(()) => self.set_footer(tr!("已改回 Windows 檔案總管", "Switched back to File Explorer").into()),
-            Err(e) => self.show_error(&trf!("無法變更預設檔案總管：{e}", "Couldn't change the default file manager: {e}")),
+            Ok(()) if on => self.set_footer(tr!("已設為預設檔案總管：Win+E 與開啟資料夾都會使用 Stillfeather", "Set as the default file manager: Win+E and opening folders both use Stillfeather", "既定のファイルマネージャーに設定しました：Win+Eとフォルダーを開く操作のどちらもStillfeatherを使用します").into()),
+            Ok(()) => self.set_footer(tr!("已改回 Windows 檔案總管", "Switched back to File Explorer", "エクスプローラーに戻しました").into()),
+            Err(e) => self.show_error(&trf!("無法變更預設檔案總管：{e}", "Couldn't change the default file manager: {e}", "既定のファイルマネージャーを変更できませんでした：{e}")),
         }
     }
 

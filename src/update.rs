@@ -209,11 +209,13 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// 要顯示的更新說明：依介面語言選，那個語言沒有寫就用另一個。简体中文由繁體的說明轉換
+    /// 要顯示的更新說明：依介面語言選，那個語言沒有寫就用另一個。简体中文由繁體的說明轉換。
+    /// 日本語の說明はないので英文を優先する。
     pub fn notes_for(&self, lang: crate::i18n::Lang) -> String {
         use crate::i18n::Lang;
-        let (first, other) = if lang == Lang::English { (&self.notes_en, &self.notes) } else { (&self.notes, &self.notes_en) };
-        let (text, chinese) = if first.is_empty() { (other, lang == Lang::English) } else { (first, lang != Lang::English) };
+        let english_first = matches!(lang, Lang::English | Lang::Japanese);
+        let (first, other) = if english_first { (&self.notes_en, &self.notes) } else { (&self.notes, &self.notes_en) };
+        let (text, chinese) = if first.is_empty() { (other, english_first) } else { (first, !english_first) };
         if lang == Lang::Simplified && chinese {
             crate::i18n::zhcn::convert(text)
         } else {
@@ -225,32 +227,32 @@ impl Manifest {
 /// 解析並檢查 update.json：
 /// `{"version":"0.2.0","url":"https://…/StillfeatherSetup.exe","sha256":"<64 個十六進位字元>","size":1773056,"notes":"…","notes_en":"…"}`
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let bad = |what: &str| trf!("更新資訊格式不正確：{what}。", "The update information is invalid: {what}.");
+    let bad = |what: &str| trf!("更新資訊格式不正確：{what}。", "The update information is invalid: {what}.", "更新情報が無効です: {what}。");
     if text.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err(bad(tr!("檔案太大", "the file is too large")));
+        return Err(bad(tr!("檔案太大", "the file is too large", "ファイルが大きすぎます")));
     }
-    let root = json::parse(text.trim_start_matches('\u{FEFF}')).map_err(|_| bad(tr!("不是有效的 JSON", "it isn't valid JSON")))?;
+    let root = json::parse(text.trim_start_matches('\u{FEFF}')).map_err(|_| bad(tr!("不是有效的 JSON", "it isn't valid JSON", "有効なJSONではありません")))?;
     let string = |key: &str| match root.get(key) {
         Some(Value::Str(s)) => Ok(s.trim().to_string()),
-        _ => Err(bad(&trf!("缺少 {key}", "{key} is missing"))),
+        _ => Err(bad(&trf!("缺少 {key}", "{key} is missing", "{key} がありません"))),
     };
     let version = string("version")?;
     if Version::parse(&version).is_none() {
-        return Err(bad(tr!("version 不是有效的版本號", "version isn't a valid version number")));
+        return Err(bad(tr!("version 不是有效的版本號", "version isn't a valid version number", "versionは有効なバージョン番号ではありません")));
     }
     let url = string("url")?;
     if split_https_url(&url).is_none() {
-        return Err(bad(tr!("url 必須是 https 網址", "url must be an https address")));
+        return Err(bad(tr!("url 必須是 https 網址", "url must be an https address", "urlはhttpsアドレスでなければなりません")));
     }
-    let sha256 = parse_hex32(&string("sha256")?).ok_or_else(|| bad(tr!("sha256 必須是 64 個十六進位字元", "sha256 must be 64 hexadecimal characters")))?;
+    let sha256 = parse_hex32(&string("sha256")?).ok_or_else(|| bad(tr!("sha256 必須是 64 個十六進位字元", "sha256 must be 64 hexadecimal characters", "sha256は 64 文字の 16 進数である必要があります")))?;
     let size = match root.get("size") {
         Some(Value::Num(n)) if n.fract() == 0.0 && *n >= 1.0 && *n <= MAX_SETUP_BYTES as f64 => *n as u64,
-        _ => return Err(bad(tr!("size 必須是安裝程式的位元組數", "size must be the installer's size in bytes"))),
+        _ => return Err(bad(tr!("size 必須是安裝程式的位元組數", "size must be the installer's size in bytes", "sizeはインストーラーのサイズ（バイト単位）である必要があります"))),
     };
     let text_field = |key: &str| match root.get(key) {
         None | Some(Value::Null) => Ok(String::new()),
         Some(Value::Str(s)) => Ok(clean_notes(s)),
-        Some(_) => Err(bad(&trf!("{key} 必須是文字", "{key} must be text"))),
+        Some(_) => Err(bad(&trf!("{key} 必須是文字", "{key} must be text", "{key} はテキストである必要があります"))),
     };
     let notes = text_field("notes")?;
     let notes_en = text_field("notes_en")?;

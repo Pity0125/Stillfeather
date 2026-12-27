@@ -90,22 +90,25 @@ pub fn error_text(code: u32) -> String {
         53 | 67 => {
             return tr!(
                 "找不到電腦或共用資料夾。請確認對方電腦開著、在同一個網路、有開啟檔案共用。",
-                "Can't find the computer or shared folder. Make sure the other computer is on, on the same network, and has file sharing turned on."
+                "Can't find the computer or shared folder. Make sure the other computer is on, on the same network, and has file sharing turned on.",
+                "コンピューターまたは共有フォルダーが見つかりません。相手のコンピューターの電源が入っていて、同じネットワーク上にあり、ファイル共有がオンになっていることを確認してください。"
             )
             .into()
         }
         1219 => {
             return tr!(
                 "已經用另一組帳號連到這台電腦。Windows 對同一台電腦只能用一組帳號。",
-                "You're already connected to this computer with a different account. Windows allows only one account per computer."
+                "You're already connected to this computer with a different account. Windows allows only one account per computer.",
+                "このコンピューターには既に別のアカウントで接続しています。Windowsでは、1 台のコンピューターにつき 1 つのアカウントしか使用できません。"
             )
             .into()
         }
-        1223 => return tr!("已取消。", "Cancelled.").into(),
+        1223 => return tr!("已取消。", "Cancelled.", "キャンセルしました。").into(),
         1272 => {
             return tr!(
                 "Windows 的安全性原則封鎖了訪客存取。Windows 11 24H2 之後，很多 NAS 的訪客共用都會遇到，需要在 NAS 上設定帳號。",
-                "Windows security policy blocks guest access. Many NAS guest shares hit this on Windows 11 24H2 and later; set up an account on the NAS."
+                "Windows security policy blocks guest access. Many NAS guest shares hit this on Windows 11 24H2 and later; set up an account on the NAS.",
+                "Windowsのセキュリティポリシーにより、ゲストアクセスがブロックされています。Windows 11 24H2以降では、多くのNASのゲスト共有でこの問題が発生します。NASにアカウントを設定してください。"
             )
             .into()
         }
@@ -125,7 +128,7 @@ pub fn error_text(code: u32) -> String {
     };
     let text = from_wide(&buf[..n as usize]).trim().to_string();
     if text.is_empty() {
-        trf!("Windows 錯誤 {code}", "Windows error {code}")
+        trf!("Windows 錯誤 {code}", "Windows error {code}", "Windowsエラー {code}")
     } else {
         text
     }
@@ -361,7 +364,7 @@ pub fn full_path(input: &str) -> Result<String, String> {
 pub fn full_path_in(input: &str, base: Option<&str>) -> Result<String, String> {
     let trimmed = input.trim().trim_matches('"');
     if trimmed.is_empty() {
-        return Err(tr!("路徑為空白。", "The path is blank.").into());
+        return Err(tr!("路徑為空白。", "The path is blank.", "パスが空です。").into());
     }
     // 「網路」頁和網路上的裝置是記號，不是路徑
     if trimmed == feather_core::paths::NETWORK_PAGE || feather_core::paths::is_network_device(trimmed) {

@@ -432,12 +432,12 @@ pub fn drive_name(root: &str, label: &str, kind: DriveKind) -> Option<String> {
         label.to_string()
     } else {
         match kind {
-            DriveKind::Fixed => tr!("本機磁碟", "Local Disk"),
-            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive"),
-            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
-            DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
-            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
-            DriveKind::Device => tr!("行動裝置", "Portable Device"),
+            DriveKind::Fixed => tr!("本機磁碟", "Local Disk", "ローカル ディスク"),
+            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive", "USBドライブ"),
+            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive", "DVDドライブ"),
+            DriveKind::Network => tr!("網路磁碟機", "Network Drive", "ネットワーク ドライブ"),
+            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk", "RAMディスク"),
+            DriveKind::Device => tr!("行動裝置", "Portable Device", "ポータブルデバイス"),
         }
         .to_string()
     };
@@ -555,7 +555,7 @@ pub fn is_network_listing_dir(dir: &str) -> bool {
 /// 路徑列裡代表「本機」頁的寫法（不分大小寫，結尾的反斜線不算）
 pub fn is_drives_alias(text: &str) -> bool {
     let t = text.trim().trim_end_matches('\\');
-    ["本機", "本机", "此電腦", "此电脑", "this pc", DRIVES_PAGE, "shell:mycomputerfolder", "::{20d04fe0-3aea-1069-a2d8-08002b30309d}"]
+    ["本機", "本机", "此電腦", "此电脑", "this pc", "pc", DRIVES_PAGE, "shell:mycomputerfolder", "::{20d04fe0-3aea-1069-a2d8-08002b30309d}"]
         .iter()
         .any(|a| t.eq_ignore_ascii_case(a))
 }
@@ -564,7 +564,7 @@ pub fn is_drives_alias(text: &str) -> bool {
 pub fn drives_page_title() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::Simplified => "此电脑",
-        _ => tr!("本機", "This PC"),
+        _ => tr!("本機", "This PC", "PC"),
     }
 }
 
@@ -572,14 +572,14 @@ pub fn drives_page_title() -> &'static str {
 pub fn network_page_title() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::Simplified => "网络",
-        _ => tr!("網路", "Network"),
+        _ => tr!("網路", "Network", "ネットワーク"),
     }
 }
 
 /// 分頁標題：資料夾名稱，根目錄則顯示整個根路徑。
 pub fn tab_title(path: &str) -> String {
     if path.is_empty() {
-        return tr!("新分頁", "New tab").to_string();
+        return tr!("新分頁", "New tab", "新しいタブ").to_string();
     }
     if path == DRIVES_PAGE {
         return drives_page_title().to_string();

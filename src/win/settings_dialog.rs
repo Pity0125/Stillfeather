@@ -192,27 +192,27 @@ const THEME_COLUMNS: usize = 4;
 
 fn page_title(page: usize) -> &'static str {
     match page {
-        P_TEXT => tr!("文字與語言", "Text & language"),
-        P_SHORTCUTS => tr!("快速鍵", "Shortcuts"),
-        P_THEME | P_BRAND => tr!("個人化", "Personalization"),
-        P_SIDEBAR => tr!("側欄", "Sidebar"),
-        P_STARTUP => tr!("起始畫面", "On startup"),
-        P_BROWSE => tr!("檔案瀏覽", "Browsing"),
-        P_COLUMNS => tr!("清單欄位", "List columns"),
-        P_PREVIEW => tr!("預覽視窗", "Preview"),
-        P_WINDOWS => tr!("Windows 整合", "Windows integration"),
-        P_BACKUP => tr!("匯入與匯出", "Import & export"),
-        P_MENU => tr!("右鍵選單", "Right-click menu"),
-        P_FEEDBACK => tr!("意見回報", "Feedback"),
-        _ => tr!("關於與更新", "About & updates"),
+        P_TEXT => tr!("文字與語言", "Text & language", "テキストと言語"),
+        P_SHORTCUTS => tr!("快速鍵", "Shortcuts", "ショートカットキー"),
+        P_THEME | P_BRAND => tr!("個人化", "Personalization", "個人用設定"),
+        P_SIDEBAR => tr!("側欄", "Sidebar", "サイドバー"),
+        P_STARTUP => tr!("起始畫面", "On startup", "起動時"),
+        P_BROWSE => tr!("檔案瀏覽", "Browsing", "参照"),
+        P_COLUMNS => tr!("清單欄位", "List columns", "一覧の列"),
+        P_PREVIEW => tr!("預覽視窗", "Preview", "プレビュー"),
+        P_WINDOWS => tr!("Windows 整合", "Windows integration", "Windowsとの統合"),
+        P_BACKUP => tr!("匯入與匯出", "Import & export", "インポートとエクスポート"),
+        P_MENU => tr!("右鍵選單", "Right-click menu", "右クリックメニュー"),
+        P_FEEDBACK => tr!("意見回報", "Feedback", "フィードバック"),
+        _ => tr!("關於與更新", "About & updates", "バージョン情報と更新"),
     }
 }
 
 /// 「還原預設值」寫的範圍：「個人化」的兩個分頁各還原各的
 fn reset_name(page: usize) -> &'static str {
     match page {
-        P_THEME => tr!("主題與顏色", "Theme & colors"),
-        P_BRAND => tr!("左上角圖示", "Top-left logo"),
+        P_THEME => tr!("主題與顏色", "Theme & colors", "テーマと色"),
+        P_BRAND => tr!("左上角圖示", "Top-left logo", "左上のロゴ"),
         _ => page_title(page),
     }
 }
@@ -237,34 +237,34 @@ fn page_glyph(page: usize) -> char {
 }
 
 fn size_label(i: usize) -> &'static str {
-    [tr!("標準", "Standard"), tr!("大", "Large"), tr!("更大", "Larger"), tr!("最大", "Largest")][i.min(3)]
+    [tr!("標準", "Standard", "標準"), tr!("大", "Large", "大"), tr!("更大", "Larger", "大きめ"), tr!("最大", "Largest", "最大")][i.min(3)]
 }
 
 /// 「清單欄位」的勾選方塊文字（和清單的欄位標題相同）
 fn column_label(column: usize) -> &'static str {
     match column {
-        sorting::COL_SIZE => tr!("大小", "Size"),
-        sorting::COL_TYPE => tr!("類型", "Type"),
-        sorting::COL_MODIFIED => tr!("修改日期", "Date modified"),
-        sorting::COL_TAKEN => tr!("拍攝日期", "Date taken"),
-        sorting::COL_DIMENSIONS => tr!("尺寸", "Dimensions"),
-        sorting::COL_DURATION => tr!("長度", "Length"),
-        sorting::COL_NOTE => tr!("備註", "Notes"),
-        _ => tr!("所在位置", "Location"),
+        sorting::COL_SIZE => tr!("大小", "Size", "サイズ"),
+        sorting::COL_TYPE => tr!("類型", "Type", "種類"),
+        sorting::COL_MODIFIED => tr!("修改日期", "Date modified", "更新日時"),
+        sorting::COL_TAKEN => tr!("拍攝日期", "Date taken", "撮影日時"),
+        sorting::COL_DIMENSIONS => tr!("尺寸", "Dimensions", "大きさ"),
+        sorting::COL_DURATION => tr!("長度", "Length", "長さ"),
+        sorting::COL_NOTE => tr!("備註", "Notes", "メモ"),
+        _ => tr!("所在位置", "Location", "場所"),
     }
 }
 
 /// 狀態列檢視按鈕的選項文字（比選單上的短，一列放得下四個）
 fn view_pill_text(m: ViewMode) -> &'static str {
     match m {
-        ViewMode::ExtraLarge => tr!("超大圖示", "Extra large"),
-        ViewMode::Large => tr!("大圖示", "Large"),
-        ViewMode::Medium => tr!("中圖示", "Medium"),
-        ViewMode::Small => tr!("小圖示", "Small"),
-        ViewMode::List => tr!("清單", "List"),
-        ViewMode::Details => tr!("詳細資料", "Details"),
-        ViewMode::Tiles => tr!("並排", "Tiles"),
-        ViewMode::Content => tr!("內容", "Content"),
+        ViewMode::ExtraLarge => tr!("超大圖示", "Extra large", "特大"),
+        ViewMode::Large => tr!("大圖示", "Large", "大"),
+        ViewMode::Medium => tr!("中圖示", "Medium", "中アイコン"),
+        ViewMode::Small => tr!("小圖示", "Small", "小"),
+        ViewMode::List => tr!("清單", "List", "一覧"),
+        ViewMode::Details => tr!("詳細資料", "Details", "詳細"),
+        ViewMode::Tiles => tr!("並排", "Tiles", "並べて表示"),
+        ViewMode::Content => tr!("內容", "Content", "コンテンツ"),
     }
 }
 
@@ -304,7 +304,7 @@ impl SizeKind {
         match self.steps().iter().position(|p| *p == pct) {
             Some(i) => {
                 let name = size_label(i);
-                trf!("{name}（{pct}%）", "{name} ({pct}%)")
+                trf!("{name}（{pct}%）", "{name} ({pct}%)", "{name}（{pct}%）")
             }
             None => format!("{pct}%"),
         }
@@ -569,12 +569,12 @@ pub fn update_status(text: &str) -> bool {
 /// 設定開著時，告訴使用者有新版本：「檢查更新」改成「立即更新」，按下就儲存設定、關閉並開始更新。
 /// 設定沒有開著時回傳 false。
 pub fn update_found(version: &str) -> bool {
-    if !update_status(&trf!("有新版本 {version}", "{version} available")) {
+    if !update_status(&trf!("有新版本 {version}", "{version} available", "{version} が利用可能です")) {
         return false;
     }
     let button = UPDATE_BUTTON.load(Ordering::Relaxed);
     if button != 0 {
-        set_window_text(button, tr!("立即更新", "Update now"));
+        set_window_text(button, tr!("立即更新", "Update now", "今すぐ更新"));
         controls::set_primary(button);
         unsafe {
             InvalidateRect(button, std::ptr::null(), 0);
@@ -592,10 +592,10 @@ pub fn take_update_now() -> bool {
 /// 設定開著時，顯示檢查失敗的原因（對話方塊開在設定上方）。設定沒有開著時回傳 false。
 pub fn update_failed(error: &str) -> bool {
     let dlg = DIALOG.load(Ordering::Relaxed);
-    if dlg == 0 || !update_status(tr!("檢查失敗", "Check failed")) {
+    if dlg == 0 || !update_status(tr!("檢查失敗", "Check failed", "確認に失敗しました")) {
         return false;
     }
-    super::dialog::Spec::new(super::dialog::Icon::Warning, tr!("無法檢查更新", "Couldn't check for updates")).body(error).show(dlg);
+    super::dialog::Spec::new(super::dialog::Icon::Warning, tr!("無法檢查更新", "Couldn't check for updates", "更新を確認できませんでした")).body(error).show(dlg);
     true
 }
 
@@ -640,7 +640,7 @@ fn save(hwnd: HWND, st: &mut State) -> bool {
             };
             if let Err(e) = written {
                 show_page(hwnd, st, P_BRAND);
-                super::dialog::error(hwnd, tr!("無法儲存側欄圖示", "Couldn't save the sidebar logo"), &e);
+                super::dialog::error(hwnd, tr!("無法儲存側欄圖示", "Couldn't save the sidebar logo", "サイドバーのロゴを保存できませんでした"), &e);
                 return false;
             }
             st.result = Some(s);
@@ -655,7 +655,7 @@ fn save(hwnd: HWND, st: &mut State) -> bool {
         }
         Err((page, e)) => {
             show_page(hwnd, st, page);
-            super::dialog::Spec::new(super::dialog::Icon::Warning, tr!("設定有誤", "Invalid setting")).body(&e).show(hwnd);
+            super::dialog::Spec::new(super::dialog::Icon::Warning, tr!("設定有誤", "Invalid setting", "無効な設定")).body(&e).show(hwnd);
             false
         }
     }
@@ -772,7 +772,7 @@ unsafe fn send_feedback(dlg: HWND, st: &mut State) {
     }
     let text = window_text(st.feedback);
     let Some(message) = feedback::clean(&text) else {
-        set_window_text(st.feedback_note, tr!("請先寫下問題或建議。", "Write your problem or suggestion first."));
+        set_window_text(st.feedback_note, tr!("請先寫下問題或建議。", "Write your problem or suggestion first.", "まず問題や提案を入力してください。"));
         SetFocus(st.feedback);
         return;
     };
@@ -787,16 +787,17 @@ unsafe fn send_feedback(dlg: HWND, st: &mut State) {
     let body = feedback::payload(&message, super::update::VERSION, windows_build(), feather_core::i18n::lang());
     std::thread::spawn(move || {
         let result = match super::update::post_json(feedback::ENDPOINT, &body, feedback::REFERER, feedback::REPLY_WAIT_MS) {
-            Err(super::update::PostError::Network(e)) => Err(trf!("意見回報沒有送出：{e}", "Feedback not sent: {e}")),
+            Err(super::update::PostError::Network(e)) => Err(trf!("意見回報沒有送出：{e}", "Feedback not sent: {e}", "フィードバックは送信されませんでした: {e}")),
             // 內容已經送到：FormSubmit 常常先寄出信、很久才回應，不必等它（實際上信都有寄到）
             Err(super::update::PostError::NoReply) => Ok(()),
             Ok((status, text)) => feedback::outcome(status, &text).map_err(|f| match f {
                 Failure::NeedsActivation => tr!(
                     "意見回報沒有送出：回報信箱還沒啟用（開發者要先按啟用信裡的連結），請稍後再試。",
-                    "Feedback not sent: the feedback inbox isn't activated yet (the developer needs to click the link in the activation email). Please try again later."
+                    "Feedback not sent: the feedback inbox isn't activated yet (the developer needs to click the link in the activation email). Please try again later.",
+                    "フィードバックは送信されませんでした: フィードバックの受信箱がまだ有効化されていません（開発者が有効化メールのリンクをクリックする必要があります）。後でもう一度お試しください。"
                 )
                 .to_string(),
-                Failure::Rejected(m) => trf!("意見回報沒有送出：{m}", "Feedback not sent: {m}"),
+                Failure::Rejected(m) => trf!("意見回報沒有送出：{m}", "Feedback not sent: {m}", "フィードバックは送信されませんでした: {m}"),
             }),
         };
         if let Ok(mut f) = FEEDBACK.lock() {
@@ -829,13 +830,15 @@ unsafe fn show_feedback_sending(_dlg: HWND, st: &State, secs: u64) {
     let text = if secs < 2 {
         tr!(
             "傳送中…可以直接關掉設定視窗，會在背景繼續傳送，送好時狀態列會說明。",
-            "Sending… You can close Settings; it keeps sending in the background and the status bar will say when it's done."
+            "Sending… You can close Settings; it keeps sending in the background and the status bar will say when it's done.",
+            "送信中…設定を閉じてもかまいません。バックグラウンドで送信が続き、完了するとステータスバーに表示されます。"
         )
         .to_string()
     } else {
         trf!(
             "傳送中…（{secs} 秒）可以直接關掉設定視窗，會在背景繼續傳送，送好時狀態列會說明。",
-            "Sending… ({secs} s) You can close Settings; it keeps sending in the background and the status bar will say when it's done."
+            "Sending… ({secs} s) You can close Settings; it keeps sending in the background and the status bar will say when it's done.",
+            "送信中…（{secs} 秒）設定を閉じてもかまいません。バックグラウンドで送信が続き、完了するとステータスバーに表示されます。"
         )
     };
     set_window_text(st.feedback_note, &text);
@@ -881,11 +884,11 @@ unsafe fn feedback_done(dlg: HWND, st: &mut State) {
     match result {
         Ok(()) => {
             set_window_text(st.feedback, "");
-            set_window_text(st.feedback_note, tr!("已送出，謝謝你的回報！", "Sent. Thanks for your feedback!"));
+            set_window_text(st.feedback_note, tr!("已送出，謝謝你的回報！", "Sent. Thanks for your feedback!", "送信しました。フィードバックありがとうございます！"));
         }
         Err(e) => set_window_text(
             st.feedback_note,
-            &trf!("{e} 可以再按一次「送出」，或改用右下角的「到 GitHub 回報」。", "{e} You can press Send again, or use Report on GitHub at the bottom right."),
+            &trf!("{e} 可以再按一次「送出」，或改用右下角的「到 GitHub 回報」。", "{e} You can press Send again, or use Report on GitHub at the bottom right.", "{e} もう一度「送信」を押すか、右下の「GitHubで報告」を使用してください。"),
         ),
     }
 }
@@ -911,11 +914,11 @@ unsafe fn open_issues(dlg: HWND, st: &State) {
         return;
     }
     let text = if rc <= 32 {
-        tr!("打不開瀏覽器，請自己到 github.com/Pity0125/Stillfeather/issues 回報。", "Couldn't open a browser. Please go to github.com/Pity0125/Stillfeather/issues yourself.")
+        tr!("打不開瀏覽器，請自己到 github.com/Pity0125/Stillfeather/issues 回報。", "Couldn't open a browser. Please go to github.com/Pity0125/Stillfeather/issues yourself.", "ブラウザーを開けませんでした。github.com/Pity0125/Stillfeather/issuesに直接アクセスしてください。")
     } else if copied {
-        tr!("已開啟 GitHub 的回報頁面，寫好的內容也複製好了，在那邊貼上即可（需要 GitHub 帳號）。", "Opened the GitHub issues page, and copied what you wrote so you can paste it there (needs a GitHub account).")
+        tr!("已開啟 GitHub 的回報頁面，寫好的內容也複製好了，在那邊貼上即可（需要 GitHub 帳號）。", "Opened the GitHub issues page, and copied what you wrote so you can paste it there (needs a GitHub account).", "GitHubのIssuesページを開き、入力した内容を貼り付けられるようにコピーしました（GitHubアカウントが必要です）。")
     } else {
-        tr!("已開啟 GitHub 的回報頁面（需要 GitHub 帳號）。", "Opened the GitHub issues page (needs a GitHub account).")
+        tr!("已開啟 GitHub 的回報頁面（需要 GitHub 帳號）。", "Opened the GitHub issues page (needs a GitHub account).", "GitHubのIssuesページを開きました（GitHubアカウントが必要です）。")
     };
     set_window_text(st.feedback_note, text);
 }
@@ -941,7 +944,7 @@ fn button(parent: HWND, cid: u16, kind: Kind, text: &str, r: RECT, fonts: &Fonts
     h
 }
 
-const LANGUAGES: [Language; 4] = [Language::System, Language::Chinese, Language::SimplifiedChinese, Language::English];
+const LANGUAGES: [Language; 5] = [Language::System, Language::Chinese, Language::SimplifiedChinese, Language::English, Language::Japanese];
 const THEMES: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
 
 fn check_one(group: &[HWND], index: Option<usize>) {
@@ -953,13 +956,13 @@ fn check_one(group: &[HWND], index: Option<usize>) {
 /// 「右鍵選單」清單的內容：Stillfeather 自己的命令（常用的預設勾好），後面是看過的其他程式項目
 fn menu_rows(show: &[String], hide: &[String]) -> Vec<checklist::Row> {
     let check = |label: String, keys: Vec<(String, bool)>| checklist::Row::Check { on: keys.iter().any(|(k, default)| menufilter::shown(k, *default, show, hide)), label, keys };
-    let mut rows = vec![checklist::Row::Header(tr!("Stillfeather 的項目", "Stillfeather's items").to_string())];
+    let mut rows = vec![checklist::Row::Header(tr!("Stillfeather 的項目", "Stillfeather's items", "Stillfeatherの項目").to_string())];
     rows.extend(menufilter::BUILTINS.iter().map(|(key, default)| check(builtin_label(key).to_string(), vec![(key.to_string(), *default)])));
-    rows.push(checklist::Row::Header(tr!("其他程式加的項目", "Items added by other apps").to_string()));
+    rows.push(checklist::Row::Header(tr!("其他程式加的項目", "Items added by other apps", "他のアプリが追加した項目").to_string()));
     let mut known = super::menuitems::load();
     known.sort_by_cached_key(|i| i.label.to_lowercase());
     if known.is_empty() {
-        rows.push(checklist::Row::Note(tr!("正在向各程式詢問，或還沒有看到任何項目…", "Asking your apps, or nothing has been found yet…").to_string()));
+        rows.push(checklist::Row::Note(tr!("正在向各程式詢問，或還沒有看到任何項目…", "Asking your apps, or nothing has been found yet…", "アプリに問い合わせ中か、まだ何も見つかっていません…").to_string()));
     }
     // 名稱相同的（例如「開啟檔案」有時是子選單、有時是命令）合成一列
     for same in known.chunk_by(|a, b| a.label == b.label) {
@@ -970,27 +973,27 @@ fn menu_rows(show: &[String], hide: &[String]) -> Vec<checklist::Row> {
 
 fn builtin_label(key: &str) -> &'static str {
     match key {
-        "open" => tr!("開啟", "Open"),
-        "newtab" => tr!("在新分頁中開啟", "Open in new tab"),
-        "powershell" => tr!("在這裡開啟 PowerShell", "Open PowerShell here"),
-        "location" => tr!("開啟檔案位置", "Open file location"),
-        "preview" => tr!("快速預覽", "Quick Look"),
-        "cut" => tr!("剪下", "Cut"),
-        "copy" => tr!("複製", "Copy"),
-        "paste" => tr!("貼上", "Paste"),
-        "rename" => tr!("重新命名", "Rename"),
-        "delete" => tr!("刪除", "Delete"),
-        "pin" => tr!("加入／移出常用位置", "Add to / remove from Favorites"),
-        "note" => tr!("備註", "Note"),
-        "tofolder" => tr!("移到新資料夾", "Move to new folder"),
-        "copypath" => tr!("複製路徑", "Copy as path"),
-        "properties" => tr!("內容", "Properties"),
-        "view" => tr!("檢視（空白處）", "View (empty space)"),
-        "sort" => tr!("排序方式（空白處）", "Sort by (empty space)"),
-        "undo" => tr!("復原", "Undo"),
-        "refresh" => tr!("重新整理", "Refresh"),
-        "newfolder" => tr!("新增資料夾", "New folder"),
-        _ => tr!("全選", "Select all"),
+        "open" => tr!("開啟", "Open", "開く"),
+        "newtab" => tr!("在新分頁中開啟", "Open in new tab", "新しいタブで開く"),
+        "powershell" => tr!("在這裡開啟 PowerShell", "Open PowerShell here", "ここでPowerShellを開く"),
+        "location" => tr!("開啟檔案位置", "Open file location", "ファイルの場所を開く"),
+        "preview" => tr!("快速預覽", "Quick Look", "Quick Look"),
+        "cut" => tr!("剪下", "Cut", "切り取り"),
+        "copy" => tr!("複製", "Copy", "コピー"),
+        "paste" => tr!("貼上", "Paste", "貼り付け"),
+        "rename" => tr!("重新命名", "Rename", "名前の変更"),
+        "delete" => tr!("刪除", "Delete", "削除"),
+        "pin" => tr!("加入／移出常用位置", "Add to / remove from Favorites", "お気に入りに追加／お気に入りから削除"),
+        "note" => tr!("備註", "Note", "メモ"),
+        "tofolder" => tr!("移到新資料夾", "Move to new folder", "新しいフォルダーへ移動"),
+        "copypath" => tr!("複製路徑", "Copy as path", "パスとしてコピー"),
+        "properties" => tr!("內容", "Properties", "プロパティ"),
+        "view" => tr!("檢視（空白處）", "View (empty space)", "表示（空白部分）"),
+        "sort" => tr!("排序方式（空白處）", "Sort by (empty space)", "並べ替え項目（空白部分）"),
+        "undo" => tr!("復原", "Undo", "元に戻す"),
+        "refresh" => tr!("重新整理", "Refresh", "最新の情報に更新"),
+        "newfolder" => tr!("新增資料夾", "New folder", "新しいフォルダー"),
+        _ => tr!("全選", "Select all", "すべて選択"),
     }
 }
 
@@ -1108,17 +1111,17 @@ fn win_e_changed(st: &State) {
     set_window_text(
         st.in_use_note,
         if on {
-            tr!("桌面上刪除、搬移時檔案被程式開著：列出是哪個程式，可以勾選結束、略過或重試（和攔截 Win+E 同一個背景小程式）。", "When a delete or move on the desktop hits a file that's open: lists the programs so you can close them, skip or try again (the same background helper as Win+E).")
+            tr!("桌面上刪除、搬移時檔案被程式開著：列出是哪個程式，可以勾選結束、略過或重試（和攔截 Win+E 同一個背景小程式）。", "When a delete or move on the desktop hits a file that's open: lists the programs so you can close them, skip or try again (the same background helper as Win+E).", "デスクトップでの削除や移動で開いているファイルに当たったとき、プログラムを一覧表示します。閉じる、スキップする、再試行することができます（Win+Eと同じバックグラウンドヘルパーです）。")
         } else {
-            tr!("要先勾選上面的「設為預設檔案總管」才能使用。", "Turn on “Set as default file manager” above first.")
+            tr!("要先勾選上面的「設為預設檔案總管」才能使用。", "Turn on “Set as default file manager” above first.", "まず上にある「既定のファイルマネージャーにする」をオンにしてください。")
         },
     );
     set_window_text(
         st.win_e_note,
         if on {
-            tr!("新版 Windows 11 需要；開著時會在背景執行一個小程式。", "Needed on newer Windows 11; runs a small helper in the background.")
+            tr!("新版 Windows 11 需要；開著時會在背景執行一個小程式。", "Needed on newer Windows 11; runs a small helper in the background.", "新しいWindows 11で必要です。有効にすると、小さなヘルパーがバックグラウンドで動作します。")
         } else {
-            tr!("要先勾選上面的「設為預設檔案總管」才能使用：Win+E 只會開預設的檔案總管。", "Turn on “Set as default file manager” above first: Win+E only opens the default file manager.")
+            tr!("要先勾選上面的「設為預設檔案總管」才能使用：Win+E 只會開預設的檔案總管。", "Turn on “Set as default file manager” above first: Win+E only opens the default file manager.", "まず上にある「既定のファイルマネージャーにする」をオンにしてください。Win+Eでは既定のファイルマネージャーしか開きません。")
         },
     );
 }
@@ -1200,32 +1203,32 @@ fn logo_header(st: &State, look: Look) -> brand::Header {
 /// 位置的說明：「原本的位置」或「往右 4、往下 2」（邏輯像素）
 fn position_text(dx: i32, dy: i32) -> String {
     if dx == 0 && dy == 0 {
-        return tr!("原本的位置", "Original position").to_string();
+        return tr!("原本的位置", "Original position", "元の位置").to_string();
     }
     let mut parts = Vec::new();
     let (x, y) = (dx.abs(), dy.abs());
     match dx.signum() {
-        1 => parts.push(trf!("往右 {x}", "{x} right")),
-        -1 => parts.push(trf!("往左 {x}", "{x} left")),
+        1 => parts.push(trf!("往右 {x}", "{x} right", "右へ {x}")),
+        -1 => parts.push(trf!("往左 {x}", "{x} left", "左へ {x}")),
         _ => {}
     }
     match dy.signum() {
-        1 => parts.push(trf!("往下 {y}", "{y} down")),
-        -1 => parts.push(trf!("往上 {y}", "{y} up")),
+        1 => parts.push(trf!("往下 {y}", "{y} down", "下へ {y}")),
+        -1 => parts.push(trf!("往上 {y}", "{y} up", "上へ {y}")),
         _ => {}
     }
-    parts.join(tr!("、", ", "))
+    parts.join(tr!("、", ", ", "、"))
 }
 
 /// 「換成圖片…」：用 Stillfeather 的選擇器選一張圖片，在另一個程序解碼（第三方的解碼器出錯也不影響），按「儲存」才寫入
 fn pick_logo(dlg: HWND, st: &mut State) {
     use feather_core::picker::FileType;
     let types = vec![
-        FileType { name: tr!("圖片 (PNG、JPG…)", "Images (PNG, JPG…)").into(), spec: "*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.ico;*.webp;*.heic;*.heif;*.tif;*.tiff".into() },
-        FileType { name: tr!("所有檔案", "All files").into(), spec: "*.*".into() },
+        FileType { name: tr!("圖片 (PNG、JPG…)", "Images (PNG, JPG…)", "画像 (PNG、JPG…)").into(), spec: "*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.ico;*.webp;*.heic;*.heif;*.tif;*.tiff".into() },
+        FileType { name: tr!("所有檔案", "All files", "すべてのファイル").into(), spec: "*.*".into() },
     ];
     let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
-    let Some(path) = super::picker::choose_file(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo"), tr!("使用這張圖片", "Use this picture"), types, &pictures) else { return };
+    let Some(path) = super::picker::choose_file(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo", "サイドバーロゴの画像を選択"), tr!("使用這張圖片", "Use this picture", "この画像を使う"), types, &pictures) else { return };
     let decoded = unsafe {
         let old = SetCursor(LoadCursorW(0, IDC_WAIT as *const u16));
         let r = super::preview::decode_image(&path, feather_core::brand::MAX_EDGE as i32);
@@ -1235,7 +1238,7 @@ fn pick_logo(dlg: HWND, st: &mut State) {
     let logo = match decoded {
         Ok(img) => Logo::from_decoded(img.width as u32, img.height as u32, img.pixels),
         Err(e) => {
-            super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture"), &e);
+            super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture", "この画像は使用できません"), &e);
             return;
         }
     };
@@ -1244,45 +1247,46 @@ fn pick_logo(dlg: HWND, st: &mut State) {
             *st.logo_choice.borrow_mut() = LogoChoice::New(l);
             brand_changed(st);
         }
-        None => super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture"), tr!("圖片的大小不對。", "The picture has an invalid size.")),
+        None => super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture", "この画像は使用できません"), tr!("圖片的大小不對。", "The picture has an invalid size.", "画像のサイズが無効です。")),
     }
 }
 
 fn settings_types() -> Vec<feather_core::picker::FileType> {
-    vec![feather_core::picker::FileType { name: tr!("Stillfeather 設定 (*.json)", "Stillfeather settings (*.json)").into(), spec: "*.json".into() }]
+    vec![feather_core::picker::FileType { name: tr!("Stillfeather 設定 (*.json)", "Stillfeather settings (*.json)", "Stillfeather設定 (*.json)").into(), spec: "*.json".into() }]
 }
 
 /// 「匯出設定…」：目前視窗裡看到的設定（還沒按儲存的也算）
 fn export_settings(dlg: HWND, st: &State) {
     let settings = match collect(st) {
         Ok(s) => s,
-        Err((_, e)) => return super::dialog::error(dlg, tr!("設定有誤", "Invalid setting"), &e),
+        Err((_, e)) => return super::dialog::error(dlg, tr!("設定有誤", "Invalid setting", "無効な設定"), &e),
     };
     let documents = super::fs::known_folder(&super::fs::FOLDERID_DOCUMENTS).unwrap_or_default();
-    let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json");
-    let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings"), tr!("匯出", "Export"), settings_types(), "json", name, &documents) else { return };
+    let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json", "Stillfeatherの設定.json");
+    let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings", "設定をエクスポート"), tr!("匯出", "Export", "エクスポート"), settings_types(), "json", name, &documents) else { return };
     let logo = st.effective_logo().map(|l| l.encode());
     match super::backup::text(&settings, logo).and_then(|text| app::write_atomic(&path, &text)) {
-        Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}")),
-        Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings"), &e),
+        Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}", "{path}にエクスポートしました")),
+        Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings", "設定をエクスポートできませんでした"), &e),
     }
 }
 
 /// 「匯入設定…」：讀得懂、使用者確認後關掉設定視窗，由主視窗套用（見 backup.rs）
 fn import_settings(dlg: HWND, st: &mut State) {
     let documents = super::fs::known_folder(&super::fs::FOLDERID_DOCUMENTS).unwrap_or_default();
-    let Some(path) = super::picker::choose_file(dlg, tr!("匯入設定", "Import settings"), tr!("匯入", "Import"), settings_types(), &documents) else { return };
+    let Some(path) = super::picker::choose_file(dlg, tr!("匯入設定", "Import settings", "設定をインポート"), tr!("匯入", "Import", "インポート"), settings_types(), &documents) else { return };
     let package = match super::backup::read(&path) {
         Ok(p) => p,
-        Err(e) => return super::dialog::error(dlg, tr!("無法匯入設定", "Couldn't import the settings"), &e),
+        Err(e) => return super::dialog::error(dlg, tr!("無法匯入設定", "Couldn't import the settings", "設定をインポートできませんでした"), &e),
     };
     let summary = super::backup::summary(&package);
     let before = super::backup::BEFORE_IMPORT;
     let body = trf!(
         "檔案裡有：\n{summary}\n\n目前的設定和釘選會換成檔案裡的；備註和資料夾檢視是併進去，原有的不會刪。匯入前的設定會另外存成 {before}（和設定檔放在一起）。",
-        "The file contains:\n{summary}\n\nYour settings and pinned folders will be replaced; notes and folder views are merged, and existing ones are kept. Your current settings are saved first as {before}, next to the settings file."
+        "The file contains:\n{summary}\n\nYour settings and pinned folders will be replaced; notes and folder views are merged, and existing ones are kept. Your current settings are saved first as {before}, next to the settings file.",
+        "ファイルの内容:\n{summary}\n\n設定とピン留めしたフォルダーは置き換えられます。メモとフォルダーの表示は統合され、既存のものは保持されます。現在の設定は先に、設定ファイルと同じ場所に {before} として保存されます。"
     );
-    if super::dialog::confirm(dlg, super::dialog::Icon::Question, tr!("匯入這些設定？", "Import these settings?"), &body, tr!("匯入", "Import")) {
+    if super::dialog::confirm(dlg, super::dialog::Icon::Question, tr!("匯入這些設定？", "Import these settings?", "これらの設定をインポートしますか？"), &body, tr!("匯入", "Import", "インポート")) {
         st.imported = Some(Box::new(package));
         st.done = true;
     }
@@ -1290,23 +1294,23 @@ fn import_settings(dlg: HWND, st: &mut State) {
 
 /// 「複製檔案總管的釘選資料夾」：加進常用位置（主視窗跟著預覽，按「儲存」才寫入）
 fn copy_explorer_pins(dlg: HWND, st: &mut State) {
-    set_window_text(st.pins_note, tr!("正在讀取檔案總管的釘選…", "Reading File Explorer's pins…"));
+    set_window_text(st.pins_note, tr!("正在讀取檔案總管的釘選…", "Reading File Explorer's pins…", "エクスプローラーのピン留めを読み取っています…"));
     let found = match super::quickaccess::read_pins(dlg) {
         Ok(found) => found,
         Err(e) => return set_window_text(st.pins_note, &e),
     };
     let (added, left_out) = st.base.add_pins(&found);
     let mut text = if found.is_empty() {
-        tr!("檔案總管沒有釘選的資料夾。", "File Explorer has no pinned folders.").to_string()
+        tr!("檔案總管沒有釘選的資料夾。", "File Explorer has no pinned folders.", "エクスプローラーにピン留めされたフォルダーはありません。").to_string()
     } else if added.is_empty() && left_out == 0 {
-        tr!("檔案總管釘選的資料夾都已經在常用位置了。", "Everything pinned in File Explorer is already in Favorites.").to_string()
+        tr!("檔案總管釘選的資料夾都已經在常用位置了。", "Everything pinned in File Explorer is already in Favorites.", "エクスプローラーでピン留めされているものは、すべてお気に入りにあります。").to_string()
     } else {
         let n = added.len();
-        let names = added.iter().map(|p| crate::win::tree::pin_label(p)).collect::<Vec<_>>().join(tr!("、", ", "));
-        trf!("已加入 {n} 個：{names}。按「儲存」保留。", "Added {n}: {names}. Press Save to keep them.")
+        let names = added.iter().map(|p| crate::win::tree::pin_label(p)).collect::<Vec<_>>().join(tr!("、", ", ", "、"));
+        trf!("已加入 {n} 個：{names}。按「儲存」保留。", "Added {n}: {names}. Press Save to keep them.", "{n}件追加しました：{names}。保持するには「保存」を押してください。")
     };
     if left_out > 0 {
-        text.push_str(&trf!("（常用位置最多 {} 個，有 {left_out} 個沒加入）", " (Favorites holds up to {}; {left_out} weren't added)", feather_core::settings::MAX_FAVORITES));
+        text.push_str(&trf!("（常用位置最多 {} 個，有 {left_out} 個沒加入）", " (Favorites holds up to {}; {left_out} weren't added)", "（お気に入りは最大{}件までです。{left_out}件は追加されませんでした）", feather_core::settings::MAX_FAVORITES));
     }
     set_window_text(st.pins_note, &text);
 }
@@ -1320,7 +1324,7 @@ unsafe fn paint_logo_preview(hdc: HDC, st: &State) {
     let r = st.logo_preview;
     if !controls::is_checked(st.brand) {
         theme::round_rect(hdc, &r, st.k(18), Some(p.sidebar), Some(p.line));
-        let text = tr!("不顯示：資料夾樹往上補滿，說明按鈕在右上角", "Hidden: the folder tree moves up, and Help is at the top right");
+        let text = tr!("不顯示：資料夾樹往上補滿，說明按鈕在右上角", "Hidden: the folder tree moves up, and Help is at the top right", "非表示: フォルダーツリーが上に移動し、ヘルプは右上に表示されます");
         theme::draw_text(hdc, text, &r.inflate(-st.k(16), 0), st.fonts.small, p.sidebar_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
@@ -1365,8 +1369,8 @@ unsafe fn paint_logo_preview(hdc: HDC, st: &State) {
 fn start_folder_changed(st: &State) {
     let chosen = st.start_folder.borrow().clone();
     let (index, text) = match chosen.as_deref() {
-        None => (0, tr!("你的使用者資料夾", "Your user folder").to_string()),
-        Some(paths::DRIVES_PAGE) => (1, tr!("列出所有磁碟和剩餘空間", "All drives and their free space").to_string()),
+        None => (0, tr!("你的使用者資料夾", "Your user folder", "ユーザーフォルダー").to_string()),
+        Some(paths::DRIVES_PAGE) => (1, tr!("列出所有磁碟和剩餘空間", "All drives and their free space", "すべてのドライブと空き容量").to_string()),
         Some(path) => (2, path.to_string()),
     };
     check_one(&st.start_segments, Some(index));
@@ -1387,7 +1391,7 @@ fn startup_changed(st: &State) {
 /// 「新增資料夾…」：用 Stillfeather 的選擇器選一個資料夾加到清單最後面
 fn add_start_folder(dlg: HWND, st: &State) {
     let start = startlist::folders(st.start_list).pop().filter(|p| !p.starts_with("::")).unwrap_or_else(super::fs::profile_dir);
-    if let Some(path) = super::picker::choose_folder(dlg, tr!("新增起始資料夾", "Add startup folder"), tr!("加入這個資料夾", "Add this folder"), &start) {
+    if let Some(path) = super::picker::choose_folder(dlg, tr!("新增起始資料夾", "Add startup folder", "起動時のフォルダーを追加"), tr!("加入這個資料夾", "Add this folder", "このフォルダーを追加"), &start) {
         startlist::add(st.start_list, path);
     }
 }
@@ -1404,7 +1408,7 @@ fn use_open_tabs(st: &State) {
 fn pick_start_folder(dlg: HWND, st: &State) {
     let home = super::fs::profile_dir();
     let current = st.start_folder.borrow().clone().filter(|p| p != paths::DRIVES_PAGE).unwrap_or_else(|| home.clone());
-    if let Some(path) = super::picker::choose_folder(dlg, tr!("選擇起始資料夾", "Choose the start folder"), tr!("使用這個資料夾", "Use this folder"), &current) {
+    if let Some(path) = super::picker::choose_folder(dlg, tr!("選擇起始資料夾", "Choose the start folder", "起動時のフォルダーを選択"), tr!("使用這個資料夾", "Use this folder", "このフォルダーを使う"), &current) {
         *st.start_folder.borrow_mut() = (!paths::same_path(&path, &home)).then_some(path);
     }
     // 取消時選項回到原本的
@@ -1414,9 +1418,9 @@ fn pick_start_folder(dlg: HWND, st: &State) {
 /// 新分頁開哪裡（下拉選單的按鈕與選項）
 fn new_tab_name(mode: NewTab) -> &'static str {
     match mode {
-        NewTab::Current => tr!("目前的資料夾", "Current folder"),
+        NewTab::Current => tr!("目前的資料夾", "Current folder", "現在のフォルダー"),
         NewTab::ThisPc => paths::drives_page_title(),
-        NewTab::Start => tr!("起始資料夾", "Start folder"),
+        NewTab::Start => tr!("起始資料夾", "Start folder", "開始フォルダー"),
     }
 }
 
@@ -1441,11 +1445,11 @@ fn pick_new_tab(dlg: HWND, st: &State) {
 /// 雙欄第二欄的位置（下拉選單的按鈕與選項）
 fn second_pane_name(mode: SecondPane, folder: Option<&str>) -> &'static str {
     match mode {
-        SecondPane::Last => tr!("沿用上次", "Where it was last"),
-        SecondPane::Same => tr!("和左欄相同", "Same as the left pane"),
-        SecondPane::Start => tr!("起始資料夾", "Start folder"),
+        SecondPane::Last => tr!("沿用上次", "Where it was last", "前回の場所"),
+        SecondPane::Same => tr!("和左欄相同", "Same as the left pane", "左側のペインと同じ"),
+        SecondPane::Start => tr!("起始資料夾", "Start folder", "開始フォルダー"),
         SecondPane::Folder if folder == Some(paths::DRIVES_PAGE) => paths::drives_page_title(),
-        SecondPane::Folder => tr!("指定資料夾", "A chosen folder"),
+        SecondPane::Folder => tr!("指定資料夾", "A chosen folder", "指定したフォルダー"),
     }
 }
 
@@ -1455,10 +1459,10 @@ fn second_pane_changed(st: &State) {
     let folder = st.second_folder.borrow().clone();
     set_window_text(st.second_button, second_pane_name(mode, folder.as_deref()));
     let note = match mode {
-        SecondPane::Last => tr!("收起雙欄時第二欄停在哪，下次打開還在那裡", "Reopens where it was when you closed it").to_string(),
-        SecondPane::Same => tr!("每次打開雙欄，都和左欄同一個資料夾", "Always the same folder as the left pane").to_string(),
-        SecondPane::Start => tr!("每次打開雙欄，都開起始資料夾", "Always the start folder (see On startup)").to_string(),
-        SecondPane::Folder => folder.filter(|f| f != paths::DRIVES_PAGE).unwrap_or_else(|| tr!("列出所有磁碟和剩餘空間", "All drives and their free space").to_string()),
+        SecondPane::Last => tr!("收起雙欄時第二欄停在哪，下次打開還在那裡", "Reopens where it was when you closed it", "閉じたときの場所のまま再度開きます").to_string(),
+        SecondPane::Same => tr!("每次打開雙欄，都和左欄同一個資料夾", "Always the same folder as the left pane", "常に左ペインと同じフォルダー").to_string(),
+        SecondPane::Start => tr!("每次打開雙欄，都開起始資料夾", "Always the start folder (see On startup)", "常に起動時のフォルダー（「起動時」を参照）").to_string(),
+        SecondPane::Folder => folder.filter(|f| f != paths::DRIVES_PAGE).unwrap_or_else(|| tr!("列出所有磁碟和剩餘空間", "All drives and their free space", "すべてのドライブと空き容量").to_string()),
     };
     set_window_text(st.second_note, &note);
     unsafe {
@@ -1474,7 +1478,7 @@ fn pick_second_pane(dlg: HWND, st: &State) {
     const FIXED: [SecondPane; 3] = [SecondPane::Last, SecondPane::Same, SecondPane::Start];
     let mut items: Vec<menu::Item> = FIXED.iter().enumerate().map(|(i, m)| menu::Item::radio(i as u16 + 1, second_pane_name(*m, None), *m == mode)).collect();
     items.push(menu::Item::radio(4, paths::drives_page_title(), mode == SecondPane::Folder && drives));
-    items.push(menu::Item::radio(5, tr!("指定資料夾…", "Choose a folder…"), mode == SecondPane::Folder && !drives));
+    items.push(menu::Item::radio(5, tr!("指定資料夾…", "Choose a folder…", "フォルダーを選択…"), mode == SecondPane::Folder && !drives));
     match menu::drop_down(dlg, st.second_button, &items) {
         Some(c @ 1..=3) => st.second_pane.set(FIXED[c as usize - 1]),
         Some(4) => {
@@ -1483,7 +1487,7 @@ fn pick_second_pane(dlg: HWND, st: &State) {
         }
         Some(5) => {
             let current = folder.filter(|f| !f.starts_with("::")).unwrap_or_else(super::fs::profile_dir);
-            if let Some(path) = super::picker::choose_folder(dlg, tr!("選擇第二欄的資料夾", "Choose the second pane's folder"), tr!("使用這個資料夾", "Use this folder"), &current) {
+            if let Some(path) = super::picker::choose_folder(dlg, tr!("選擇第二欄的資料夾", "Choose the second pane's folder", "2つ目のペインのフォルダーを選択"), tr!("使用這個資料夾", "Use this folder", "このフォルダーを使う"), &current) {
                 st.second_pane.set(SecondPane::Folder);
                 *st.second_folder.borrow_mut() = Some(path);
             }
@@ -1511,9 +1515,9 @@ fn toggle_view_pill(st: &State, i: usize) {
 /// 檢視按鈕的說明；已經放滿了又點一個時說明原因
 fn views_note_changed(st: &State, full: bool) {
     let text = if full {
-        trf!("最多放 {} 個：先點掉一個再加。", "Up to {} buttons: remove one before adding another.", STATUS_VIEWS_MAX)
+        trf!("最多放 {} 個：先點掉一個再加。", "Up to {} buttons: remove one before adding another.", "ボタンは最大 {} 個までです。追加する前に 1 つ削除してください。", STATUS_VIEWS_MAX)
     } else {
-        trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", STATUS_VIEWS_MAX)
+        trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", "右下に最大 {} 個まで表示されます。すべてオフにすると非表示になります。", STATUS_VIEWS_MAX)
     };
     set_window_text(st.views_note, &text);
 }
@@ -1536,9 +1540,9 @@ fn custom_changed(st: &State) {
 /// 預覽方式的名稱（下拉選單的按鈕與選項）
 fn preview_mode_name(space: bool) -> &'static str {
     if space {
-        tr!("按鍵預覽", "Preview with a key")
+        tr!("按鍵預覽", "Preview with a key", "キーでプレビュー")
     } else {
-        tr!("懸停預覽", "Preview on hover")
+        tr!("懸停預覽", "Preview on hover", "ホバーでプレビュー")
     }
 }
 
@@ -1548,30 +1552,32 @@ fn preview_mode_note(space: bool) -> String {
     match (space, key) {
         (true, Some(k)) => trf!(
             "滑鼠停著不會預覽；按住{k}預覽滑鼠下的項目，放開就關閉，輕點留著。",
-            "Hovering doesn't preview; hold {k} to preview the item under the mouse (release to close), or tap to keep it open."
+            "Hovering doesn't preview; hold {k} to preview the item under the mouse (release to close), or tap to keep it open.",
+            "マウスを合わせてもプレビューされません。{k}を押したままにすると、マウスの下の項目がプレビューされます（離すと閉じます）。タップすると開いたままになります。"
         ),
-        (true, None) => tr!("還沒有設定快速預覽的快速鍵：到「快速鍵」分類設定後才能按鍵預覽。", "No key is set for quick preview yet: set one under Shortcuts.").to_string(),
+        (true, None) => tr!("還沒有設定快速預覽的快速鍵：到「快速鍵」分類設定後才能按鍵預覽。", "No key is set for quick preview yet: set one under Shortcuts.", "クイックプレビューのキーがまだ設定されていません。ショートカットで設定してください。").to_string(),
         (false, Some(k)) => trf!(
             "滑鼠停在項目上一下就預覽，移開就關閉；按住{k}放大到視窗中央，輕點留著。",
-            "Hover over an item to preview it, move away to close; hold {k} to enlarge it, or tap to keep it open."
+            "Hover over an item to preview it, move away to close; hold {k} to enlarge it, or tap to keep it open.",
+            "項目にマウスを合わせるとプレビューされ、離すと閉じます。{k}を押したままにすると拡大し、タップすると開いたままになります。"
         ),
-        (false, None) => tr!("滑鼠停在項目上一下就預覽，移開就關閉。", "Hover over an item to preview it, move away to close.").to_string(),
+        (false, None) => tr!("滑鼠停在項目上一下就預覽，移開就關閉。", "Hover over an item to preview it, move away to close.", "項目にマウスを合わせるとプレビューされ、離すと閉じます。").to_string(),
     }
 }
 
 /// 「啟用快速預覽」或預覽方式換了：下拉選單只在啟用時能用，按鈕文字與說明跟著選的方式
 fn pane_item_label(item: PaneItem) -> &'static str {
     match item {
-        PaneItem::Content => tr!("檔案內容預覽", "File content"),
-        PaneItem::Type => tr!("類型", "Type"),
-        PaneItem::Size => tr!("大小", "Size"),
-        PaneItem::Modified => tr!("修改日期", "Date modified"),
-        PaneItem::Created => tr!("建立日期", "Date created"),
-        PaneItem::Dimensions => tr!("尺寸（圖片、影片）", "Dimensions"),
-        PaneItem::Duration => tr!("長度（影片、音樂）", "Length"),
-        PaneItem::Taken => tr!("拍攝日期（相片）", "Date taken"),
-        PaneItem::Location => tr!("位置", "Location"),
-        PaneItem::Note => tr!("備註", "Note"),
+        PaneItem::Content => tr!("檔案內容預覽", "File content", "ファイルの内容"),
+        PaneItem::Type => tr!("類型", "Type", "種類"),
+        PaneItem::Size => tr!("大小", "Size", "サイズ"),
+        PaneItem::Modified => tr!("修改日期", "Date modified", "更新日時"),
+        PaneItem::Created => tr!("建立日期", "Date created", "作成日時"),
+        PaneItem::Dimensions => tr!("尺寸（圖片、影片）", "Dimensions", "大きさ"),
+        PaneItem::Duration => tr!("長度（影片、音樂）", "Length", "長さ"),
+        PaneItem::Taken => tr!("拍攝日期（相片）", "Date taken", "撮影日時"),
+        PaneItem::Location => tr!("位置", "Location", "場所"),
+        PaneItem::Note => tr!("備註", "Note", "メモ"),
     }
 }
 
@@ -1613,11 +1619,11 @@ fn sync_key_tabs(st: &State) {
 /// 功能分類按鈕上的字（英文用短一點的名稱，五個按鈕才放得下）
 fn key_tab_label(i: usize) -> &'static str {
     match i {
-        0 => tr!("分頁與雙欄", "Tabs"),
-        1 => tr!("檢視", "View"),
-        2 => tr!("移動與搜尋", "Navigation"),
-        3 => tr!("檔案與資料夾", "Files"),
-        _ => tr!("其他", "Other"),
+        0 => tr!("分頁與雙欄", "Tabs", "タブ"),
+        1 => tr!("檢視", "View", "表示"),
+        2 => tr!("移動與搜尋", "Navigation", "移動と検索"),
+        3 => tr!("檔案與資料夾", "Files", "ファイル"),
+        _ => tr!("其他", "Other", "その他"),
     }
 }
 
@@ -1633,10 +1639,11 @@ fn pick_preview_mode(dlg: HWND, st: &State) {
 /// 語言選項的名稱：用它自己的文字寫（看不懂目前的語言也找得到）
 fn language_name(l: Language) -> &'static str {
     match l {
-        Language::System => tr!("跟隨系統", "System"),
+        Language::System => tr!("跟隨系統", "System", "システム"),
         Language::Chinese => "繁體中文",
         Language::SimplifiedChinese => "简体中文",
         Language::English => "English",
+        Language::Japanese => "日本語",
     }
 }
 
@@ -1694,7 +1701,7 @@ unsafe fn paint_menu_preview(hdc: HDC, st: &State) {
     let t = app::theme();
     let r = st.size_previews[SizeKind::Menu as usize];
     theme::round_rect(hdc, &r, t.s(10), Some(t.pal.surface), Some(t.pal.line));
-    super::popup::paint_sample(hdc, &r, st.size(SizeKind::Menu), glyph::COPY, tr!("複製", "Copy"), "Ctrl+C");
+    super::popup::paint_sample(hdc, &r, st.size(SizeKind::Menu), glyph::COPY, tr!("複製", "Copy", "コピー"), "Ctrl+C");
 }
 
 /// 工具列圖示大小的預覽：主視窗動作列的圓形按鈕，用選的大小畫（放不下的不畫）
@@ -1721,7 +1728,7 @@ unsafe fn paint_icon_preview(hdc: HDC, st: &State) {
 
 /// 各分類的「還原預設值」按鈕文字：寫明只還原這個分類
 fn reset_text(page: usize) -> String {
-    trf!("還原「{}」的預設值", "Restore “{}” defaults", reset_name(page))
+    trf!("還原「{}」的預設值", "Restore “{}” defaults", "「{}」の既定値に戻す", reset_name(page))
 }
 
 /// 切換到某個分類：只顯示它的控制項，左邊的導覽跟著標示，「還原預設值」換成這個分類的
@@ -1802,7 +1809,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
         let t = if t.starts_with('#') { t } else { format!("#{t}") };
         match parse_color(&t) {
             Some((r, g, b)) => Ok(Some(color_to_hex(r, g, b))),
-            None => Err((P_THEME, tr!("自訂顏色必須是 #RRGGBB，或留白使用主題的顏色。", "Custom colors must be #RRGGBB, or leave them blank to use the theme's colors.").into())),
+            None => Err((P_THEME, tr!("自訂顏色必須是 #RRGGBB，或留白使用主題的顏色。", "Custom colors must be #RRGGBB, or leave them blank to use the theme's colors.", "カスタムカラーは#RRGGBB形式にしてください。空欄の場合はテーマの色が使用されます。").into())),
         }
     };
     // 沒勾「自訂顏色（進階）」：用主題的顏色（填過的值不保留）
@@ -1812,12 +1819,12 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.sidebar_width = window_text(st.sidebar)
         .trim()
         .parse()
-        .map_err(|_| (P_SIDEBAR, trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}.")))?;
+        .map_err(|_| (P_SIDEBAR, trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}.", "サイドバーの幅は {SIDEBAR_MIN} から {SIDEBAR_MAX} の間にしてください。")))?;
     s.split_percent = window_text(st.split)
         .trim()
         .trim_end_matches('%')
         .parse()
-        .map_err(|_| (P_BROWSE, trf!("左欄比例需介於 {SPLIT_MIN}% 與 {SPLIT_MAX}%。", "The left pane ratio must be between {SPLIT_MIN}% and {SPLIT_MAX}%.")))?;
+        .map_err(|_| (P_BROWSE, trf!("左欄比例需介於 {SPLIT_MIN}% 與 {SPLIT_MAX}%。", "The left pane ratio must be between {SPLIT_MIN}% and {SPLIT_MAX}%.", "左ペインの割合は {SPLIT_MIN}% から {SPLIT_MAX}% の間にしてください。")))?;
     s.show_brand = controls::is_checked(st.brand);
     s.custom_logo = st.logo_dims().is_some();
     s.show_brand_name = controls::is_checked(st.brand_name);
@@ -1869,7 +1876,7 @@ fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
             }
         }
     }
-    let heading = if accent { tr!("重點色", "Accent color") } else { tr!("背景色", "Background") };
+    let heading = if accent { tr!("重點色", "Accent color", "アクセントカラー") } else { tr!("背景色", "Background", "背景") };
     if let Some(c) = super::colorpick::pick(dlg, current, heading, &presets) {
         set_window_text(target, &color_to_hex((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8));
     }
@@ -1897,7 +1904,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     let k = |v: i32| scale(v * percent as i32 / 100, t.dpi);
     let (cw, ch) = (k(BASE_W), k(BASE_H));
     // 置中在主視窗上，但不超出螢幕的工作區；依框線補足視窗大小，使內容區正好是 cw×ch
-    let dlg = modal::create(owner, CLASS, tr!("設定", "Settings"), cw, ch, &work);
+    let dlg = modal::create(owner, CLASS, tr!("設定", "Settings", "設定"), cw, ch, &work);
     if dlg == 0 {
         return None;
     }
@@ -2028,7 +2035,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     }
     let top = k(22) + heading_h + k(18);
     // 「個人化」用分頁按鈕代替標題
-    let tab_w = k(tr!(130, 150));
+    let tab_w = k(tr!(130, 150, 150));
     for (i, (cid, text)) in [(TAB_THEME, reset_name(P_THEME)), (TAB_LOGO, reset_name(P_BRAND))].into_iter().enumerate() {
         st.brand_tabs[i] = button(dlg, cid, Kind::Segment, text, RECT::new(x0 + i as i32 * (tab_w + k(6)), k(18), tab_w, row_h), &st.fonts);
     }
@@ -2067,19 +2074,19 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             SizeKind::Text,
-            tr!("文字大小", "Text size"),
+            tr!("文字大小", "Text size", "テキストサイズ"),
             glyph::FONT_SIZE,
-            tr!("檔名、側欄、分頁與視窗的文字，在檢視選單也能切換", "File names, sidebar, tabs and dialogs (also in the View menu)"),
+            tr!("檔名、側欄、分頁與視窗的文字，在檢視選單也能切換", "File names, sidebar, tabs and dialogs (also in the View menu)", "ファイル名、サイドバー、タブ、ダイアログ（表示メニューにもあります）"),
             line_of(TEXT_SIZES[3]) + t.s(18),
             top,
         );
-        let h = label(dlg, tr!("介面語言", "Language"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("介面語言", "Language", "言語"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         st.language = button(dlg, LANG_MENU, Kind::Menu(glyph::GLOBE), "", RECT::new(cx, y, combo_w, row_h), &st.fonts);
         controls::set_combo(st.language);
         st.pages[p].push(st.language);
         let nx = cx + combo_w + k(14);
-        let h = note(dlg, tr!("重新開啟 Stillfeather 才會套用", "Applies after Stillfeather restarts"), RECT::new(nx, y + (row_h - note_h) / 2, right - nx, note_h), f_small);
+        let h = note(dlg, tr!("重新開啟 Stillfeather 才會套用", "Applies after Stillfeather restarts", "Stillfeatherの再起動後に適用されます"), RECT::new(nx, y + (row_h - note_h) / 2, right - nx, note_h), f_small);
         st.pages[p].push(h);
         debug_assert!(y + row_h <= bar_top, "文字與語言放不下：{} > {bar_top}", y + row_h);
     }
@@ -2122,15 +2129,15 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let p = P_THEME;
         let mut y = top;
         let seg3 = (ctrl_w - k(6) * 2) / 3;
-        let h = label(dlg, tr!("深淺色", "Light or dark"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("深淺色", "Light or dark", "ライト／ダーク"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
-        for (i, (cid, text)) in [(SEG_SYSTEM, tr!("跟隨系統", "System")), (SEG_LIGHT, tr!("淺色", "Light")), (SEG_DARK, tr!("深色", "Dark"))].into_iter().enumerate() {
+        for (i, (cid, text)) in [(SEG_SYSTEM, tr!("跟隨系統", "System", "システム")), (SEG_LIGHT, tr!("淺色", "Light", "ライト")), (SEG_DARK, tr!("深色", "Dark", "ダーク"))].into_iter().enumerate() {
             let h = button(dlg, cid, Kind::Segment, text, RECT::new(cx + i as i32 * (seg3 + k(6)), y, seg3, row_h), &st.fonts);
             st.segments[i] = h;
             st.pages[p].push(h);
         }
         y += row_h + k(14);
-        let h = label(dlg, tr!("主題", "Theme"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("主題", "Theme", "テーマ"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         // 主題選項：四個一列，上面是小視窗預覽、下面是名稱
         let gap = k(8);
@@ -2146,26 +2153,26 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         }
         let rows = PRESETS.len().div_ceil(THEME_COLUMNS) as i32;
         y += rows * tile_h + (rows - 1) * gap + k(6);
-        let h = note(dlg, tr!("每個主題都有調好的淺色與深色，跟著上面的深淺色切換。", "Each theme has tuned light and dark colors that follow the setting above."), RECT::new(cx, y, ctrl_w, note_h), f_small);
+        let h = note(dlg, tr!("每個主題都有調好的淺色與深色，跟著上面的深淺色切換。", "Each theme has tuned light and dark colors that follow the setting above.", "各テーマには、上記の設定に連動する調整済みのライトカラーとダークカラーがあります。"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
         y += note_h + k(16);
-        let h = label(dlg, tr!("圖示樣式", "Icon style"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("圖示樣式", "Icon style", "アイコンのスタイル"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
-        for (i, (cid, text)) in [(ICONS_SIMPLE, tr!("簡約", "Minimal")), (ICONS_WINDOWS, tr!("Windows 預設", "Windows default"))].into_iter().enumerate() {
+        for (i, (cid, text)) in [(ICONS_SIMPLE, tr!("簡約", "Minimal", "ミニマル")), (ICONS_WINDOWS, tr!("Windows 預設", "Windows default", "Windowsの既定"))].into_iter().enumerate() {
             let h = button(dlg, cid, Kind::Segment, text, RECT::new(cx + i as i32 * (seg3 + k(6)), y, seg3, row_h), &st.fonts);
             st.icon_styles[i] = h;
             st.pages[p].push(h);
         }
         y += row_h + k(4);
-        let h = note(dlg, tr!("側欄、分頁和「本機」頁的資料夾與磁碟圖示。", "Folder and drive icons in the sidebar, tabs and This PC."), RECT::new(cx, y, ctrl_w, note_h), f_small);
+        let h = note(dlg, tr!("側欄、分頁和「本機」頁的資料夾與磁碟圖示。", "Folder and drive icons in the sidebar, tabs and This PC.", "サイドバー、タブ、PCのフォルダーとドライブのアイコンです。"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
         y += note_h + k(14);
         let (h, mut y) = toggle(
             &mut st,
             p,
             T_CUSTOM,
-            tr!("自訂顏色（進階）", "Custom colors (advanced)"),
-            Some(tr!("取代主題的重點色或背景色。背景色也決定深淺，太接近中間亮度時文字會不好讀。", "Replaces the theme's accent or background. The background also decides light or dark; mid-brightness colors make text hard to read.")),
+            tr!("自訂顏色（進階）", "Custom colors (advanced)", "カスタムカラー（高度な設定）"),
+            Some(tr!("取代主題的重點色或背景色。背景色也決定深淺，太接近中間亮度時文字會不好讀。", "Replaces the theme's accent or background. The background also decides light or dark; mid-brightness colors make text hard to read.", "テーマのアクセントカラーまたは背景を置き換えます。背景はライト／ダークも決定します。中程度の明るさの色では、文字が読みにくくなります。")),
             x0,
             y,
         );
@@ -2174,27 +2181,27 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let reset_w = k(72);
         let edit_w = (ctrl_w - pick_w - reset_w - k(20)).min(k(180));
         let reset_x = cx + edit_w + k(10) + pick_w + k(10);
-        let h = label(dlg, tr!("重點色", "Accent color"), RECT::new(x0 + t.s(34), y, k(LABEL_W) - k(8) - t.s(34), row_h), f_normal);
+        let h = label(dlg, tr!("重點色", "Accent color", "アクセントカラー"), RECT::new(x0 + t.s(34), y, k(LABEL_W) - k(8) - t.s(34), row_h), f_normal);
         st.pages[p].push(h);
         st.accent = edit(dlg, ACCENT_EDIT, RECT::new(cx, y, edit_w, row_h), &mut st, p);
         st.pages[p].push(st.accent);
-        let pick = button(dlg, ACCENT_PICK, Kind::Text, tr!("選色…", "Pick…"), RECT::new(cx + edit_w + k(10), y, pick_w, row_h), &st.fonts);
+        let pick = button(dlg, ACCENT_PICK, Kind::Text, tr!("選色…", "Pick…", "選択…"), RECT::new(cx + edit_w + k(10), y, pick_w, row_h), &st.fonts);
         st.pages[p].push(pick);
         st.custom_parts.extend([st.accent, pick]);
-        st.accent_reset = button(dlg, ACCENT_RESET, Kind::Text, tr!("重設", "Reset"), RECT::new(reset_x, y, reset_w, row_h), &st.fonts);
+        st.accent_reset = button(dlg, ACCENT_RESET, Kind::Text, tr!("重設", "Reset", "リセット"), RECT::new(reset_x, y, reset_w, row_h), &st.fonts);
         st.pages[p].push(st.accent_reset);
         y += row_h + k(10);
-        let h = label(dlg, tr!("背景色", "Background"), RECT::new(x0 + t.s(34), y, k(LABEL_W) - k(8) - t.s(34), row_h), f_normal);
+        let h = label(dlg, tr!("背景色", "Background", "背景"), RECT::new(x0 + t.s(34), y, k(LABEL_W) - k(8) - t.s(34), row_h), f_normal);
         st.pages[p].push(h);
         st.background = edit(dlg, BG_EDIT, RECT::new(cx, y, edit_w, row_h), &mut st, p);
         st.pages[p].push(st.background);
-        let pick = button(dlg, BG_PICK, Kind::Text, tr!("選色…", "Pick…"), RECT::new(cx + edit_w + k(10), y, pick_w, row_h), &st.fonts);
+        let pick = button(dlg, BG_PICK, Kind::Text, tr!("選色…", "Pick…", "選択…"), RECT::new(cx + edit_w + k(10), y, pick_w, row_h), &st.fonts);
         st.pages[p].push(pick);
         st.custom_parts.extend([st.background, pick]);
-        st.bg_reset = button(dlg, BG_RESET, Kind::Text, tr!("重設", "Reset"), RECT::new(reset_x, y, reset_w, row_h), &st.fonts);
+        st.bg_reset = button(dlg, BG_RESET, Kind::Text, tr!("重設", "Reset", "リセット"), RECT::new(reset_x, y, reset_w, row_h), &st.fonts);
         st.pages[p].push(st.bg_reset);
         y += row_h + k(4);
-        let h = note(dlg, tr!("留白（或按「重設」）使用主題的顏色；格式為 #RRGGBB。", "Leave blank (or press Reset) to use the theme's color. Format: #RRGGBB"), RECT::new(cx, y, ctrl_w, note_h), f_small);
+        let h = note(dlg, tr!("留白（或按「重設」）使用主題的顏色；格式為 #RRGGBB。", "Leave blank (or press Reset) to use the theme's color. Format: #RRGGBB", "空欄にする（または「リセット」を押す）とテーマの色が使われます。形式：#RRGGBB"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
         debug_assert!(y + note_h <= bar_top, "個人化放不下：{} > {bar_top}", y + note_h);
     }
@@ -2207,10 +2214,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             T_BRAND,
-            tr!("在側欄上方顯示圖示與名稱", "Show the logo and name at the top of the sidebar"),
+            tr!("在側欄上方顯示圖示與名稱", "Show the logo and name at the top of the sidebar", "サイドバーの上部にロゴと名前を表示する"),
             Some(tr!(
                 "關掉時資料夾樹往上移、補滿上面的空白，說明按鈕改放在右上角（也可以按 F1）。",
-                "When off, the folder tree moves up and Help moves to the top right (F1 works too)."
+                "When off, the folder tree moves up and Help moves to the top right (F1 works too).",
+                "オフにするとフォルダーツリーが上に移動し、ヘルプは右上に移動します（F1も使えます）。"
             )),
             x0,
             y,
@@ -2222,35 +2230,35 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             dlg,
             T_BRAND_NAME,
             Kind::Toggle,
-            tr!("顯示「Stillfeather」字樣（關掉時圖片可以用整個寬度）", "Show the “Stillfeather” name (when off, a picture can be wider)"),
+            tr!("顯示「Stillfeather」字樣（關掉時圖片可以用整個寬度）", "Show the “Stillfeather” name (when off, a picture can be wider)", "「Stillfeather」の名前を表示する（オフのときは画像をより幅広く表示できます）"),
             RECT::new(ix, y - k(8), right - ix, row_h),
             &st.fonts,
         );
         st.pages[p].push(st.brand_name);
         let y = y - k(8) + row_h + k(12);
-        let h = label(dlg, tr!("圖示", "Logo"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("圖示", "Logo", "ロゴ"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         let preview_h = k(72);
         st.logo_preview = RECT::new(cx, y, ctrl_w.min(k(340)), preview_h);
         let mut y = y + preview_h + k(10);
-        let pick_w = k(tr!(132, 150));
-        st.logo_pick = button(dlg, LOGO_PICK, Kind::Text, tr!("換成圖片…", "Use a picture…"), RECT::new(cx, y, pick_w, row_h), &st.fonts);
+        let pick_w = k(tr!(132, 150, 150));
+        st.logo_pick = button(dlg, LOGO_PICK, Kind::Text, tr!("換成圖片…", "Use a picture…", "画像を使う…"), RECT::new(cx, y, pick_w, row_h), &st.fonts);
         st.pages[p].push(st.logo_pick);
-        st.logo_reset = button(dlg, LOGO_RESET, Kind::Text, tr!("用原本的圖示", "Use the original logo"), RECT::new(cx + pick_w + k(10), y, k(tr!(132, 170)), row_h), &st.fonts);
+        st.logo_reset = button(dlg, LOGO_RESET, Kind::Text, tr!("用原本的圖示", "Use the original logo", "元のロゴを使う"), RECT::new(cx + pick_w + k(10), y, k(tr!(132, 170, 170)), row_h), &st.fonts);
         st.pages[p].push(st.logo_reset);
         y += row_h + k(10);
         // 大小：−、＋ 與目前的百分比，右邊是「重設大小與位置」；位置：四個箭頭與目前的偏移
         let sq = row_h;
         let step = sq + k(6);
-        let h = label(dlg, tr!("大小", "Size"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("大小", "Size", "サイズ"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         let controls_for = [
-            (LOGO_SMALLER, glyph::REMOVE, tr!("縮小", "Smaller")),
-            (LOGO_BIGGER, glyph::ADD, tr!("放大", "Bigger")),
-            (LOGO_LEFT, glyph::BACK, tr!("往左移", "Move left")),
-            (LOGO_RIGHT, glyph::FORWARD, tr!("往右移", "Move right")),
-            (LOGO_UP, glyph::UP, tr!("往上移", "Move up")),
-            (LOGO_DOWN, glyph::DOWN, tr!("往下移", "Move down")),
+            (LOGO_SMALLER, glyph::REMOVE, tr!("縮小", "Smaller", "小さくする")),
+            (LOGO_BIGGER, glyph::ADD, tr!("放大", "Bigger", "大きく")),
+            (LOGO_LEFT, glyph::BACK, tr!("往左移", "Move left", "左へ移動")),
+            (LOGO_RIGHT, glyph::FORWARD, tr!("往右移", "Move right", "右へ移動")),
+            (LOGO_UP, glyph::UP, tr!("往上移", "Move up", "上へ移動")),
+            (LOGO_DOWN, glyph::DOWN, tr!("往下移", "Move down", "下へ移動")),
         ];
         for (i, (cid, g, text)) in controls_for.into_iter().enumerate() {
             let (row_y, col) = if i < 2 { (y, i as i32) } else { (y + row_h + k(8), i as i32 - 2) };
@@ -2260,11 +2268,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         }
         st.logo_size_text = label(dlg, "100%", RECT::new(cx + 2 * step + k(4), y, k(64), row_h), f_normal);
         st.pages[p].push(st.logo_size_text);
-        let fit_w = k(tr!(150, 176));
-        st.logo_adjust[6] = button(dlg, LOGO_FIT_RESET, Kind::Text, tr!("重設大小與位置", "Reset size & position"), RECT::new(right - fit_w, y, fit_w, row_h), &st.fonts);
+        let fit_w = k(tr!(150, 176, 176));
+        st.logo_adjust[6] = button(dlg, LOGO_FIT_RESET, Kind::Text, tr!("重設大小與位置", "Reset size & position", "サイズと位置をリセット"), RECT::new(right - fit_w, y, fit_w, row_h), &st.fonts);
         st.pages[p].push(st.logo_adjust[6]);
         y += row_h + k(8);
-        let h = label(dlg, tr!("位置", "Position"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("位置", "Position", "位置"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         let px = cx + 4 * step + k(4);
         st.logo_pos_text = label(dlg, "", RECT::new(px, y, right - px, row_h), f_normal);
@@ -2272,7 +2280,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         y += row_h + k(10);
         let text = tr!(
             "可以用 PNG、JPG、BMP、GIF、ICO 等圖片，透明背景的 PNG 最好看；會縮小後另外存一份，原本的檔案搬走也沒關係。主視窗會立刻顯示效果，按「儲存」才保留。",
-            "PNG, JPG, BMP, GIF, ICO and other pictures work; a PNG with a transparent background looks best. A resized copy is stored, so moving the original is fine. The main window shows changes right away; Save keeps them."
+            "PNG, JPG, BMP, GIF, ICO and other pictures work; a PNG with a transparent background looks best. A resized copy is stored, so moving the original is fine. The main window shows changes right away; Save keeps them.",
+            "PNG、JPG、BMP、GIF、ICOなどの画像が使えます。背景が透明なPNGが最もきれいに表示されます。サイズを変更したコピーが保存されるため、元のファイルを移動しても問題ありません。変更はメインウィンドウにすぐ表示され、「保存」を押すと保持されます。"
         );
         let lines_h = unsafe {
             let hdc = GetDC(dlg);
@@ -2289,14 +2298,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     {
         let p = P_BROWSE;
         let y = top;
-        let (h, y) = toggle(&mut st, p, T_COMPACT, tr!("緊湊清單", "Compact list"), Some(tr!("列高較矮，一次看得到更多項目。", "Shorter rows, so more items fit on screen.")), x0, y);
+        let (h, y) = toggle(&mut st, p, T_COMPACT, tr!("緊湊清單", "Compact list", "コンパクトリスト"), Some(tr!("列高較矮，一次看得到更多項目。", "Shorter rows, so more items fit on screen.", "行の高さが低くなり、画面により多くの項目が表示されます。")), x0, y);
         st.compact = h;
-        let (h, y) = toggle(&mut st, p, T_EXT, tr!("顯示副檔名", "Show file extensions"), None, x0, y);
+        let (h, y) = toggle(&mut st, p, T_EXT, tr!("顯示副檔名", "Show file extensions", "ファイルの拡張子を表示"), None, x0, y);
         st.extensions = h;
-        let (h, y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
+        let (h, y) = number(&mut st, p, SPLIT_EDIT, tr!("雙欄模式的左欄比例", "Left pane in dual view", "2ペイン表示での左ペインの割合"), &format!("{SPLIT_MIN}–{SPLIT_MAX} %"), y);
         st.split = h;
         // 打開雙欄時第二欄的位置，下面一行寫選了什麼（指定資料夾時是路徑）
-        let h = label(dlg, tr!("雙欄第二欄的位置", "Second pane opens"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("雙欄第二欄的位置", "Second pane opens", "2 つ目のペインを開く位置"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         st.second_button = button(dlg, SECOND_PANE, Kind::Menu(glyph::FOLDER), "", RECT::new(cx, y, k(220).min(ctrl_w), row_h), &st.fonts);
         controls::set_combo(st.second_button);
@@ -2313,7 +2322,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         }
         .max(note_h);
         // 狀態列右下角的檢視按鈕：點一下加入或拿掉
-        let h = label(dlg, tr!("狀態列的檢視按鈕", "Status bar views"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("狀態列的檢視按鈕", "Status bar views", "ステータスバーの表示ボタン"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         let pill_w = (ctrl_w - k(6) * 3) / 4;
         for (i, mode) in view::ALL.into_iter().enumerate() {
@@ -2324,7 +2333,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             st.pages[p].push(st.view_pills[i]);
         }
         y += 2 * row_h + k(6) + k(4);
-        let h = wrapped(&trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", STATUS_VIEWS_MAX), ctrl_w);
+        let h = wrapped(&trf!("放在視窗右下角，最多 {} 個；都不勾就不顯示。", "Shown at the bottom right, up to {}. Leave all off to hide them.", "右下に最大 {} 個まで表示されます。すべてオフにすると非表示になります。", STATUS_VIEWS_MAX), ctrl_w);
         st.views_note = note(dlg, "", RECT::new(cx, y, ctrl_w, h + t.s(2)), f_small);
         st.pages[p].push(st.views_note);
         y += h + k(12);
@@ -2332,9 +2341,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             SizeKind::Icon,
-            tr!("工具列圖示大小", "Toolbar icon size"),
+            tr!("工具列圖示大小", "Toolbar icon size", "ツールバーのアイコンサイズ"),
             glyph::VIEW_MEDIUM,
-            tr!("檔案清單上方那一排按鈕；視窗太窄時會自動縮小一點", "Buttons above the file list; a bit smaller in narrow windows"),
+            tr!("檔案清單上方那一排按鈕；視窗太窄時會自動縮小一點", "Buttons above the file list; a bit smaller in narrow windows", "ファイル一覧の上にあるボタンです。ウィンドウが狭い場合は少し小さくなります"),
             scale(34 * ICON_SIZES[3] as i32 / 100, t.dpi) + k(12),
             y,
         );
@@ -2344,18 +2353,18 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     // 側欄
     {
         let p = P_SIDEBAR;
-        let (h, y) = toggle(&mut st, p, T_DRIVE_SPACE, tr!("側欄顯示磁碟容量", "Show drive space in the sidebar"), Some(tr!("磁碟名稱下面的用量條和剩餘空間。關掉時只列出名稱。", "The usage bar and free space under each drive. When off, only the names are listed.")), x0, top);
+        let (h, y) = toggle(&mut st, p, T_DRIVE_SPACE, tr!("側欄顯示磁碟容量", "Show drive space in the sidebar", "サイドバーにドライブ容量を表示"), Some(tr!("磁碟名稱下面的用量條和剩餘空間。關掉時只列出名稱。", "The usage bar and free space under each drive. When off, only the names are listed.", "各ドライブの下の使用量バーと空き容量です。オフの場合、名前のみが一覧表示されます。")), x0, top);
         st.drive_space = h;
-        let (h, y) = toggle(&mut st, p, T_SIDEBAR_COMPACT, tr!("側欄緊湊排列", "Compact sidebar"), Some(tr!("展開箭頭貼著圖示、每一層只縮排一點，像檔案總管那樣。", "Arrows sit next to the icons and each level indents less, like File Explorer.")), x0, y);
+        let (h, y) = toggle(&mut st, p, T_SIDEBAR_COMPACT, tr!("側欄緊湊排列", "Compact sidebar", "コンパクトなサイドバー"), Some(tr!("展開箭頭貼著圖示、每一層只縮排一點，像檔案總管那樣。", "Arrows sit next to the icons and each level indents less, like File Explorer.", "矢印はアイコンのすぐ横に配置され、各階層のインデントはエクスプローラーと同様に小さくなっています。")), x0, y);
         st.sidebar_compact = h;
-        let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels"), y);
+        let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width", "サイドバーの幅"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels", "{SIDEBAR_MIN}–{SIDEBAR_MAX} ピクセル"), y);
         st.sidebar = h;
         let toggle_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first().map(|c| c.label()));
         let rail_note = match toggle_key {
-            Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", key),
-            None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons").to_string(),
+            Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", "サイドバーの端の矢印または {} で、サイドバーをアイコン表示に折りたたみます", key),
+            None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons", "サイドバーの端の矢印で、サイドバーをアイコン表示に折りたたみます").to_string(),
         };
-        let y = size_row(&mut st, p, SizeKind::Rail, tr!("收合側欄圖示大小", "Collapsed icon size"), glyph::SIDEBAR, &rail_note, scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12), y);
+        let y = size_row(&mut st, p, SizeKind::Rail, tr!("收合側欄圖示大小", "Collapsed icon size", "折りたたみ時のアイコンサイズ"), glyph::SIDEBAR, &rail_note, scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12), y);
         debug_assert!(y - k(14) <= bar_top, "側欄放不下：{y} > {bar_top}");
     }
 
@@ -2366,17 +2375,17 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let indent = toggle_text;
         let sub_w = right - indent;
         // 「+」、Ctrl+T 開的新分頁
-        let h = label(dlg, tr!("新分頁開啟", "New tabs open"), RECT::new(x0, top, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("新分頁開啟", "New tabs open", "新しいタブを開くとき"), RECT::new(x0, top, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         st.new_tab_button = button(dlg, NEW_TAB, Kind::Menu(glyph::ADD), "", RECT::new(cx, top, k(220).min(ctrl_w), row_h), &st.fonts);
         controls::set_combo(st.new_tab_button);
         st.pages[p].push(st.new_tab_button);
         let y = top + row_h + k(14);
-        let (h, mut y) = option(&mut st, p, STARTUP_FIRST, Kind::Radio, tr!("開啟起始資料夾", "Open the start folder"), None, x0, y);
+        let (h, mut y) = option(&mut st, p, STARTUP_FIRST, Kind::Radio, tr!("開啟起始資料夾", "Open the start folder", "起動時のフォルダーを開く"), None, x0, y);
         st.startup_radios[0] = h;
         y -= k(10);
         let seg3 = (sub_w - k(6) * 2) / 3;
-        for (i, (cid, text)) in [(T_START_RESET, tr!("使用者資料夾", "User folder")), (T_START_DRIVES, paths::drives_page_title()), (T_START_PICK, tr!("其他資料夾…", "Other folder…"))].into_iter().enumerate() {
+        for (i, (cid, text)) in [(T_START_RESET, tr!("使用者資料夾", "User folder", "ユーザーフォルダー")), (T_START_DRIVES, paths::drives_page_title()), (T_START_PICK, tr!("其他資料夾…", "Other folder…", "その他のフォルダー…"))].into_iter().enumerate() {
             st.start_segments[i] = button(dlg, cid, Kind::Segment, text, RECT::new(indent + i as i32 * (seg3 + k(6)), y, seg3, row_h), &st.fonts);
             st.pages[p].push(st.start_segments[i]);
         }
@@ -2384,7 +2393,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.start_label = static_text(dlg, "", RECT::new(indent, y, sub_w, note_h + t.s(2)), f_small, NOTE_ID, SS_CENTERIMAGE | SS_PATHELLIPSIS);
         st.pages[p].push(st.start_label);
         y += note_h + k(2);
-        let text = tr!("按 Win+E 時也開這個資料夾。資料夾不見了時改開使用者資料夾。", "Win+E opens it too. If the folder is gone, your user folder is opened instead.");
+        let text = tr!("按 Win+E 時也開這個資料夾。資料夾不見了時改開使用者資料夾。", "Win+E opens it too. If the folder is gone, your user folder is opened instead.", "Win+Eでもこのフォルダーが開きます。フォルダーがなくなっている場合は、代わりにユーザーフォルダーが開きます。");
         let lines_h = unsafe {
             let hdc = GetDC(dlg);
             let h = theme::text_height(hdc, text, f_small, sub_w, DT_WORDBREAK);
@@ -2395,9 +2404,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let n = note(dlg, text, RECT::new(indent, y, sub_w, lines_h + t.s(2)), f_small);
         st.pages[p].push(n);
         y += lines_h + k(14);
-        let (h, y) = option(&mut st, p, STARTUP_FIRST + 1, Kind::Radio, tr!("繼續上次的分頁", "Continue where you left off"), Some(tr!("把上次開著的分頁開回來。", "Reopens the tabs that were open last time.")), x0, y);
+        let (h, y) = option(&mut st, p, STARTUP_FIRST + 1, Kind::Radio, tr!("繼續上次的分頁", "Continue where you left off", "前回開いていたタブから続ける"), Some(tr!("把上次開著的分頁開回來。", "Reopens the tabs that were open last time.", "前回開いていたタブを再度開きます。")), x0, y);
         st.startup_radios[1] = h;
-        let (h, mut y) = option(&mut st, p, STARTUP_FIRST + 2, Kind::Radio, tr!("開啟指定的資料夾", "Open specific folders"), None, x0, y);
+        let (h, mut y) = option(&mut st, p, STARTUP_FIRST + 2, Kind::Radio, tr!("開啟指定的資料夾", "Open specific folders", "指定したフォルダーを開く"), None, x0, y);
         st.startup_radios[2] = h;
         y -= k(10);
         // 清單盡量高一點，下面留一列給按鈕
@@ -2408,9 +2417,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.pages[p].push(st.start_list);
         y += list_h + k(10);
         let add_w = k(160);
-        st.start_add = button(dlg, START_ADD, Kind::Pill(glyph::ADD), tr!("新增資料夾…", "Add folder…"), RECT::new(indent, y, add_w, row_h), &st.fonts);
+        st.start_add = button(dlg, START_ADD, Kind::Pill(glyph::ADD), tr!("新增資料夾…", "Add folder…", "フォルダーを追加…"), RECT::new(indent, y, add_w, row_h), &st.fonts);
         st.pages[p].push(st.start_add);
-        st.start_current = button(dlg, START_CURRENT, Kind::Text, tr!("使用目前開啟的分頁", "Use open tabs"), RECT::new(indent + add_w + k(8), y, k(180), row_h), &st.fonts);
+        st.start_current = button(dlg, START_CURRENT, Kind::Text, tr!("使用目前開啟的分頁", "Use open tabs", "開いているタブを使う"), RECT::new(indent + add_w + k(8), y, k(180), row_h), &st.fonts);
         st.pages[p].push(st.start_current);
         debug_assert!(y + row_h <= bar_top, "起始畫面放不下：{} > {bar_top}", y + row_h);
     }
@@ -2419,7 +2428,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     {
         let p = P_COLUMNS;
         let y = top;
-        let text = tr!("詳細資料檢視要顯示哪些欄；名稱欄一定會顯示。", "Columns shown in Details view. Name is always shown.");
+        let text = tr!("詳細資料檢視要顯示哪些欄；名稱欄一定會顯示。", "Columns shown in Details view. Name is always shown.", "詳細表示で表示する列です。名前は常に表示されます。");
         let h = note(dlg, text, RECT::new(x0, y, full_w, note_h + t.s(2)), f_small);
         st.pages[p].push(h);
         let mut y = y + note_h + k(14);
@@ -2436,7 +2445,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         y += k(8);
         let text = tr!(
             "拍攝日期、尺寸、長度只在相片和影片資料夾顯示，所在位置只在搜尋結果顯示。寬度不夠時，放不下的欄會先收起來。欄寬可以在清單上拖欄位之間的分隔線調整。",
-            "Date taken, Dimensions and Length appear only in photo and video folders, Location only in search results. In narrow windows, columns that don't fit are left out. Drag the lines between column headers to resize them."
+            "Date taken, Dimensions and Length appear only in photo and video folders, Location only in search results. In narrow windows, columns that don't fit are left out. Drag the lines between column headers to resize them.",
+            "撮影日時、大きさ、長さは写真とビデオのフォルダーでのみ表示され、場所は検索結果でのみ表示されます。ウィンドウが狭い場合、収まらない列は表示されません。列見出しの間の線をドラッグすると列幅を変更できます。"
         );
         let lines_h = unsafe {
             let hdc = GetDC(dlg);
@@ -2458,10 +2468,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             T_PREVIEW,
-            tr!("啟用快速預覽", "Quick preview"),
+            tr!("啟用快速預覽", "Quick preview", "クイックプレビュー"),
             Some(tr!(
                 "不必開啟檔案，就能看圖片、影片、PDF、文字與程式碼的內容。關閉後仍可從右鍵選單的「快速預覽」開啟。",
-                "See images, videos, PDFs, text and code without opening them. When off, you can still use “Quick preview” in the right-click menu."
+                "See images, videos, PDFs, text and code without opening them. When off, you can still use “Quick preview” in the right-click menu.",
+                "画像、動画、PDF、テキスト、コードを開かずに確認できます。オフの場合でも、右クリックメニューの「クイックプレビュー」は使えます。"
             )),
             x0,
             y,
@@ -2469,7 +2480,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.preview_on = h;
         // 預覽方式：縮排在總開關底下的下拉選單
         let indent = t.s(34);
-        st.preview_label = label(dlg, tr!("預覽方式", "Preview mode"), RECT::new(x0 + indent, y, k(LABEL_W) - k(8) - indent, row_h), f_normal);
+        st.preview_label = label(dlg, tr!("預覽方式", "Preview mode", "プレビューモード"), RECT::new(x0 + indent, y, k(LABEL_W) - k(8) - indent, row_h), f_normal);
         st.pages[p].push(st.preview_label);
         st.preview_mode = button(dlg, PREVIEW_MODE, Kind::Menu(glyph::PREVIEW), "", RECT::new(cx, y, k(220).min(ctrl_w), row_h), &st.fonts);
         controls::set_combo(st.preview_mode);
@@ -2482,17 +2493,18 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let y = y + note_h * 2 + t.s(4) + k(14);
         let pane_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::PreviewPane).first().map(|c| c.label()));
         let text = match pane_key {
-            Some(key) => trf!("顯示預覽窗格（{}）", "Show the preview pane ({})", key),
-            None => tr!("顯示預覽窗格", "Show the preview pane").to_string(),
+            Some(key) => trf!("顯示預覽窗格（{}）", "Show the preview pane ({})", "プレビューウィンドウを表示する（{}）", key),
+            None => tr!("顯示預覽窗格", "Show the preview pane", "プレビューウィンドウを表示する").to_string(),
         };
         let explain = tr!(
             "在清單右邊固定顯示選取項目的內容和資訊，拖它左邊的分隔線調整寬度。",
-            "Shows the selected item and its details beside the list. Drag its left edge to resize it."
+            "Shows the selected item and its details beside the list. Drag its left edge to resize it.",
+            "選択した項目とその詳細を一覧の横に表示します。左端をドラッグしてサイズを変更できます。"
         );
         let (h, y) = toggle(&mut st, p, T_PANE, &text, Some(explain), x0, y);
         st.pane_on = h;
         let y = y - k(8);
-        let h = label(dlg, tr!("窗格裡顯示", "Shown in the pane"), RECT::new(x0 + indent, y, right - x0 - indent, row_h), f_normal);
+        let h = label(dlg, tr!("窗格裡顯示", "Shown in the pane", "ウィンドウ内に表示"), RECT::new(x0 + indent, y, right - x0 - indent, row_h), f_normal);
         st.pages[p].push(h);
         let y = y + row_h;
         let col_w = (right - x0 - indent - k(12)) / 2;
@@ -2511,11 +2523,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     {
         let p = P_WINDOWS;
         let y = top;
-        let (h, y) = toggle(&mut st, p, T_DEFAULT_FM, tr!("設為預設檔案總管（Win+E 與開啟資料夾）", "Set as default file manager (Win+E and opening folders)"), None, x0, y);
+        let (h, y) = toggle(&mut st, p, T_DEFAULT_FM, tr!("設為預設檔案總管（Win+E 與開啟資料夾）", "Set as default file manager (Win+E and opening folders)", "既定のファイルマネージャーに設定する（Win+Eとフォルダーを開く操作）"), None, x0, y);
         st.default_fm = h;
         // 攔截 Win+E：屬於「設為預設檔案總管」，放在它下面、縮排；沒有勾選時停用並說明原因
         let ix = x0 + k(28);
-        let h = button(dlg, T_WIN_E, Kind::Toggle, tr!("攔截 Win+E 按鍵，改開 Stillfeather", "Intercept Win+E and open Stillfeather"), RECT::new(ix, y - k(8), right - ix, row_h), &st.fonts);
+        let h = button(dlg, T_WIN_E, Kind::Toggle, tr!("攔截 Win+E 按鍵，改開 Stillfeather", "Intercept Win+E and open Stillfeather", "Win+Eを横取りしてStillfeatherを開く"), RECT::new(ix, y - k(8), right - ix, row_h), &st.fonts);
         st.win_e = h;
         st.pages[p].push(h);
         let nx = ix + t.s(34);
@@ -2523,7 +2535,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.pages[p].push(st.win_e_note);
         let y = y - k(8) + row_h + note_h * 2 + k(10);
         // 桌面與檔案總管的「檔案使用中」：一樣屬於「設為預設檔案總管」（同一個背景程序）
-        let h = button(dlg, T_IN_USE, Kind::Toggle, tr!("桌面的「檔案使用中」也說出是哪個程式", "Name the program in the desktop's “File In Use” too"), RECT::new(ix, y, right - ix, row_h), &st.fonts);
+        let h = button(dlg, T_IN_USE, Kind::Toggle, tr!("桌面的「檔案使用中」也說出是哪個程式", "Name the program in the desktop's “File In Use” too", "デスクトップの「ファイル使用中」でもプログラム名を表示する"), RECT::new(ix, y, right - ix, row_h), &st.fonts);
         st.in_use = h;
         st.pages[p].push(h);
         st.in_use_note = note(dlg, "", RECT::new(nx, y + row_h + t.s(2), right - nx, note_h * 2), f_small);
@@ -2533,8 +2545,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             T_PICKER,
-            tr!("其他程式開啟或儲存檔案時也用 Stillfeather", "Use Stillfeather for other programs' Open and Save dialogs"),
-            Some(tr!("例如網頁上傳檔案、另存新檔。", "For example uploading files in a browser, or Save As.")),
+            tr!("其他程式開啟或儲存檔案時也用 Stillfeather", "Use Stillfeather for other programs' Open and Save dialogs", "他のプログラムの「開く」「保存」ダイアログでもStillfeatherを使う"),
+            Some(tr!("例如網頁上傳檔案、另存新檔。", "For example uploading files in a browser, or Save As.", "たとえば、ブラウザーでのファイルのアップロードや、名前を付けて保存などです。")),
             x0,
             y,
         );
@@ -2548,9 +2560,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             SizeKind::Menu,
-            tr!("右鍵選單大小", "Right-click menu size"),
+            tr!("右鍵選單大小", "Right-click menu size", "右クリックメニューのサイズ"),
             glyph::VIEW_DETAILS,
-            tr!("在檔案、資料夾、分頁與側欄按右鍵時跳出的選單", "Right-click menus for files, folders, tabs and the sidebar"),
+            tr!("在檔案、資料夾、分頁與側欄按右鍵時跳出的選單", "Right-click menus for files, folders, tabs and the sidebar", "ファイル、フォルダー、タブ、サイドバーの右クリックメニュー"),
             line_of(MENU_SIZES[3]) + scale(14 * MENU_SIZES[3] as i32 / 100, t.dpi) + t.s(10),
             top,
         );
@@ -2558,15 +2570,15 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             T_COMPACT_MENU,
-            tr!("使用精簡右鍵選單", "Use the compact right-click menu"),
-            Some(tr!("右鍵只顯示下面勾選的項目，最下面的「顯示其他選項」打開完整選單；按住 Shift 再按右鍵會直接開完整的。", "Right-click shows only the checked items below; “Show more options” at the bottom opens the full menu. Shift + right-click opens the full menu directly.")),
+            tr!("使用精簡右鍵選單", "Use the compact right-click menu", "コンパクトな右クリックメニューを使う"),
+            Some(tr!("右鍵只顯示下面勾選的項目，最下面的「顯示其他選項」打開完整選單；按住 Shift 再按右鍵會直接開完整的。", "Right-click shows only the checked items below; “Show more options” at the bottom opens the full menu. Shift + right-click opens the full menu directly.", "右クリックでは、下でチェックした項目だけが表示されます。下部の「その他のオプションを表示」で完全なメニューが開きます。Shiftキーを押しながら右クリックすると、完全なメニューが直接開きます。")),
             x0,
             y,
         );
         st.compact_menu = h;
         let list = RECT::new(x0, y, full_w, (bar_top - k(12) - y).max(k(120)));
         let fonts = checklist::Fonts { normal: f_normal, bold: st.fonts.bold, small: f_small };
-        st.menu_list = checklist::create(dlg, MENU_LIST, tr!("精簡選單要顯示的項目", "Items in the compact menu"), list, fonts, percent);
+        st.menu_list = checklist::create(dlg, MENU_LIST, tr!("精簡選單要顯示的項目", "Items in the compact menu", "コンパクトメニューに表示する項目"), list, fonts, percent);
         st.pages[p].push(st.menu_list);
     }
 
@@ -2586,17 +2598,19 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let mut y = top;
         let sections = [
             (
-                tr!("換電腦", "Moving to another PC"),
+                tr!("換電腦", "Moving to another PC", "別のPCへ移行"),
                 tr!(
                     "把設定、側欄的釘選和標籤、資料夾的檢視方式、備註、側欄圖片存成一個檔案，在另一台電腦匯入就照樣能用。桌面、文件、下載這些資料夾會自動換成那台電腦的位置。「Windows 整合」的選項要在那台電腦自己開。",
-                    "Save your settings, pinned folders and sections, folder views, notes and sidebar picture to one file, then import it on another PC. Desktop, Documents, Downloads and similar folders are matched to that PC automatically. Turn on the Windows integration options there yourself."
+                    "Save your settings, pinned folders and sections, folder views, notes and sidebar picture to one file, then import it on another PC. Desktop, Documents, Downloads and similar folders are matched to that PC automatically. Turn on the Windows integration options there yourself.",
+                    "設定、ピン留めしたフォルダーとセクション、フォルダーの表示方法、メモ、サイドバーの画像を 1 つのファイルに保存して、別のPCでインポートできます。デスクトップ、ドキュメント、ダウンロードなどのフォルダーは、そのPCに合わせて自動的に置き換えられます。Windows連携のオプションは、そのPCで自分でオンにしてください。"
                 ),
             ),
             (
-                tr!("從檔案總管搬過來", "Coming from File Explorer"),
+                tr!("從檔案總管搬過來", "Coming from File Explorer", "エクスプローラーから移行する"),
                 tr!(
                     "把檔案總管側欄裡釘選的資料夾加進「常用位置」，已經有的會略過。只是讀取，檔案總管不會改變。",
-                    "Adds the folders pinned in File Explorer's sidebar to Favorites, skipping ones you already have. File Explorer isn't changed."
+                    "Adds the folders pinned in File Explorer's sidebar to Favorites, skipping ones you already have. File Explorer isn't changed.",
+                    "エクスプローラーのサイドバーにピン留めされたフォルダーをお気に入りに追加します。すでにあるものはスキップされます。エクスプローラーは変更されません。"
                 ),
             ),
         ];
@@ -2609,14 +2623,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             st.pages[p].push(h);
             y += h_text + k(12);
             if i == 0 {
-                let w = k(tr!(126, 156));
-                let h = button(dlg, BACKUP_EXPORT, Kind::Text, tr!("匯出設定…", "Export settings…"), RECT::new(x0, y, w, row_h), &st.fonts);
+                let w = k(tr!(126, 156, 156));
+                let h = button(dlg, BACKUP_EXPORT, Kind::Text, tr!("匯出設定…", "Export settings…", "設定をエクスポート…"), RECT::new(x0, y, w, row_h), &st.fonts);
                 st.pages[p].push(h);
-                let h = button(dlg, BACKUP_IMPORT, Kind::Text, tr!("匯入設定…", "Import settings…"), RECT::new(x0 + w + k(10), y, w, row_h), &st.fonts);
+                let h = button(dlg, BACKUP_IMPORT, Kind::Text, tr!("匯入設定…", "Import settings…", "設定をインポート…"), RECT::new(x0 + w + k(10), y, w, row_h), &st.fonts);
                 st.pages[p].push(h);
             } else {
                 let w = k(236);
-                let h = button(dlg, COPY_PINS, Kind::Text, tr!("複製檔案總管的釘選資料夾", "Copy File Explorer's pins"), RECT::new(x0, y, w, row_h), &st.fonts);
+                let h = button(dlg, COPY_PINS, Kind::Text, tr!("複製檔案總管的釘選資料夾", "Copy File Explorer's pins", "エクスプローラーのピン留めをコピー"), RECT::new(x0, y, w, row_h), &st.fonts);
                 st.pages[p].push(h);
             }
             y += row_h + k(8);
@@ -2649,7 +2663,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let note_y = top + row_h + k(10);
         let h = note(
             dlg,
-            tr!("點一下命令，再直接按想要的按鍵組合（例如 Ctrl+Shift+K）；Esc 取消。改過的命令前面有小圓點，按「還原」改回預設。", "Click a command, then press the key combination you want (for example Ctrl+Shift+K); Esc cancels. Changed commands have a dot; “Reset” restores the default."),
+            tr!("點一下命令，再直接按想要的按鍵組合（例如 Ctrl+Shift+K）；Esc 取消。改過的命令前面有小圓點，按「還原」改回預設。", "Click a command, then press the key combination you want (for example Ctrl+Shift+K); Esc cancels. Changed commands have a dot; “Reset” restores the default.", "コマンドをクリックしてから、使用したいキーの組み合わせを押してください（例：Ctrl+Shift+K）。Escでキャンセルします。変更したコマンドにはドットが付き、「リセット」で既定に戻ります。"),
             RECT::new(x0, note_y, full_w, note_h * 2),
             f_small,
         );
@@ -2663,14 +2677,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     {
         let p = P_ABOUT;
         let mut y = top;
-        let h = label(dlg, tr!("目前版本", "Version"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
+        let h = label(dlg, tr!("目前版本", "Version", "バージョン"), RECT::new(x0, y, k(LABEL_W) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         let h = label(dlg, super::update::VERSION, RECT::new(cx, y, ctrl_w, row_h), f_normal);
         st.pages[p].push(h);
         y += row_h + k(10);
         // 英文的「Check for updates」比較長
-        let check_w = k(tr!(110, 150));
-        check = button(dlg, CHECK_UPDATES, Kind::Text, tr!("檢查更新", "Check for updates"), RECT::new(cx, y, check_w, row_h), &st.fonts);
+        let check_w = k(tr!(110, 150, 150));
+        check = button(dlg, CHECK_UPDATES, Kind::Text, tr!("檢查更新", "Check for updates", "更新を確認"), RECT::new(cx, y, check_w, row_h), &st.fonts);
         st.pages[p].push(check);
         update_note = note(dlg, "", RECT::new(cx + check_w + k(12), y + (row_h - note_h) / 2, right - cx - check_w - k(12), note_h), f_small);
         st.pages[p].push(update_note);
@@ -2679,8 +2693,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             &mut st,
             p,
             T_REMINDERS,
-            tr!("啟動時提醒更新", "Remind me about updates"),
-            Some(tr!("Stillfeather 開著時在背景檢查，有新版本就提醒；關掉後仍可按「檢查更新」。", "Stillfeather checks in the background while it's open and tells you about new versions. You can still use Check for updates when this is off.")),
+            tr!("啟動時提醒更新", "Remind me about updates", "更新について通知する"),
+            Some(tr!("Stillfeather 開著時在背景檢查，有新版本就提醒；關掉後仍可按「檢查更新」。", "Stillfeather checks in the background while it's open and tells you about new versions. You can still use Check for updates when this is off.", "Stillfeatherは開いている間バックグラウンドで確認し、新しいバージョンをお知らせします。これをオフにしても、「更新を確認」は使用できます。")),
             x0,
             y,
         );
@@ -2690,12 +2704,13 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     {
         let p = P_FEEDBACK;
         let mut y = top;
-        let intro_h = note_h * tr!(5, 6);
+        let intro_h = note_h * tr!(5, 6, 6);
         let h = note(
             dlg,
             tr!(
                 "遇到問題、想要的功能或任何建議，最好直接在這裡回報：寫在下面按「送出」，會直接寄給開發者，不用填 email。除了你寫的內容，只附上 Stillfeather 版本、Windows 版本與介面語言，不會附上帳號、電腦名稱、檔案或資料夾名稱（透過 FormSubmit 服務轉寄）。萬一擔心沒寄到，也可以按右下角的「到 GitHub 回報」（需要 GitHub 帳號）。",
-                "The best place to report a problem or suggest a feature is right here: write it below and press Send; it goes straight to the developer, no email address needed. Only the Stillfeather version, Windows version and interface language are added; no account, computer name, files or folder names (delivered through the FormSubmit service). If you're worried it didn't arrive, you can also use Report on GitHub at the bottom right (needs a GitHub account)."
+                "The best place to report a problem or suggest a feature is right here: write it below and press Send; it goes straight to the developer, no email address needed. Only the Stillfeather version, Windows version and interface language are added; no account, computer name, files or folder names (delivered through the FormSubmit service). If you're worried it didn't arrive, you can also use Report on GitHub at the bottom right (needs a GitHub account).",
+                "問題の報告や機能の提案には、ここが最適です。下に内容を書いて「送信」を押すと、メールアドレスなしで開発者に直接届きます。追加されるのはStillfeatherのバージョン、Windowsのバージョン、インターフェイス言語のみで、アカウント、コンピューター名、ファイル、フォルダー名は含まれません（FormSubmitサービス経由で配信されます）。届かなかったのではないかと心配な場合は、右下の「GitHubで報告」も利用できます（GitHubアカウントが必要です）。"
             ),
             RECT::new(x0, y, full_w, intro_h),
             f_small,
@@ -2712,12 +2727,12 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         let fb_note = note(dlg, "", RECT::new(x0, status_y, full_w, note_h * 2), f_small);
         st.feedback_note = fb_note;
         st.pages[p].push(fb_note);
-        let send_w = k(tr!(96, 110));
-        let send = button(dlg, FEEDBACK_SEND, Kind::Text, tr!("送出", "Send"), RECT::new(x0, send_y, send_w, row_h), &st.fonts);
+        let send_w = k(tr!(96, 110, 110));
+        let send = button(dlg, FEEDBACK_SEND, Kind::Text, tr!("送出", "Send", "送信"), RECT::new(x0, send_y, send_w, row_h), &st.fonts);
         st.feedback_send = send;
         st.pages[p].push(send);
-        let gh_w = k(tr!(150, 172));
-        let gh = button(dlg, FEEDBACK_GITHUB, Kind::Pill(glyph::LINK), tr!("到 GitHub 回報", "Report on GitHub"), RECT::new(right - gh_w, send_y, gh_w, row_h), &st.fonts);
+        let gh_w = k(tr!(150, 172, 172));
+        let gh = button(dlg, FEEDBACK_GITHUB, Kind::Pill(glyph::LINK), tr!("到 GitHub 回報", "Report on GitHub", "GitHubで報告"), RECT::new(right - gh_w, send_y, gh_w, row_h), &st.fonts);
         st.pages[p].push(gh);
     }
     DIALOG.store(dlg, Ordering::Relaxed);
@@ -2732,8 +2747,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     // 底部固定：還原這個分類的預設值、儲存、取消
     let by = bar_top + (k(BAR_H) - k(36)) / 2;
     st.reset = button(dlg, RESET, Kind::Text, &reset_text(NAV_ORDER[0]), RECT::new(k(20), by, k(200), k(36)), &st.fonts);
-    let cancel = button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(cw - k(MARGIN) - k(96), by, k(96), k(36)), &st.fonts);
-    let save_btn = button(dlg, IDOK as u16, Kind::Text, tr!("儲存", "Save"), RECT::new(cw - k(MARGIN) - k(96) * 2 - k(10), by, k(96), k(36)), &st.fonts);
+    let cancel = button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel", "キャンセル"), RECT::new(cw - k(MARGIN) - k(96), by, k(96), k(36)), &st.fonts);
+    let save_btn = button(dlg, IDOK as u16, Kind::Text, tr!("儲存", "Save", "保存"), RECT::new(cw - k(MARGIN) - k(96) * 2 - k(10), by, k(96), k(36)), &st.fonts);
     controls::set_primary(save_btn);
     let _ = cancel;
     for page in 0..PAGES {
@@ -2830,7 +2845,7 @@ unsafe fn paint_preview(hdc: HDC, st: &State) {
     let size_w = theme::text_width(hdc, size_text, font);
     let name_r = RECT { left: icon_x + icon_w + st.k(10), top: r.top, right: r.right - st.k(14) - size_w - st.k(14), bottom: r.bottom };
     // 中英混排、在最大的文字大小下也放得下（不被「…」切掉）
-    theme::draw_text(hdc, tr!("會議紀錄 Notes.docx", "Meeting notes.docx"), &name_r, font, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    theme::draw_text(hdc, tr!("會議紀錄 Notes.docx", "Meeting notes.docx", "会議メモ.docx"), &name_r, font, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     let size_r = RECT { left: r.right - st.k(14) - size_w, right: r.right - st.k(14), ..r };
     theme::draw_text(hdc, size_text, &size_r, font, p.muted, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     DeleteObject(font);
@@ -2983,7 +2998,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                             UPDATE_NOW.store(true, Ordering::Relaxed);
                         }
                     } else {
-                        let text = if super::update::start_check(true) { tr!("正在檢查…", "Checking…") } else { tr!("這一版沒有設定更新來源", "This build has no update source") };
+                        let text = if super::update::start_check(true) { tr!("正在檢查…", "Checking…", "確認中…") } else { tr!("這一版沒有設定更新來源", "This build has no update source", "このビルドには更新元がありません") };
                         update_status(text);
                     }
                 }

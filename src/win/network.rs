@@ -71,12 +71,12 @@ fn enumerate(cancel: &AtomicBool) -> Result<Vec<Entry>, FsError> {
     let _com = ComInit::new();
     let server_dir: Arc<str> = Arc::from("\\\\");
     let device_dir: Arc<str> = Arc::from(paths::NETWORK_PAGE);
-    let computer_kind: Arc<str> = Arc::from(tr!("電腦", "Computer"));
+    let computer_kind: Arc<str> = Arc::from(tr!("電腦", "Computer", "コンピューター"));
     let mut out = Vec::new();
     let mut found = BTreeMap::new();
     unsafe {
         let Some(root) = item_from_name(NETWORK_FOLDER) else {
-            return Err(FsError::msg(tr!("開不了 Windows 的「網路」。", "Windows' Network folder couldn't be opened.")));
+            return Err(FsError::msg(tr!("開不了 Windows 的「網路」。", "Windows' Network folder couldn't be opened.", "Windowsの「ネットワーク」フォルダーを開けませんでした。")));
         };
         for (name, item) in children(&root, false, Some(cancel))? {
             if cancel.load(Ordering::Relaxed) {
@@ -91,7 +91,7 @@ fn enumerate(cancel: &AtomicBool) -> Result<Vec<Entry>, FsError> {
                 Some(server) => (server, server_dir.clone(), computer_kind.clone()),
                 None => {
                     let category = string(&item, &PKEY_CATEGORY).filter(|c| !c.trim().is_empty());
-                    let kind: Arc<str> = Arc::from(category.as_deref().unwrap_or(tr!("裝置", "Device")));
+                    let kind: Arc<str> = Arc::from(category.as_deref().unwrap_or(tr!("裝置", "Device", "デバイス")));
                     (name, device_dir.clone(), kind)
                 }
             };

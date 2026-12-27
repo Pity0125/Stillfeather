@@ -259,7 +259,7 @@ pub fn register(hinst: HINSTANCE) {
 
 pub fn create(owner: HWND) -> HWND {
     let class = wide(CLASS);
-    let name = wide(tr!("預覽窗格", "Preview pane"));
+    let name = wide(tr!("預覽窗格", "Preview pane", "プレビューウィンドウ"));
     unsafe {
         CreateWindowExW(
             0,
@@ -340,7 +340,7 @@ fn paint(i: &mut Inspector, hwnd: HWND, dc: HDC) {
     match view {
         View::Empty => {
             *body = RECT::default();
-            placeholder(dc, &inner, glyph::PREVIEW_PANE, "", tr!("選取一個項目即可預覽", "Select an item to preview it"));
+            placeholder(dc, &inner, glyph::PREVIEW_PANE, "", tr!("選取一個項目即可預覽", "Select an item to preview it", "項目を選択するとプレビューできます"));
         }
         View::Summary { mark, title, detail } => {
             *body = RECT::default();

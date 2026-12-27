@@ -351,18 +351,18 @@ const DELETE_BUTTON: usize = 5;
 /// 功能列小箭頭的圖示與名稱（展開時朝上、收合時朝下）
 fn toolbar_arrow(collapsed: bool) -> (char, &'static str) {
     if collapsed {
-        (glyph::SORT_DOWN, tr!("展開功能列", "Show the toolbar"))
+        (glyph::SORT_DOWN, tr!("展開功能列", "Show the toolbar", "ツールバーを表示する"))
     } else {
-        (glyph::SORT_UP, tr!("收合功能列", "Hide the toolbar"))
+        (glyph::SORT_UP, tr!("收合功能列", "Hide the toolbar", "ツールバーを非表示"))
     }
 }
 
 /// 工具列「刪除」的提示；在資源回收筒裡是永久刪除
 fn delete_tip(in_bin: bool) -> &'static str {
     if in_bin {
-        tr!("永久刪除", "Delete permanently")
+        tr!("永久刪除", "Delete permanently", "完全に削除")
     } else {
-        tr!("刪除到資源回收筒；按住 Shift 永久刪除", "Delete to Recycle Bin; hold Shift to delete permanently")
+        tr!("刪除到資源回收筒；按住 Shift 永久刪除", "Delete to Recycle Bin; hold Shift to delete permanently", "ごみ箱へ削除します。Shiftキーを押しながら操作すると完全に削除されます")
     }
 }
 
@@ -380,7 +380,7 @@ fn recycle_needs_confirm() -> bool {
 
 /// 資料夾清單的狀態文字（項目數、無法讀取的項目數）。
 pub(super) fn folder_status(count: usize, skipped: usize) -> String {
-    trn!(count; "{} 個項目", "{} item", "{} items", group_digits(count as u64)) + &if skipped > 0 { trf!("  ·  {} 個無法讀取", "  ·  {} unreadable", skipped) } else { String::new() }
+    trn!(count; "{} 個項目", "{} item", "{} items", "{} 件", group_digits(count as u64)) + &if skipped > 0 { trf!("  ·  {} 個無法讀取", "  ·  {} unreadable", "  · {}件読み取り不可", skipped) } else { String::new() }
 }
 
 /// 背景工作把結果交回 UI 執行緒。
@@ -443,8 +443,8 @@ pub fn tab_model(side: Side) -> tabs::Model {
             .tabs
             .iter()
             .map(|id| match a.tabs.get(id) {
-                Some(t) if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin").to_string(),
-                Some(t) if t.recent => tr!("最近使用", "Recent").to_string(),
+                Some(t) if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").to_string(),
+                Some(t) if t.recent => tr!("最近使用", "Recent", "最近").to_string(),
                 Some(t) => a.location_title(&t.display_path()),
                 None => String::new(),
             })
@@ -923,12 +923,12 @@ pub fn settings_path() -> Result<String, String> {
     if let Ok(custom) = std::env::var("FEATHER_SETTINGS_PATH") {
         if !custom.trim().is_empty() {
             if !paths::is_fully_qualified(&custom) {
-                return Err(tr!("設定檔位置必須是完整路徑。", "The settings file location must be a full path.").into());
+                return Err(tr!("設定檔位置必須是完整路徑。", "The settings file location must be a full path.", "設定ファイルの場所はフルパスで指定してください。").into());
             }
             return Ok(custom);
         }
     }
-    let base = std::env::var("LOCALAPPDATA").map_err(|_| tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%.").to_string())?;
+    let base = std::env::var("LOCALAPPDATA").map_err(|_| tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%.", "%LOCALAPPDATA%が見つかりません。").to_string())?;
     Ok(paths::join(&feather_core::install::data_dir(&base), "settings.json"))
 }
 
@@ -954,10 +954,10 @@ fn load_settings() -> (Settings, Option<String>) {
     // 讀不懂的設定檔先備份：之後任何一次儲存都會用預設值覆寫它，常用位置等內容就找不回來了。
     let backup = format!("{path}.bak");
     let note = match std::fs::copy(&path, &backup) {
-        Ok(_) => trf!("（原檔已備份為 {}）", " (the original file was backed up as {})", paths::file_name(&backup)),
+        Ok(_) => trf!("（原檔已備份為 {}）", " (the original file was backed up as {})", "（元のファイルは{}としてバックアップされました）", paths::file_name(&backup)),
         Err(_) => String::new(),
     };
-    (Settings::default(), Some(trf!("設定讀取失敗，使用預設值{note}：{error}", "Couldn't read the settings, so the defaults are used{note}: {error}")))
+    (Settings::default(), Some(trf!("設定讀取失敗，使用預設值{note}：{error}", "Couldn't read the settings, so the defaults are used{note}: {error}", "設定を読み取れなかったため、既定値を使用します{note}：{error}")))
 }
 
 /// 先寫入同資料夾的暫存檔並清空緩衝，再以改名取代，避免寫到一半損毀舊檔。
@@ -968,7 +968,7 @@ pub(super) fn write_atomic(path: &str, text: &str) -> Result<(), String> {
 /// 同 [`write_atomic`]，寫入的是位元組（例如自訂的側欄圖示）
 pub(super) fn write_atomic_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location."))?;
+    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location.", "ファイルの場所が無効です。"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = paths::join(&dir, &format!(".feather-{}-{}.tmp", std::process::id(), unsafe { GetTickCount64() }));
     let result = (|| {
@@ -1025,7 +1025,7 @@ fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std::sync::Mut
     };
     let mut previous = last.lock().unwrap();
     if previous.as_ref().is_some_and(|old| old != &current) && current != *next {
-        return Err(tr!("另一個視窗已更新設定。切回此視窗後請重試。", "Another window updated the settings. Switch back to this window and retry.").into());
+        return Err(tr!("另一個視窗已更新設定。切回此視窗後請重試。", "Another window updated the settings. Switch back to this window and retry.", "別のウィンドウで設定が更新されました。このウィンドウに戻って再試行してください。").into());
     }
     write_atomic(path, encoded)?;
     // 記下「重新讀回來」的樣子。記憶體裡的版本有讀回來不會一樣的欄位（資料夾檢視記錄的先後編號），
@@ -1052,7 +1052,7 @@ pub fn write_settings(settings: &Settings) -> Result<(), String> {
 /// 自訂的側欄圖示（在設定檔旁邊，見 feather_core::brand）
 pub(super) fn logo_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, feather_core::brand::FILE_NAME))
 }
 
@@ -1067,7 +1067,7 @@ pub(super) fn load_logo(s: &Settings) -> Option<feather_core::brand::Logo> {
 
 fn window_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, placement::FILE_NAME))
 }
 
@@ -1098,14 +1098,14 @@ fn area(r: RECT) -> placement::Area {
 
 fn session_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, feather_core::session::FILE_NAME))
 }
 
 /// 這個獨立視窗自己的分頁記錄（見 feather_core::session）
 fn window_session_path() -> Result<String, String> {
     let main = session_path()?;
-    let dir = paths::parent(&main).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&main).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, &feather_core::session::window_file_name(std::process::id())))
 }
 
@@ -1185,20 +1185,20 @@ fn on_fixed_drive(path: &str) -> bool {
 /// 每個資料夾的檢視記錄：和設定檔放在同一個資料夾（Rust 版專用，C# 版不讀）。
 pub fn folder_views_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, "folder-views.json"))
 }
 
 fn load_folder_views() -> (FolderViews, Option<String>) {
     let Ok(path) = folder_views_path() else { return (FolderViews::default(), None) };
     match std::fs::metadata(&path) {
-        Ok(m) if m.len() > folderviews::MAX_FILE_BYTES => return (FolderViews::default(), Some(tr!("資料夾檢視記錄太大，已改用預設檢視。", "The folder view record is too large, so the default views are used.").into())),
+        Ok(m) if m.len() > folderviews::MAX_FILE_BYTES => return (FolderViews::default(), Some(tr!("資料夾檢視記錄太大，已改用預設檢視。", "The folder view record is too large, so the default views are used.", "フォルダー表示レコードが大きすぎるため、既定の表示を使用します。").into())),
         Err(_) => return (FolderViews::default(), None),
         Ok(_) => {}
     }
     match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| FolderViews::from_json(&t)) {
         Ok(v) => (v, None),
-        Err(e) => (FolderViews::default(), Some(trf!("資料夾檢視記錄讀取失敗，改用預設檢視：{e}", "Couldn't read the folder view record, so the default views are used: {e}"))),
+        Err(e) => (FolderViews::default(), Some(trf!("資料夾檢視記錄讀取失敗，改用預設檢視：{e}", "Couldn't read the folder view record, so the default views are used: {e}", "フォルダー表示の記録を読み取れなかったため、既定の表示を使用します：{e}"))),
     }
 }
 
@@ -1324,7 +1324,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
     let style = if pick.is_some() { (WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX) | WS_CLIPCHILDREN } else { WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN };
     let hwnd = unsafe { CreateWindowExW(WS_EX_CONTROLPARENT, class.as_ptr(), title.as_ptr(), style, x, y, w, h, owner, 0, hinst, std::ptr::null()) };
     if hwnd == 0 {
-        message_box(0, &trf!("無法建立主視窗：{}", "Couldn't create the main window: {}", last_error_text()), MB_OK | MB_ICONERROR);
+        message_box(0, &trf!("無法建立主視窗：{}", "Couldn't create the main window: {}", "メインウィンドウを作成できませんでした：{}", last_error_text()), MB_OK | MB_ICONERROR);
         return 1;
     }
     MAIN.store(hwnd, Ordering::Release);
@@ -1415,7 +1415,7 @@ fn run_window(paths_in: Vec<String>, pick: Option<super::picker::Picker>, incomi
         tile_notes: Default::default(),
         view: [default_view; 2],
         op_busy: false,
-        footer: tr!("就緒", "Ready").into(),
+        footer: tr!("就緒", "Ready", "準備完了").into(),
         footer_sticky: false,
         footer_hot_until: 0.0,
         footer_info: FooterInfo::default(),
@@ -1680,61 +1680,61 @@ impl App {
         self.chips = chips::create(hwnd);
         let icon = |id: u16, g: char, text: &str, surface: Surface| controls::create(hwnd, id, Kind::Icon(g), text, surface, false);
         let round = |id: u16, g: char, text: &str| controls::create(hwnd, id, Kind::Round(g), text, Surface::Page, false);
-        let sidebar_name = if self.settings.sidebar_collapsed { tr!("展開側欄", "Expand the sidebar") } else { tr!("收合側欄", "Collapse the sidebar") };
+        let sidebar_name = if self.settings.sidebar_collapsed { tr!("展開側欄", "Expand the sidebar", "サイドバーを展開") } else { tr!("收合側欄", "Collapse the sidebar", "サイドバーを折りたたむ") };
         // 側欄收合、展開：側欄右緣中間的小箭頭（位置見 relayout）
         let chevron = if self.settings.sidebar_collapsed { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT };
         self.sidebar_btn = controls::create(hwnd, id::SIDEBAR, Kind::Edge(chevron), sidebar_name, Surface::Page, false);
         // 功能列收合、展開：功能列下緣中間的小箭頭
         let (arrow, toolbar_name) = toolbar_arrow(self.settings.toolbar_collapsed);
         self.toolbar_btn = controls::create(hwnd, id::TOOLBAR, Kind::Edge(arrow), toolbar_name, Surface::Page, false);
-        self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back"), Surface::Page);
-        self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward"), Surface::Page);
-        self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up"), Surface::Page);
-        self.refresh_btn = icon(id::REFRESH, glyph::REFRESH, tr!("重新整理", "Refresh"), Surface::Page);
-        self.address = create_edit(hwnd, id::ADDRESS, tr!("資料夾路徑", "Folder path"));
-        self.query = create_edit(hwnd, id::QUERY, tr!("檔名搜尋", "File name search"));
-        let cue = wide(tr!("搜尋檔名…", "Search file names…"));
+        self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back", "戻る"), Surface::Page);
+        self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward", "進む"), Surface::Page);
+        self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up", "上へ"), Surface::Page);
+        self.refresh_btn = icon(id::REFRESH, glyph::REFRESH, tr!("重新整理", "Refresh", "最新の情報に更新"), Surface::Page);
+        self.address = create_edit(hwnd, id::ADDRESS, tr!("資料夾路徑", "Folder path", "フォルダーのパス"));
+        self.query = create_edit(hwnd, id::QUERY, tr!("檔名搜尋", "File name search", "ファイル名検索"));
+        let cue = wide(tr!("搜尋檔名…", "Search file names…", "ファイル名を検索…"));
         send_ptr(self.query, EM_SETCUEBANNER, 1, cue.as_ptr());
-        self.clear_btn = icon(id::CLEAR, glyph::CLOSE, tr!("清除或取消搜尋", "Clear or cancel search"), Surface::Card);
+        self.clear_btn = icon(id::CLEAR, glyph::CLOSE, tr!("清除或取消搜尋", "Clear or cancel search", "検索をクリアまたはキャンセル"), Surface::Card);
         // 不搶焦點：選好範圍後游標仍在搜尋框裡。文字是目前的範圍（sync_search_cue 跟著換）
-        self.scope_btn = controls::create(hwnd, id::SEARCH_SCOPE, Kind::Menu(glyph::FOLDER), tr!("含子資料夾", "Subfolders"), Surface::Card, false);
-        self.search_btn = round(id::SEARCH, glyph::SEARCH, tr!("搜尋檔名", "Search file names"));
+        self.scope_btn = controls::create(hwnd, id::SEARCH_SCOPE, Kind::Menu(glyph::FOLDER), tr!("含子資料夾", "Subfolders", "サブフォルダー"), Surface::Card, false);
+        self.search_btn = round(id::SEARCH, glyph::SEARCH, tr!("搜尋檔名", "Search file names", "ファイル名を検索"));
 
         // 右上角的圓形按鈕：雙欄、設定（深淺色與主題在設定裡）。不顯示側欄的圖示與名稱時，說明按鈕也放在這裡
-        self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"));
-        self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane"));
-        self.pane_btn = round(id::PREVIEW_PANE, glyph::PREVIEW_PANE, tr!("預覽窗格", "Preview pane"));
-        let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings"));
+        self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help", "ヘルプ"));
+        self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane", "2 ペイン表示の切り替え"));
+        self.pane_btn = round(id::PREVIEW_PANE, glyph::PREVIEW_PANE, tr!("預覽窗格", "Preview pane", "プレビューウィンドウ"));
+        let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings", "設定"));
         self.top_buttons = vec![self.help_top, self.pane_btn, self.dual_btn, settings];
 
         // 標題列右側：主要動作是膠囊按鈕，其餘是圓形圖示按鈕
-        let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder"), Surface::Page, false);
+        let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder", "新しいフォルダー"), Surface::Page, false);
         self.action_buttons = vec![new_folder];
-        self.empty_btn = controls::create(hwnd, id::EMPTY_BIN, Kind::Pill(glyph::DELETE), tr!("清空回收筒", "Empty bin"), Surface::Page, false);
+        self.empty_btn = controls::create(hwnd, id::EMPTY_BIN, Kind::Pill(glyph::DELETE), tr!("清空回收筒", "Empty bin", "ごみ箱を空にする"), Surface::Page, false);
         // 進到資源回收筒才顯示（見 layout 與 update_action_states）
         unsafe { ShowWindow(self.empty_btn, SW_HIDE) };
         for (cid, g, text) in [
-            (id::CUT, glyph::CUT, tr!("剪下", "Cut")),
-            (id::COPY, glyph::COPY, tr!("複製", "Copy")),
-            (id::PASTE, glyph::PASTE, tr!("貼上", "Paste")),
-            (id::RENAME, glyph::RENAME, tr!("重新命名", "Rename")),
+            (id::CUT, glyph::CUT, tr!("剪下", "Cut", "切り取り")),
+            (id::COPY, glyph::COPY, tr!("複製", "Copy", "コピー")),
+            (id::PASTE, glyph::PASTE, tr!("貼上", "Paste", "貼り付け")),
+            (id::RENAME, glyph::RENAME, tr!("重新命名", "Rename", "名前の変更")),
             (id::DELETE, glyph::DELETE, delete_tip(false)),
-            (id::COPY_ACROSS, glyph::COPY_ACROSS, tr!("複製到另一欄", "Copy to the other pane")),
-            (id::PROPERTIES, glyph::PROPERTIES, tr!("內容", "Properties")),
+            (id::COPY_ACROSS, glyph::COPY_ACROSS, tr!("複製到另一欄", "Copy to the other pane", "もう一方のペインにコピー")),
+            (id::PROPERTIES, glyph::PROPERTIES, tr!("內容", "Properties", "プロパティ")),
         ] {
             self.action_buttons.push(round(cid, g, text));
         }
         // 最右邊：排序與檢視（顯示隱藏項目、副檔名在「檢視 › 顯示」裡）
         self.status_view_btns = self.create_status_views();
-        self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort"), Surface::Page, false);
-        self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View"), Surface::Page, false);
+        self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort", "並べ替え"), Surface::Page, false);
+        self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View", "表示"), Surface::Page, false);
         // 這一列的圖示跟著「工具列圖示大小」（設定 › 檔案瀏覽）
         for b in self.action_buttons.iter().chain([&self.empty_btn, &self.sort_btn, &self.view_btn]) {
             controls::set_toolbar(*b);
         }
 
         // 側欄
-        self.help_btn = icon(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"), Surface::Sidebar);
+        self.help_btn = icon(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help", "ヘルプ"), Surface::Sidebar);
         controls::set_subtle(self.help_btn);
         self.tree = self.create_tree();
         self.lists = [self.create_list(id::LIST_LEFT, Side::Left), self.create_list(id::LIST_RIGHT, Side::Right)];
@@ -1994,7 +1994,7 @@ impl App {
         settings.toolbar_collapsed = !settings.toolbar_collapsed;
         // 存不進設定檔時照樣收合，只是下次開啟回到原本的樣子
         if let Err(e) = write_settings(&settings) {
-            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
         }
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
         self.settings = settings;
@@ -2423,36 +2423,36 @@ impl App {
         if t.search_mode {
             let q = t.query.trim();
             let title = match (t.search_global, q.is_empty()) {
-                _ if t.recent => tr!("最近使用的檔案", "Recent files").into(),
-                _ if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin").into(),
-                (true, false) => trf!("在整台電腦搜尋「{}」", "Searching the whole PC for “{}”", q),
-                (false, false) => trf!("搜尋「{}」", "Search “{}”", q),
-                (true, true) => tr!("在整台電腦依篩選條件搜尋", "Searching the whole PC by filters").into(),
-                (false, true) => tr!("依篩選條件搜尋", "Search by filters").into(),
+                _ if t.recent => tr!("最近使用的檔案", "Recent files", "最近使用したファイル").into(),
+                _ if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").into(),
+                (true, false) => trf!("在整台電腦搜尋「{}」", "Searching the whole PC for “{}”", "PC全体で「{}」を検索中", q),
+                (false, false) => trf!("搜尋「{}」", "Search “{}”", "「{}」を検索", q),
+                (true, true) => tr!("在整台電腦依篩選條件搜尋", "Searching the whole PC by filters", "フィルターでPC全体を検索中").into(),
+                (false, true) => tr!("依篩選條件搜尋", "Search by filters", "フィルターで検索").into(),
             };
             // 搜尋完成、有篩選條件：「找到 86 個 · 篩選：文件、本週、> 10 MB · 清除篩選」
-            if filtered && !t.searching && !t.status.starts_with(tr!("無法", "Couldn't")) && !t.status.starts_with(tr!("已取消", "Cancelled")) {
+            if filtered && !t.searching && !feather_core::i18n::is_problem_status(&t.status) {
                 let n = t.row_count();
                 let mut parts =
-                    vec![if n == 0 { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trn!(n; "找到 {} 個", "Found {}", "Found {}", group_digits(n as u64)) }];
+                    vec![if n == 0 { tr!("找不到符合的項目", "Nothing matches", "一致するものはありません").to_string() } else { trn!(n; "找到 {} 個", "Found {}", "Found {}", "{}件見つかりました", group_digits(n as u64)) }];
                 if t.truncated {
-                    parts.push(tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)").into());
+                    parts.push(tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)", "結果の上限に達しました（検索は完了していません）").into());
                 }
-                parts.push(trf!("篩選：{}", "Filters: {}", t.condition_text()));
+                parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
                 return (title, parts.join(" · "), true);
             }
             return (title, t.status.clone(), false);
         }
-        if t.loading || t.restored || t.path.is_empty() || t.status.starts_with(tr!("無法", "Couldn't")) || t.status.starts_with(tr!("已取消", "Cancelled")) {
+        if t.loading || t.restored || t.path.is_empty() || feather_core::i18n::is_problem_status(&t.status) {
             return (t.status.clone(), String::new(), false);
         }
         let s = &t.summary;
         let total = s.folders + s.files;
-        let title = trn!(total; "{} 個項目", "{} item", "{} items", group_digits(total as u64));
+        let title = trn!(total; "{} 個項目", "{} item", "{} items", "{} 件", group_digits(total as u64));
         if t.path == paths::NETWORK_PAGE && !filtered {
             return (title, self.network_summary(&t.entries), false);
         }
-        let mut parts = vec![trn!(s.folders; "{} 個資料夾", "{} folder", "{} folders", group_digits(s.folders as u64)), trn!(s.files; "{} 個檔案", "{} file", "{} files", group_digits(s.files as u64))];
+        let mut parts = vec![trn!(s.folders; "{} 個資料夾", "{} folder", "{} folders", "{} 個のフォルダー", group_digits(s.folders as u64)), trn!(s.files; "{} 個檔案", "{} file", "{} files", "{} ファイル", group_digits(s.files as u64))];
         if s.files > 0 {
             parts.push(format_size(Some(s.bytes)));
         }
@@ -2461,18 +2461,18 @@ impl App {
             parts.push(format!("{} {}", self.location_title(&root), feather_core::format::free_space(free)));
         }
         if t.skipped > 0 {
-            parts.push(trf!("{} 個無法讀取", "{} unreadable", group_digits(t.skipped as u64)));
+            parts.push(trf!("{} 個無法讀取", "{} unreadable", "{} 件を読み取れません", group_digits(t.skipped as u64)));
         }
         if filtered {
             let n = t.row_count();
-            parts.push(trf!("篩選：{}", "Filters: {}", t.condition_text()));
-            parts.push(if n == 0 { tr!("沒有符合的項目", "Nothing matches").into() } else { trf!("顯示 {} 項", "Showing {}", group_digits(n as u64)) });
+            parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
+            parts.push(if n == 0 { tr!("沒有符合的項目", "Nothing matches", "一致するものはありません").into() } else { trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(n as u64)) });
             // 邊打邊篩時提示 Enter 會搜尋到哪裡
             if t.live.is_some() {
                 let hint = match self.search_scope() {
-                    Some(search::ScopeChoice::Here) => Some(tr!("按 Enter 搜尋這個資料夾", "Press Enter to search this folder")),
-                    Some(search::ScopeChoice::Subfolders) => Some(tr!("按 Enter 搜尋子資料夾", "Press Enter to search subfolders")),
-                    Some(search::ScopeChoice::Computer) => Some(tr!("按 Enter 搜尋整台電腦", "Press Enter to search this PC")),
+                    Some(search::ScopeChoice::Here) => Some(tr!("按 Enter 搜尋這個資料夾", "Press Enter to search this folder", "Enterキーを押してこのフォルダーを検索")),
+                    Some(search::ScopeChoice::Subfolders) => Some(tr!("按 Enter 搜尋子資料夾", "Press Enter to search subfolders", "Enterキーを押してサブフォルダーを検索")),
+                    Some(search::ScopeChoice::Computer) => Some(tr!("按 Enter 搜尋整台電腦", "Press Enter to search this PC", "Enterキーを押してこのPCを検索")),
                     None => None,
                 };
                 parts.extend(hint.map(String::from));
@@ -2481,7 +2481,7 @@ impl App {
         }
         if t.pick.as_ref().is_some_and(|p| !p.is_all()) {
             // 選擇器的檔案類型藏起了一些檔案
-            parts.push(trf!("顯示 {} 項", "Showing {}", group_digits(t.row_count() as u64)));
+            parts.push(trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(t.row_count() as u64)));
         }
         (title, parts.join(" · "), false)
     }
@@ -2656,7 +2656,7 @@ impl App {
                 let t1 = RECT { left: x, right: x + main_w, ..ft };
                 theme::draw_text(dc, &info.title, &t1, f.body_bold, anim::mix(p.background, p.ink, fv), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 // 有篩選條件時細節後面接「清除篩選」（重點色，可以按），細節太長時先省略細節
-                let link_text = tr!("清除篩選", "Clear filters");
+                let link_text = tr!("清除篩選", "Clear filters", "フィルターをクリア");
                 let link_w = if info.link { theme::text_width(dc, link_text, f.body) } else { 0 };
                 let link_room = if info.link { link_w + s(24) } else { 0 };
                 let mut end = t1.right;
@@ -2679,8 +2679,8 @@ impl App {
                 // 更新後第一次開啟：「已更新到 0.2.0 · 看看新功能」取代分頁數（操作結果、進度照常優先）
                 match self.whats_new.as_deref().filter(|_| !self.op_busy && !self.footer_sticky) {
                     Some(version) => {
-                        let lead = trf!("已更新到 {}", "Updated to {}", version);
-                        let link = tr!("看看新功能", "See what's new");
+                        let lead = trf!("已更新到 {}", "Updated to {}", "{} に更新しました", version);
+                        let link = tr!("看看新功能", "See what's new", "新機能を見る");
                         let lw = theme::text_width(dc, link, f.body);
                         let lr = RECT { left: rr.right - lw, ..rr };
                         let sep = RECT { left: lr.left - s(24), right: lr.left, ..rr };
@@ -2714,17 +2714,17 @@ impl App {
         let close = RECT::new(r.right - s(10) - s(28), r.top + s(6), s(28), s(28));
         theme::draw_text(dc, &glyph::CLOSE.to_string(), &close, f.icon_small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         let title = RECT { left: r.left + pad, top: r.top + s(12), right: close.left - s(8), bottom: r.top + s(12) + f.body_height };
-        theme::draw_text(dc, tr!("三個小技巧", "Three quick tips"), &title, f.body_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        theme::draw_text(dc, tr!("三個小技巧", "Three quick tips", "3 つのヒント"), &title, f.body_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         // 編輯路徑照目前的快速鍵（可以自訂；沒有快速鍵時寫「路徑列」）
-        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.display_label()).unwrap_or_else(|| tr!("路徑列", "Path bar").to_string());
+        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.display_label()).unwrap_or_else(|| tr!("路徑列", "Path bar", "パスバー").to_string());
         let preview_tip = match self.preview_combo() {
-            Some(c) => (c.display_label(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open")),
-            None => (tr!("懸停", "Hover").to_string(), tr!("滑鼠停在檔案上就預覽", "Rest the pointer on a file to preview it")),
+            Some(c) => (c.display_label(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open", "押したままプレビュー、タップして開いたままにする")),
+            None => (tr!("懸停", "Hover", "ホバー").to_string(), tr!("滑鼠停在檔案上就預覽", "Rest the pointer on a file to preview it", "ファイルにポインターを合わせるとプレビューできます")),
         };
         let tips = [
             preview_tip,
-            (edit_key, tr!("輸入路徑或指令", "Type a path or a command")),
-            (tr!("中鍵", "Middle-click").to_string(), tr!("在新分頁開啟資料夾", "Open a folder in a new tab")),
+            (edit_key, tr!("輸入路徑或指令", "Type a path or a command", "パスまたはコマンドを入力してください")),
+            (tr!("中鍵", "Middle-click", "中クリック").to_string(), tr!("在新分頁開啟資料夾", "Open a folder in a new tab", "フォルダーを新しいタブで開く")),
         ];
         let gap = s(20);
         let col_w = ((r.width() - pad * 2 - gap * 2) / 3).max(1);
@@ -2822,9 +2822,9 @@ impl App {
         self.settings = s;
         let (body, hidden) = feather_core::whatsnew::popup_text(&releases, feather_core::i18n::lang(), WHATS_NEW_ITEMS);
         let foot = if hidden > 0 {
-            trn!(hidden; "還有 {hidden} 項，按「看所有新功能」查看。", "{hidden} more item: see All new features.", "{hidden} more items: see All new features.")
+            trn!(hidden; "還有 {hidden} 項，按「看所有新功能」查看。", "{hidden} more item: see All new features.", "{hidden} more items: see All new features.", "あと {hidden} 件：すべての新機能をご覧ください。")
         } else {
-            tr!("之後也可以在說明（F1）的「新功能」再看一次。", "You can see this again under What's new in Help (F1).").to_string()
+            tr!("之後也可以在說明（F1）的「新功能」再看一次。", "You can see this again under What's new in Help (F1).", "ヘルプ（F1）の「新機能」で、後からもう一度確認できます。").to_string()
         };
         self.hide_preview();
         crate::win::crashlog::crumb("更新後：介紹新功能");
@@ -2832,10 +2832,10 @@ impl App {
         unsafe {
             SetForegroundWindow(self.hwnd);
         }
-        let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}"))
+        let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}", "{current} に更新しました"))
             .body(&body)
             .footnote(&foot)
-            .buttons(vec![dialog::Button::primary(1, tr!("好", "OK")), dialog::Button::normal(2, tr!("看所有新功能", "All new features"))], 1)
+            .buttons(vec![dialog::Button::primary(1, tr!("好", "OK", "OK")), dialog::Button::normal(2, tr!("看所有新功能", "All new features", "すべての新機能"))], 1)
             .width(520)
             .show(self.hwnd);
         if choice == 2 {
@@ -2937,13 +2937,13 @@ impl App {
         controls::set_checked(self.pane_btn, self.settings.preview_pane);
         if !self.op_busy && !self.footer_sticky {
             let where_ = if !self.ws.dual {
-                tr!("單欄", "Single pane")
+                tr!("單欄", "Single pane", "シングルペイン")
             } else if side == Side::Left {
-                tr!("左欄", "Left pane")
+                tr!("左欄", "Left pane", "左ペイン")
             } else {
-                tr!("右欄", "Right pane")
+                tr!("右欄", "Right pane", "右側のペイン")
             };
-            self.footer = trn!(self.ws.tab_count(); "{} 個分頁 · {}", "{} tab · {}", "{} tabs · {}", self.ws.tab_count(), where_);
+            self.footer = trn!(self.ws.tab_count(); "{} 個分頁 · {}", "{} tab · {}", "{} tabs · {}", "{} タブ · {}", self.ws.tab_count(), where_);
         }
         let info = self.compute_footer_info(side);
         self.set_footer_info(info);
@@ -3048,19 +3048,19 @@ impl App {
                 }
                 // 備註欄藏起來、或視窗太窄放不下時，選取後在這裡看得到
                 if let Some(note) = &e.note {
-                    parts.push(trf!("備註：{}", "Note: {}", note));
+                    parts.push(trf!("備註：{}", "Note: {}", "メモ：{}", note));
                 }
-                return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected").to_string(), detail: parts.join(" · "), link: false };
+                return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected", "1個の項目を選択中").to_string(), detail: parts.join(" · "), link: false };
             }
         }
         let detail = self.selection_detail(side, count);
-        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64)), detail, link: false }
+        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", "{} 件を選択中", group_digits(count as u64)), detail, link: false }
     }
 
     /// 選了好幾個時的說明（狀態列和預覽窗格）：幾個資料夾、幾個檔案、合計大小
     fn selection_detail(&self, side: Side, count: usize) -> String {
         if count > 5_000 {
-            return tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)").to_string();
+            return tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)", "サイズは計算されていません（選択項目が多すぎます）").to_string();
         }
         // 直接看清單上的項目，不複製（框選時每 0.1 秒就算一次）
         let (mut bytes, mut folders, mut files) = (0u64, 0usize, 0usize);
@@ -3076,7 +3076,7 @@ impl App {
                 }
             }
         }
-        trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", folders, files, format_size(Some(bytes)))
+        trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", "{} 個のフォルダー · {} ファイル · {}", folders, files, format_size(Some(bytes)))
     }
 
     /// 選取一個資料夾時狀態列的大小：算好的（一分鐘內、之後沒有檔案作業改過）直接用，否則在背景算
@@ -3095,7 +3095,7 @@ impl App {
             self.cancel_folder_size();
             return Some(feather_core::foldersize::status_text(&r.size));
         }
-        let calculating = tr!("正在計算大小…", "Calculating size…").to_string();
+        let calculating = tr!("正在計算大小…", "Calculating size…", "サイズを計算中…").to_string();
         if self.folder_size_job.as_ref().is_some_and(|(k, c)| *k == key && !c.load(Ordering::Relaxed)) {
             return Some(calculating);
         }
@@ -3574,7 +3574,7 @@ impl App {
         let segments = crumb_model();
         let pointed = crumbs::segment_at(self.crumbs, pt).and_then(|i| segments.get(i));
         let Some(path) = pointed.or_else(|| segments.last()).map(|s| s.1.clone()).filter(|p| has_folder_path(p)) else { return };
-        if popup_menu(self.hwnd, &[(id::COPY_PATH, tr!("複製路徑", "Copy path"), true)], pt).is_some() {
+        if popup_menu(self.hwnd, &[(id::COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), true)], pt).is_some() {
             self.copy_folder_path(&path);
         }
     }
@@ -3582,7 +3582,7 @@ impl App {
     /// 路徑列、分頁右鍵的「複製路徑」
     pub(super) fn copy_folder_path(&mut self, path: &str) {
         match super::clipboard::set_text(self.hwnd, &paths::friendly(path)) {
-            Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied").into()),
+            Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied", "パスをコピーしました").into()),
             Err(e) => self.show_error(&e),
         }
     }
@@ -3597,8 +3597,8 @@ impl App {
     }
 
     pub(super) fn show_error(&mut self, text: &str) {
-        self.set_footer(tr!("無法完成操作", "Couldn't complete the operation").into());
-        dialog::error(self.hwnd, tr!("無法完成操作", "Couldn't complete the operation"), text);
+        self.set_footer(tr!("無法完成操作", "Couldn't complete the operation", "操作を完了できませんでした").into());
+        dialog::error(self.hwnd, tr!("無法完成操作", "Couldn't complete the operation", "操作を完了できませんでした"), text);
     }
 
     fn restore_focus(&self) {
@@ -3696,7 +3696,7 @@ impl App {
             }
             invalidate(self.hwnd);
             if let Err(e) = write_settings(&self.settings) {
-                self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+                self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
             }
         }
     }

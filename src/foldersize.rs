@@ -72,7 +72,7 @@ pub fn cell_text(size: Option<&FolderSize>, sizing: bool) -> String {
         Some(s) if s.all_unreadable() => "—".to_string(),
         Some(s) if s.partial => format!("> {}", floor_size(s.bytes)),
         Some(s) => format_size(Some(s.bytes)),
-        None if sizing => tr!("計算中", "Sizing…").to_string(),
+        None if sizing => tr!("計算中", "Sizing…", "サイズを計算中…").to_string(),
         None => "—".to_string(),
     }
 }
@@ -86,19 +86,19 @@ pub fn widest_cells() -> [String; 3] {
 /// 狀態列的字：「1.2 GB（3,456 個檔案）」
 pub fn status_text(size: &FolderSize) -> String {
     if size.all_unreadable() {
-        return tr!("無法讀取內容", "Couldn't read the contents").to_string();
+        return tr!("無法讀取內容", "Couldn't read the contents", "内容を読み取れませんでした").to_string();
     }
     let bytes = format_size(Some(size.bytes));
     if size.partial {
-        trf!("超過 {}（項目太多，沒有算完）", "Over {} (too many items to finish)", bytes)
+        trf!("超過 {}（項目太多，沒有算完）", "Over {} (too many items to finish)", "{} を超えています（項目が多すぎて計算を完了できません）", bytes)
     } else if size.files == 0 && size.folders == 0 {
-        tr!("空的資料夾", "Empty folder").to_string()
+        tr!("空的資料夾", "Empty folder", "空のフォルダー").to_string()
     } else if size.unreadable > 0 {
-        let files = trn!(size.files; "{} 個檔案", "{} file", "{} files", group_digits(size.files));
-        let folders = trn!(size.unreadable; "{} 個資料夾", "{} folder", "{} folders", group_digits(size.unreadable));
-        trf!("{}（{}，有 {}讀不到）", "{} ({}, {} couldn't be read)", bytes, files, folders)
+        let files = trn!(size.files; "{} 個檔案", "{} file", "{} files", "{} ファイル", group_digits(size.files));
+        let folders = trn!(size.unreadable; "{} 個資料夾", "{} folder", "{} folders", "{} 個のフォルダー", group_digits(size.unreadable));
+        trf!("{}（{}，有 {}讀不到）", "{} ({}, {} couldn't be read)", "{}（{}、{} 件を読み取れませんでした）", bytes, files, folders)
     } else {
-        trn!(size.files; "{}（{} 個檔案）", "{} ({} file)", "{} ({} files)", bytes, group_digits(size.files))
+        trn!(size.files; "{}（{} 個檔案）", "{} ({} file)", "{} ({} files)", "{}（{} ファイル）", bytes, group_digits(size.files))
     }
 }
 

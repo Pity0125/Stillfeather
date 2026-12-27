@@ -650,7 +650,7 @@ impl App {
     pub(super) fn folder_gone(&mut self, id: TabId, path: &str, target: &str) {
         super::crashlog::crumb("自動重新整理：顯示中的資料夾已不在，改顯示上一層");
         if id == self.active_tab_id() {
-            self.set_footer(trf!("「{}」已被移走或刪除，改為顯示「{}」", "“{}” was moved or deleted, so “{}” is shown instead", paths::tab_title(path), paths::tab_title(target)));
+            self.set_footer(trf!("「{}」已被移走或刪除，改為顯示「{}」", "“{}” was moved or deleted, so “{}” is shown instead", "「{}」が移動または削除されたため、代わりに「{}」を表示しています", paths::tab_title(path), paths::tab_title(target)));
         }
         self.navigate(id, target, NavKind::NoHistory, vec![]);
     }

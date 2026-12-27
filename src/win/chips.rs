@@ -41,8 +41,8 @@ impl Which {
 
     fn label(self) -> &'static str {
         match self {
-            Which::Date => tr!("日期", "Date"),
-            Which::Size => tr!("大小", "Size"),
+            Which::Date => tr!("日期", "Date", "日付"),
+            Which::Size => tr!("大小", "Size", "サイズ"),
         }
     }
 }
@@ -99,7 +99,7 @@ pub fn create(parent: HWND) -> HWND {
         menu_open: None,
     });
     let class = wide(CHIPS_CLASS);
-    let name = wide(tr!("類型篩選", "Type filters"));
+    let name = wide(tr!("類型篩選", "Type filters", "種類フィルター"));
     unsafe {
         let hwnd = CreateWindowExW(
             0,

@@ -41,7 +41,7 @@ impl App {
             tab.resummarize();
             tab.view = ViewState::default();
         }
-        tab.status = tr!("正在讀取資源回收筒…", "Reading the Recycle Bin…").into();
+        tab.status = tr!("正在讀取資源回收筒…", "Reading the Recycle Bin…", "ごみ箱を読み取っています…").into();
         std::thread::spawn(move || {
             let (entries, items, truncated) = crate::win::recyclebin::list(&cancel);
             post(WorkerMsg::Recycle { tab: id, generation, entries, items, truncated });
@@ -101,11 +101,11 @@ impl App {
         tab.refilter();
         tab.resummarize();
         tab.status = if truncated {
-            trf!("只列出前 {} 個項目", "Only the first {} items are listed", group_digits(n as u64))
+            trf!("只列出前 {} 個項目", "Only the first {} items are listed", "最初の {} 個の項目だけが表示されています", group_digits(n as u64))
         } else if n == 0 {
-            tr!("資源回收筒是空的", "The Recycle Bin is empty").into()
+            tr!("資源回收筒是空的", "The Recycle Bin is empty", "ごみ箱は空です").into()
         } else {
-            trn!(n; "{} 個項目 · 按右鍵可以還原或永久刪除", "{} item · right-click to restore or delete", "{} items · right-click to restore or delete", group_digits(n as u64))
+            trn!(n; "{} 個項目 · 按右鍵可以還原或永久刪除", "{} item · right-click to restore or delete", "{} items · right-click to restore or delete", "{} 件 · 右クリックで復元または削除", group_digits(n as u64))
         };
     }
 
@@ -118,7 +118,7 @@ impl App {
     pub(in crate::win) fn refuse_in_recycle(&mut self) -> bool {
         let yes = self.active_in_recycle();
         if yes {
-            self.set_footer(tr!("資源回收筒裡只能預覽、還原和永久刪除；還原後就能做其他操作", "In the Recycle Bin you can only preview, restore or delete permanently; restore an item to do more with it").into());
+            self.set_footer(tr!("資源回收筒裡只能預覽、還原和永久刪除；還原後就能做其他操作", "In the Recycle Bin you can only preview, restore or delete permanently; restore an item to do more with it", "ごみ箱では、プレビュー、元に戻す、完全に削除のみができます。その他の操作をするには、項目を元に戻してください").into());
         }
         yes
     }
@@ -141,19 +141,19 @@ impl App {
         let (items, delete) = if on_items {
             (
                 vec![
-                    Cmd::new(id::RESTORE, tr!("還原", "Restore"), glyph::UNDO),
-                    Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview"), glyph::PREVIEW),
-                    Cmd::new(id::OPEN_LOCATION, tr!("開啟原始位置", "Open original location"), glyph::FOLDER),
+                    Cmd::new(id::RESTORE, tr!("還原", "Restore", "元に戻す"), glyph::UNDO),
+                    Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview", "クイックプレビュー"), glyph::PREVIEW),
+                    Cmd::new(id::OPEN_LOCATION, tr!("開啟原始位置", "Open original location", "元の場所を開く"), glyph::FOLDER),
                 ],
-                Cmd::new(id::DELETE, tr!("永久刪除", "Delete permanently"), glyph::DELETE),
+                Cmd::new(id::DELETE, tr!("永久刪除", "Delete permanently", "完全に削除"), glyph::DELETE),
             )
         } else {
             (
                 vec![
-                    Cmd::new(id::REFRESH, tr!("重新整理\tF5", "Refresh\tF5"), glyph::REFRESH),
-                    Cmd::new(id::SELECT_ALL, tr!("全選\tCtrl+A", "Select all\tCtrl+A"), glyph::SELECT_ALL),
+                    Cmd::new(id::REFRESH, tr!("重新整理\tF5", "Refresh\tF5", "最新の情報に更新\tF5"), glyph::REFRESH),
+                    Cmd::new(id::SELECT_ALL, tr!("全選\tCtrl+A", "Select all\tCtrl+A", "すべて選択\tCtrl+A"), glyph::SELECT_ALL),
                 ],
-                Cmd::new(id::EMPTY_BIN, tr!("清空資源回收筒", "Empty Recycle Bin"), glyph::DELETE).enabled(has_any),
+                Cmd::new(id::EMPTY_BIN, tr!("清空資源回收筒", "Empty Recycle Bin", "ごみ箱を空にする"), glyph::DELETE).enabled(has_any),
             )
         };
         if let Some(Pick::Ours(cmd)) = shellmenu::popup(self.hwnd, &[Part::Ours(items), Part::Ours(vec![delete])], None, on_items, &[], None, pt) {
@@ -181,7 +181,7 @@ impl App {
             return;
         }
         self.op_busy = true;
-        self.set_footer(trn!(items.len(); "正在還原 {} 個項目…", "Restoring {} item…", "Restoring {} items…", items.len()));
+        self.set_footer(trn!(items.len(); "正在還原 {} 個項目…", "Restoring {} item…", "Restoring {} items…", "{} 個の項目を元に戻しています…", items.len()));
         let data: Vec<String> = items.iter().map(|b| b.data.clone()).collect();
         let changed = feather_core::foldersize::Affected::new(items.iter().flat_map(|b| [b.data.as_str(), b.original.as_str()]));
         self.sizes_op_started(&data, changed);
@@ -196,22 +196,22 @@ impl App {
         }
         let name = |b: &BinItem| paths::file_name(&b.original).to_string();
         let (heading, body) = if items.len() == 1 {
-            (trf!("要永久刪除「{}」嗎？", "Permanently delete “{}”?", name(&items[0])), tr!("會從資源回收筒拿掉，無法復原。", "It will be removed from the Recycle Bin and can't be undone.").to_string())
+            (trf!("要永久刪除「{}」嗎？", "Permanently delete “{}”?", "「{}」を完全に削除しますか？", name(&items[0])), tr!("會從資源回收筒拿掉，無法復原。", "It will be removed from the Recycle Bin and can't be undone.", "ごみ箱から削除され、元に戻すことはできません。").to_string())
         } else {
             let names: Vec<String> = items.iter().take(5).map(name).collect();
-            let more = if items.len() > 5 { trf!("\n…等 {} 個項目", "\n…and {} more", items.len()) } else { String::new() };
+            let more = if items.len() > 5 { trf!("\n…等 {} 個項目", "\n…and {} more", "\n…ほか{}件", items.len()) } else { String::new() };
             (
-                trf!("要永久刪除 {} 個項目嗎？", "Permanently delete {} items?", items.len()),
-                trf!("{}{}\n\n會從資源回收筒拿掉，無法復原。", "{}{}\n\nThey will be removed from the Recycle Bin and can't be undone.", names.join("\n"), more),
+                trf!("要永久刪除 {} 個項目嗎？", "Permanently delete {} items?", "{} 個の項目を完全に削除しますか？", items.len()),
+                trf!("{}{}\n\n會從資源回收筒拿掉，無法復原。", "{}{}\n\nThey will be removed from the Recycle Bin and can't be undone.", "{}{}\n\nごみ箱から削除され、元に戻すことはできません。", names.join("\n"), more),
             )
         };
-        if !dialog::confirm_danger(self.hwnd, &heading, &body, tr!("永久刪除", "Delete permanently")) {
+        if !dialog::confirm_danger(self.hwnd, &heading, &body, tr!("永久刪除", "Delete permanently", "完全に削除")) {
             return;
         }
         // 預覽可能正開著要刪的檔案
         self.hide_preview();
         self.op_busy = true;
-        self.set_footer(trn!(items.len(); "正在永久刪除 {} 個項目…", "Deleting {} item…", "Deleting {} items…", items.len()));
+        self.set_footer(trn!(items.len(); "正在永久刪除 {} 個項目…", "Deleting {} item…", "Deleting {} items…", "{}個の項目を削除しています…", items.len()));
         let data: Vec<String> = items.iter().map(|b| b.data.clone()).collect();
         self.sizes_op_started(&data, feather_core::foldersize::Affected::new(&data));
         fileops::start_purge(items, self.hwnd);
@@ -228,19 +228,19 @@ impl App {
             None => crate::win::recyclebin::count(),
         };
         if count == Some(0) {
-            self.set_footer(tr!("資源回收筒是空的", "The Recycle Bin is empty").into());
+            self.set_footer(tr!("資源回收筒是空的", "The Recycle Bin is empty", "ごみ箱は空です").into());
             return;
         }
         let body = match count {
-            Some(n) => trn!(n; "裡面的 {} 個項目會永久刪除，無法復原。", "{} item in it will be permanently deleted. This can't be undone.", "All {} items in it will be permanently deleted. This can't be undone.", group_digits(n)),
-            None => tr!("裡面的所有項目會永久刪除，無法復原。", "Everything in it will be permanently deleted. This can't be undone.").to_string(),
+            Some(n) => trn!(n; "裡面的 {} 個項目會永久刪除，無法復原。", "{} item in it will be permanently deleted. This can't be undone.", "All {} items in it will be permanently deleted. This can't be undone.", "中の{}個の項目はすべて完全に削除されます。この操作は元に戻せません。", group_digits(n)),
+            None => tr!("裡面的所有項目會永久刪除，無法復原。", "Everything in it will be permanently deleted. This can't be undone.", "中にあるものはすべて完全に削除されます。この操作は元に戻せません。").to_string(),
         };
-        if !dialog::confirm_danger(self.hwnd, tr!("要清空資源回收筒嗎？", "Empty the Recycle Bin?"), &body, tr!("清空", "Empty")) {
+        if !dialog::confirm_danger(self.hwnd, tr!("要清空資源回收筒嗎？", "Empty the Recycle Bin?", "ごみ箱を空にしますか？"), &body, tr!("清空", "Empty", "空にする")) {
             return;
         }
         self.hide_preview();
         self.op_busy = true;
-        self.set_footer(tr!("正在清空資源回收筒…", "Emptying the Recycle Bin…").into());
+        self.set_footer(tr!("正在清空資源回收筒…", "Emptying the Recycle Bin…", "ごみ箱を空にしています…").into());
         let bins: Vec<String> = crate::win::fs::drives().into_iter().map(|(root, _)| paths::join(&root, "$Recycle.Bin")).collect();
         self.sizes_op_started(&bins, feather_core::foldersize::Affected::new(&bins));
         fileops::start_empty(self.hwnd);
@@ -250,16 +250,16 @@ impl App {
         self.after_bin_delete();
         let n = report.completed;
         if report.skipped == 0 {
-            self.set_footer(trn!(n; "已永久刪除 {} 個項目", "Permanently deleted {} item", "Permanently deleted {} items", n));
+            self.set_footer(trn!(n; "已永久刪除 {} 個項目", "Permanently deleted {} item", "Permanently deleted {} items", "{} 個の項目を完全に削除しました", n));
         } else {
-            self.set_footer(trf!("已永久刪除 {} 項 · {} 項沒有刪除", "Deleted {} · {} not deleted", n, report.skipped));
+            self.set_footer(trf!("已永久刪除 {} 項 · {} 項沒有刪除", "Deleted {} · {} not deleted", "{}件を削除しました · {}件は削除されませんでした", n, report.skipped));
         }
         if !report.errors.is_empty() {
             let mut text: Vec<String> = report.errors.iter().take(8).cloned().collect();
             if report.errors.len() > 8 {
-                text.push(trf!("…等 {} 項", "…and {} more", report.errors.len()));
+                text.push(trf!("…等 {} 項", "…and {} more", "…ほか {} 件", report.errors.len()));
             }
-            let heading = trn!(report.errors.len(); "有 {} 個項目沒有刪除", "{} item wasn't deleted", "{} items weren't deleted", report.errors.len());
+            let heading = trn!(report.errors.len(); "有 {} 個項目沒有刪除", "{} item wasn't deleted", "{} items weren't deleted", "{} 件を削除できませんでした", report.errors.len());
             dialog::Spec::new(Icon::Warning, &heading).body(&text.join("\n")).width(500).show(self.hwnd);
         }
     }
@@ -269,15 +269,15 @@ impl App {
         const CANCELLED: i32 = 0x8007_04C7_u32 as i32;
         self.after_bin_delete();
         if hr >= 0 {
-            self.set_footer(tr!("已清空資源回收筒", "Emptied the Recycle Bin").into());
+            self.set_footer(tr!("已清空資源回收筒", "Emptied the Recycle Bin", "ごみ箱を空にしました").into());
         } else if hr == CANCELLED {
-            self.set_footer(tr!("已取消清空；可能已經刪掉一部分", "Stopped emptying; some items may already be gone").into());
+            self.set_footer(tr!("已取消清空；可能已經刪掉一部分", "Stopped emptying; some items may already be gone", "空にする処理を中止しました。一部の項目はすでに削除されている場合があります").into());
         } else if crate::win::recyclebin::count() == Some(0) {
             // 本來就是空的（Windows 這時回報失敗）
-            self.set_footer(tr!("資源回收筒是空的", "The Recycle Bin is empty").into());
+            self.set_footer(tr!("資源回收筒是空的", "The Recycle Bin is empty", "ごみ箱は空です").into());
         } else {
             let code = format!("0x{:08X}", hr as u32);
-            dialog::Spec::new(Icon::Warning, tr!("資源回收筒沒有清空", "The Recycle Bin wasn't emptied")).body(&trf!("Windows 回報錯誤 {}。", "Windows reported error {}.", code)).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, tr!("資源回收筒沒有清空", "The Recycle Bin wasn't emptied", "ごみ箱は空にされませんでした")).body(&trf!("Windows 回報錯誤 {}。", "Windows reported error {}.", "Windowsがエラー {} を報告しました。", code)).show(self.hwnd);
         }
     }
 
@@ -300,16 +300,16 @@ impl App {
         self.update_chrome();
         let n = report.completed;
         if report.skipped == 0 {
-            self.set_footer(trn!(n; "已把 {} 個項目還原到原位置", "Restored {} item to where it was", "Restored {} items to where they were", n));
+            self.set_footer(trn!(n; "已把 {} 個項目還原到原位置", "Restored {} item to where it was", "Restored {} items to where they were", "{} 個の項目を元の場所に戻しました", n));
         } else {
-            self.set_footer(trf!("已還原 {} 項 · {} 項沒有還原", "Restored {} · {} not restored", n, report.skipped));
+            self.set_footer(trf!("已還原 {} 項 · {} 項沒有還原", "Restored {} · {} not restored", "{} 個を元に戻しました · {} 個は戻せませんでした", n, report.skipped));
         }
         if !report.errors.is_empty() {
             let mut text: Vec<String> = report.errors.iter().take(8).cloned().collect();
             if report.errors.len() > 8 {
-                text.push(trf!("…等 {} 項", "…and {} more", report.errors.len()));
+                text.push(trf!("…等 {} 項", "…and {} more", "…ほか {} 件", report.errors.len()));
             }
-            let heading = trn!(report.errors.len(); "有 {} 個項目沒有還原", "{} item wasn't restored", "{} items weren't restored", report.errors.len());
+            let heading = trn!(report.errors.len(); "有 {} 個項目沒有還原", "{} item wasn't restored", "{} items weren't restored", "{} 件を復元できませんでした", report.errors.len());
             dialog::Spec::new(Icon::Warning, &heading).body(&text.join("\n")).width(500).show(self.hwnd);
         }
     }

@@ -124,7 +124,7 @@ pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32, ove
     let mut d = Box::new(Data { id, overrides, map: Keymap::default(), lines: lines(SECTIONS[0]), fonts, percent, scroll: 0, hot: None, focus: 0, capture: None, message: None, pending_space: false, tracking: false, thin: Thin::new() });
     d.rebuild();
     let class = wide(CLASS);
-    let name = wide(tr!("快速鍵", "Keyboard shortcuts"));
+    let name = wide(tr!("快速鍵", "Keyboard shortcuts", "キーボードショートカット"));
     unsafe {
         let hwnd = CreateWindowExW(
             0,
@@ -246,8 +246,8 @@ unsafe fn ensure_visible(hwnd: HWND, row: usize) {
 /// 一列右邊「還原」「不用快速鍵」的位置（客戶區座標）
 fn link_rects(d: &Data, row_rect: &RECT, hdc: HDC) -> (RECT, RECT) {
     let pad = d.k(12);
-    let reset_w = theme::text_width(hdc, tr!("還原", "Reset"), d.fonts.small) + d.k(16);
-    let clear_w = theme::text_width(hdc, tr!("不用快速鍵", "No shortcut"), d.fonts.small) + d.k(16);
+    let reset_w = theme::text_width(hdc, tr!("還原", "Reset", "リセット"), d.fonts.small) + d.k(16);
+    let clear_w = theme::text_width(hdc, tr!("不用快速鍵", "No shortcut", "ショートカットなし"), d.fonts.small) + d.k(16);
     let reset = RECT { left: row_rect.right - pad - reset_w, right: row_rect.right - pad, ..*row_rect };
     let clear = RECT { left: reset.left - d.k(4) - clear_w, right: reset.left - d.k(4), ..*row_rect };
     (reset, clear)
@@ -308,26 +308,27 @@ unsafe fn take_combo(hwnd: HWND, combo: Combo) {
         d.message = Some(trf!(
             "「{}」不能用：打字跳到項目、預覽或換焦點要用。請加上 Ctrl 或 Alt。",
             "“{}” can't be used: it's needed for typing, preview or focus. Add Ctrl or Alt.",
+            "「{}」は使用できません。入力、プレビュー、フォーカスの切り替えに必要です。CtrlまたはAltを追加してください。",
             combo.display_label()
         ));
         invalidate(hwnd);
         return;
     }
     if !combo.round_trips() {
-        d.message = Some(tr!("這個按鍵沒辦法存進設定，請換一個。", "This key can't be saved in the settings; try another.").into());
+        d.message = Some(tr!("這個按鍵沒辦法存進設定，請換一個。", "This key can't be saved in the settings; try another.", "このキーは設定に保存できません。別のキーをお試しください。").into());
         invalidate(hwnd);
         return;
     }
     let taken = d.map.taken_by(cmd, combo);
     if !taken.is_empty() {
-        let others = taken.iter().map(|c| format!("「{}」", c.display_name())).collect::<Vec<_>>().join(tr!("、", ", "));
+        let others = taken.iter().map(|c| format!("「{}」", c.display_name())).collect::<Vec<_>>().join(tr!("、", ", ", "、"));
         let owner = GetAncestor(hwnd, GA_ROOT);
         let ok = dialog::confirm(
             owner,
             Icon::Question,
-            &trf!("{}已經是{}的快速鍵", "{} is already the shortcut for {}", combo.inline_label().trim_start(), others),
-            &trf!("改給「{}」之後，{}就不再用這個按法。", "If “{}” uses it instead, {} won't use it anymore.", cmd.display_name(), others),
-            tr!("改用這個按法", "Use it here"),
+            &trf!("{}已經是{}的快速鍵", "{} is already the shortcut for {}", "{} は既に {} のショートカットです", combo.inline_label().trim_start(), others),
+            &trf!("改給「{}」之後，{}就不再用這個按法。", "If “{}” uses it instead, {} won't use it anymore.", "代わりに「{}」で使うと、{}では使われなくなります。", cmd.display_name(), others),
+            tr!("改用這個按法", "Use it here", "ここで使う"),
         );
         // 對話方塊關閉後資料還在（同一個視窗），但再取一次
         let Some(d) = data(hwnd) else { return };
@@ -536,7 +537,7 @@ unsafe extern "system" fn keylist_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                             take_combo(hwnd, Combo { double: true, ..combo });
                         } else {
                             d.pending_space = true;
-                            d.message = Some(tr!("再按一次＝雙擊空白鍵", "Again for “Space ×2”").into());
+                            d.message = Some(tr!("再按一次＝雙擊空白鍵", "Again for “Space ×2”", "もう一度押すと「Space×2」").into());
                             invalidate(hwnd);
                         }
                     } else {
@@ -630,17 +631,17 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
                     let (reset, clear) = link_rects(d, &row, dc);
                     let chips_right = if overridden || capturing { (if capturing { clear.left } else { reset.left }) - d.k(8) } else { row.right - d.k(12) };
                     if capturing {
-                        let text = d.message.clone().unwrap_or_else(|| tr!("請直接按新的快速鍵…（Esc 取消）", "Press the new shortcut… (Esc cancels)").into());
+                        let text = d.message.clone().unwrap_or_else(|| tr!("請直接按新的快速鍵…（Esc 取消）", "Press the new shortcut… (Esc cancels)", "新しいショートカットキーを押してください…（Escキーでキャンセル）").into());
                         let color = if d.message.is_some() { warn } else { p.accent };
                         theme::draw_text(dc, &text, &RECT { left: col, right: chips_right, ..row }, d.fonts.small, color, flags);
                         let c_hot = d.hot == Some(Hot::Clear(i));
-                        theme::draw_text(dc, tr!("不用快速鍵", "No shortcut"), &clear, d.fonts.small, if c_hot { p.accent } else { p.muted }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        theme::draw_text(dc, tr!("不用快速鍵", "No shortcut", "ショートカットなし"), &clear, d.fonts.small, if c_hot { p.accent } else { p.muted }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     } else {
                         // 目前的按法：小膠囊；沒有時寫「（沒有）」
                         let combos = d.map.combos(*cmd);
                         let mut x = col;
                         if combos.is_empty() {
-                            theme::draw_text(dc, tr!("（沒有）", "(none)"), &RECT { left: x, right: chips_right, ..row }, d.fonts.small, p.muted, flags);
+                            theme::draw_text(dc, tr!("（沒有）", "(none)", "（なし）"), &RECT { left: x, right: chips_right, ..row }, d.fonts.small, p.muted, flags);
                         }
                         let chip_h = theme::line_height(d.fonts.small) + d.k(8);
                         for c in combos {
@@ -658,7 +659,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
                     }
                     if overridden {
                         let r_hot = d.hot == Some(Hot::Reset(i));
-                        theme::draw_text(dc, tr!("還原", "Reset"), &reset, d.fonts.small, if r_hot { p.accent } else { p.muted }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        theme::draw_text(dc, tr!("還原", "Reset", "リセット"), &reset, d.fonts.small, if r_hot { p.accent } else { p.muted }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     }
                 }
             }

@@ -188,18 +188,18 @@ impl Cmd {
 
     pub fn display_name(self) -> String {
         match self {
-            NextTab => tr!("下一個分頁", "Next tab").into(),
-            PrevTab => tr!("上一個分頁", "Previous tab").into(),
-            GoToTab(n) => trf!("跳到分頁 {n}", "Go to tab {n}"),
-            MoveTabLeft => tr!("分頁向左移", "Move tab left").into(),
-            MoveTabRight => tr!("分頁向右移", "Move tab right").into(),
-            View(n) => trf!("檢視模式 {n}", "View mode {n}"),
-            Back => tr!("上一頁", "Back").into(),
-            Forward => tr!("下一頁", "Forward").into(),
-            Up => tr!("上一層", "Up").into(),
-            Copy => tr!("複製", "Copy").into(),
-            Cut => tr!("剪下", "Cut").into(),
-            Paste => tr!("貼上", "Paste").into(),
+            NextTab => tr!("下一個分頁", "Next tab", "次のタブ").into(),
+            PrevTab => tr!("上一個分頁", "Previous tab", "前のタブ").into(),
+            GoToTab(n) => trf!("跳到分頁 {n}", "Go to tab {n}", "タブ{n}へ移動"),
+            MoveTabLeft => tr!("分頁向左移", "Move tab left", "タブを左へ移動").into(),
+            MoveTabRight => tr!("分頁向右移", "Move tab right", "タブを右へ移動").into(),
+            View(n) => trf!("檢視模式 {n}", "View mode {n}", "表示モード {n}"),
+            Back => tr!("上一頁", "Back", "戻る").into(),
+            Forward => tr!("下一頁", "Forward", "進む").into(),
+            Up => tr!("上一層", "Up", "上へ").into(),
+            Copy => tr!("複製", "Copy", "コピー").into(),
+            Cut => tr!("剪下", "Cut", "切り取り").into(),
+            Paste => tr!("貼上", "Paste", "貼り付け").into(),
             _ => group_text(group(self)).into(),
         }
     }
@@ -487,7 +487,7 @@ impl Combo {
     /// 放進句子裡的寫法：中文句子裡，和英數之間空一格（「按住空白鍵放大」「按住 F3 放大」）
     pub fn inline_label(&self) -> String {
         let text = self.display_label();
-        let pad = tr!(" ", "");
+        let pad = tr!(" ", "", "");
         let ascii = |c: Option<char>| c.is_some_and(|c| c.is_ascii());
         let before = if ascii(text.chars().next()) { pad } else { "" };
         let after = if ascii(text.chars().last()) { pad } else { "" };
@@ -520,9 +520,9 @@ pub fn display_label(b: &Binding) -> String {
         return label(b);
     }
     let mut s = modifiers(b);
-    s.push_str(tr!("空白鍵", "Space"));
+    s.push_str(tr!("空白鍵", "Space", "Spaceキー"));
     if b.double {
-        trf!("雙擊{}", "{} ×2", s)
+        trf!("雙擊{}", "{} ×2", "{} ×2", s)
     } else {
         s
     }
@@ -601,47 +601,47 @@ fn section_of(group: u8) -> Section {
 impl Section {
     pub fn title(self) -> &'static str {
         match self {
-            Section::Tabs => tr!("分頁與雙欄", "Tabs and panes"),
-            Section::View => tr!("檢視", "View"),
-            Section::Navigate => tr!("移動與搜尋", "Getting around"),
-            Section::Files => tr!("檔案與資料夾", "Files and folders"),
-            Section::Other => tr!("其他", "Other"),
+            Section::Tabs => tr!("分頁與雙欄", "Tabs and panes", "タブとペイン"),
+            Section::View => tr!("檢視", "View", "表示"),
+            Section::Navigate => tr!("移動與搜尋", "Getting around", "移動と検索"),
+            Section::Files => tr!("檔案與資料夾", "Files and folders", "ファイルとフォルダー"),
+            Section::Other => tr!("其他", "Other", "その他"),
         }
     }
 }
 
 fn group_text(group: u8) -> &'static str {
     match group {
-        1 => tr!("新分頁", "New tab"),
-        2 => tr!("關閉分頁（分頁上按中鍵也可以）", "Close tab (or middle-click the tab)"),
-        3 => tr!("下一個／上一個分頁", "Next/previous tab"),
-        4 => tr!("跳到第 1～8 個分頁，Ctrl+9 是最後一個", "Go to tab 1–8; Ctrl+9 goes to the last tab"),
-        5 => tr!("調整分頁順序（也可以直接拖曳分頁）", "Reorder tabs (or drag a tab)"),
-        6 => tr!("重新開啟剛關掉的分頁", "Reopen the tab you just closed"),
-        7 => tr!("單欄／雙欄", "Single/dual pane"),
-        8 => tr!("超大圖示、大圖示…詳細資料、並排、內容", "Extra large icons, large icons… details, tiles, content"),
-        9 => tr!("編輯路徑", "Edit path"),
-        10 => tr!("快速前往最近去過或釘選的資料夾", "Go to a recent or pinned folder"),
-        11 => tr!("搜尋檔名", "Search file names"),
-        12 => tr!("上一頁／下一頁", "Back/forward"),
-        13 => tr!("重新整理", "Refresh"),
-        14 => tr!("復原重新命名、移動、刪除或新增", "Undo rename, move, delete or new item"),
-        15 => tr!("開啟", "Open"),
-        16 => tr!("重新命名", "Rename"),
-        17 => tr!("刪除到資源回收筒", "Delete to Recycle Bin"),
-        18 => tr!("永久刪除（會先確認）", "Delete permanently (asks first)"),
-        19 => tr!("複製／剪下／貼上", "Copy/cut/paste"),
-        20 => tr!("複製路徑", "Copy path"),
-        21 => tr!("新增資料夾", "New folder"),
-        22 => tr!("全選", "Select all"),
-        23 => tr!("內容", "Properties"),
-        24 => tr!("設定", "Settings"),
-        26 => tr!("收合或展開側欄", "Collapse or expand the sidebar"),
-        27 => tr!("快速預覽（按住看、輕點留著）", "Quick preview (hold or tap)"),
-        28 => tr!("上一層", "Up one level"),
-        29 => tr!("收合或展開上方功能列", "Collapse or expand the toolbar"),
-        30 => tr!("顯示或隱藏預覽窗格", "Show or hide the preview pane"),
-        _ => tr!("說明（這一頁）", "Help (this page)"),
+        1 => tr!("新分頁", "New tab", "新しいタブ"),
+        2 => tr!("關閉分頁（分頁上按中鍵也可以）", "Close tab (or middle-click the tab)", "タブを閉じる（タブを中クリックしても閉じられます）"),
+        3 => tr!("下一個／上一個分頁", "Next/previous tab", "次／前のタブ"),
+        4 => tr!("跳到第 1～8 個分頁，Ctrl+9 是最後一個", "Go to tab 1–8; Ctrl+9 goes to the last tab", "タブ1～8へ移動します。Ctrl+9で最後のタブへ移動します"),
+        5 => tr!("調整分頁順序（也可以直接拖曳分頁）", "Reorder tabs (or drag a tab)", "タブの順序を変更（タブをドラッグしても可）"),
+        6 => tr!("重新開啟剛關掉的分頁", "Reopen the tab you just closed", "閉じたばかりのタブを再度開く"),
+        7 => tr!("單欄／雙欄", "Single/dual pane", "シングル/デュアルペイン"),
+        8 => tr!("超大圖示、大圖示…詳細資料、並排、內容", "Extra large icons, large icons… details, tiles, content", "特大アイコン、大アイコン…詳細、並べて表示、コンテンツ"),
+        9 => tr!("編輯路徑", "Edit path", "パスを編集"),
+        10 => tr!("快速前往最近去過或釘選的資料夾", "Go to a recent or pinned folder", "最近使ったフォルダーまたはピン留めしたフォルダーへ移動"),
+        11 => tr!("搜尋檔名", "Search file names", "ファイル名を検索"),
+        12 => tr!("上一頁／下一頁", "Back/forward", "戻る／進む"),
+        13 => tr!("重新整理", "Refresh", "最新の情報に更新"),
+        14 => tr!("復原重新命名、移動、刪除或新增", "Undo rename, move, delete or new item", "名前の変更、移動、削除、新規作成を元に戻す"),
+        15 => tr!("開啟", "Open", "開く"),
+        16 => tr!("重新命名", "Rename", "名前の変更"),
+        17 => tr!("刪除到資源回收筒", "Delete to Recycle Bin", "ごみ箱へ削除"),
+        18 => tr!("永久刪除（會先確認）", "Delete permanently (asks first)", "完全に削除（事前に確認）"),
+        19 => tr!("複製／剪下／貼上", "Copy/cut/paste", "コピー/切り取り/貼り付け"),
+        20 => tr!("複製路徑", "Copy path", "パスのコピー"),
+        21 => tr!("新增資料夾", "New folder", "新しいフォルダー"),
+        22 => tr!("全選", "Select all", "すべて選択"),
+        23 => tr!("內容", "Properties", "プロパティ"),
+        24 => tr!("設定", "Settings", "設定"),
+        26 => tr!("收合或展開側欄", "Collapse or expand the sidebar", "サイドバーを折りたたむ/展開する"),
+        27 => tr!("快速預覽（按住看、輕點留著）", "Quick preview (hold or tap)", "クイックプレビュー（押し続けるか軽く押す）"),
+        28 => tr!("上一層", "Up one level", "1 つ上の階層へ"),
+        29 => tr!("收合或展開上方功能列", "Collapse or expand the toolbar", "ツールバーを折りたたむ/展開する"),
+        30 => tr!("顯示或隱藏預覽窗格", "Show or hide the preview pane", "プレビューウィンドウを表示または非表示にする"),
+        _ => tr!("說明（這一頁）", "Help (this page)", "ヘルプ（このページ）"),
     }
 }
 
@@ -670,7 +670,7 @@ fn keys_text(bindings: &[&Binding]) -> String {
         }
         i = j + 1;
     }
-    out.join(tr!("、", ", "))
+    out.join(tr!("、", ", ", "、"))
 }
 
 /// 預設的表的說明一覽（按鍵, 說明）
@@ -804,15 +804,15 @@ impl Keymap {
         let mut notes = Vec::new();
         for (id, combos) in overrides {
             let Some(cmd) = Cmd::from_id(id) else {
-                notes.push(trf!("快速鍵：不認得的命令「{}」", "Shortcuts: unknown command “{}”", id));
+                notes.push(trf!("快速鍵：不認得的命令「{}」", "Shortcuts: unknown command “{}”", "ショートカット：不明なコマンド「{}」", id));
                 continue;
             };
             let mut parsed = Vec::new();
             for text in combos {
                 match parse_combo(text) {
-                    Some(c) if c.reserved(cmd) => notes.push(trf!("快速鍵：「{}」不能自訂（打字、預覽或換焦點要用）", "Shortcuts: “{}” can't be customized (used for typing, preview or focus)", text)),
+                    Some(c) if c.reserved(cmd) => notes.push(trf!("快速鍵：「{}」不能自訂（打字、預覽或換焦點要用）", "Shortcuts: “{}” can't be customized (used for typing, preview or focus)", "ショートカット：「{}」はカスタマイズできません（入力、プレビュー、フォーカス切り替えに使用されます）", text)),
                     Some(c) => parsed.push(c),
-                    None => notes.push(trf!("快速鍵：看不懂「{}」（例如 Ctrl+Shift+T、Alt+←、F5）", "Shortcuts: can't read “{}” (e.g. Ctrl+Shift+T, Alt+←, F5)", text)),
+                    None => notes.push(trf!("快速鍵：看不懂「{}」（例如 Ctrl+Shift+T、Alt+←、F5）", "Shortcuts: can't read “{}” (e.g. Ctrl+Shift+T, Alt+←, F5)", "ショートカット：「{}」を読み取れません（例: Ctrl+Shift+T、Alt+←、F5）", text)),
                 }
             }
             let scope = cmd.scope();
@@ -824,7 +824,7 @@ impl Keymap {
                 map.bindings.retain(|b| !clash(b, &new));
                 if map.bindings.len() != before {
                     for other in taken {
-                        notes.push(trf!("快速鍵：{} 改給「{}」，原本的「{}」不再用這個按法", "Shortcuts: {} now runs “{}” instead of “{}”", c.label(), cmd.id(), other.id()));
+                        notes.push(trf!("快速鍵：{} 改給「{}」，原本的「{}」不再用這個按法", "Shortcuts: {} now runs “{}” instead of “{}”", "ショートカット：{} の実行先が「{}」に変更され、「{}」ではなくなりました", c.label(), cmd.id(), other.id()));
                     }
                 }
                 map.bindings.push(new);
@@ -995,13 +995,13 @@ mod tests {
         let (map, notes) = Keymap::with_overrides(&[o("refresh", &[])]);
         assert!(notes.is_empty());
         assert_eq!(map.lookup(vk::F5, false, false, false, false, true), None);
-        assert!(!map.help_rows().iter().any(|(_, t)| t == tr!("重新整理", "Refresh")));
+        assert!(!map.help_rows().iter().any(|(_, t)| t == tr!("重新整理", "Refresh", "最新の情報に更新")));
         // 看不懂、不能用的都說明，不影響其他的
         let (map, notes) = Keymap::with_overrides(&[o("teleport", &["Ctrl+Q"]), o("search", &["Q", "Ctrl+Q", "Ctrl+Nope"])]);
         assert_eq!(notes.len(), 3, "{notes:?}");
         assert_eq!(map.lookup(vk::letter(b'Q'), true, false, false, false, true), Some(Search));
         assert_eq!(map.lookup(vk::letter(b'Q'), false, false, false, false, true), None);
-        assert!(map.help_rows().iter().any(|(k, t)| k == "Ctrl+Q" && t == tr!("搜尋檔名", "Search file names")));
+        assert!(map.help_rows().iter().any(|(k, t)| k == "Ctrl+Q" && t == tr!("搜尋檔名", "Search file names", "ファイル名を検索")));
     }
 
     /// 空白鍵單按是快速預覽、雙擊是上一層；單按查表時不會找到雙擊的
@@ -1013,12 +1013,12 @@ mod tests {
         assert_eq!(map.lookup_double(vk::SPACE, false, false), Some(Up));
         // 句子裡的寫法
         let combo = |text: &str| parse_combo(text).unwrap();
-        assert_eq!(combo("Space").inline_label(), tr!("空白鍵", "Space"));
-        assert_eq!(combo("F3").inline_label(), tr!(" F3 ", "F3"));
-        assert_eq!(combo("Ctrl+Space").inline_label(), tr!(" Ctrl+空白鍵", "Ctrl+Space"));
+        assert_eq!(combo("Space").inline_label(), tr!("空白鍵", "Space", "Spaceキー"));
+        assert_eq!(combo("F3").inline_label(), tr!(" F3 ", "F3", "F3"));
+        assert_eq!(combo("Ctrl+Space").inline_label(), tr!(" Ctrl+空白鍵", "Ctrl+Space", "Ctrl+Space"));
         assert_eq!(map.lookup(vk::UP, false, false, true, false, true), Some(Up));
         let rows = map.help_rows();
-        assert!(rows.iter().any(|(k, t)| k.contains(tr!("雙擊空白鍵", "Space ×2")) && t == tr!("上一層", "Up one level")), "{rows:?}");
+        assert!(rows.iter().any(|(k, t)| k.contains(tr!("雙擊空白鍵", "Space ×2", "Space ×2")) && t == tr!("上一層", "Up one level", "1 つ上の階層へ")), "{rows:?}");
         // 自訂上一層後，雙擊空白鍵就不再回上一層
         let o = |id: &str, keys: &[&str]| (id.to_string(), keys.iter().map(|k| k.to_string()).collect::<Vec<_>>());
         let (map, notes) = Keymap::with_overrides(&[o("up", &["Alt+Up"]), o("quick-preview", &["F3"])]);

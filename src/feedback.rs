@@ -46,6 +46,7 @@ pub fn payload(message: &str, version: &str, windows_build: u32, lang: crate::i1
             Lang::Traditional => "繁體中文",
             Lang::Simplified => "简体中文",
             Lang::English => "English",
+            Lang::Japanese => "日本語",
         }
         .to_string()),
     ];

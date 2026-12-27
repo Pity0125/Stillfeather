@@ -28,7 +28,7 @@ impl RecentSearch {
     pub fn title(&self) -> String {
         let t = self.text.trim();
         if t.is_empty() {
-            tr!("（只用篩選條件）", "(filters only)").into()
+            tr!("（只用篩選條件）", "(filters only)", "（フィルターのみ）").into()
         } else {
             t.to_string()
         }
@@ -47,9 +47,9 @@ impl RecentSearch {
             parts.push(s.label());
         }
         if self.global {
-            parts.push(tr!("整台電腦", "Whole PC").into());
+            parts.push(tr!("整台電腦", "Whole PC", "PC全体").into());
         } else if !self.recursive {
-            parts.push(tr!("不含子資料夾", "No subfolders").into());
+            parts.push(tr!("不含子資料夾", "No subfolders", "サブフォルダーを含めない").into());
         }
         parts.join(" · ")
     }

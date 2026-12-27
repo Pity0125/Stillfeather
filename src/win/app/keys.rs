@@ -283,11 +283,11 @@ impl App {
                 match cmd {
                     Cmd::CopyPath => match crate::win::clipboard::set_text(self.hwnd, &paths::friendly(&path)) {
                         Err(e) => self.show_error(&e),
-                        Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied").into()),
+                        Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied", "パスをコピーしました").into()),
                     },
                     // 「網路」和網路上的電腦、裝置不是檔案
-                    _ if paths::is_virtual_list(&path) || paths::is_network_device(&path) => self.set_footer(tr!("網路上的電腦和裝置不能剪下、複製或刪除", "Computers and devices on your network can't be cut, copied or deleted").into()),
-                    Cmd::Cut if paths::parent(&path).is_none() => self.set_footer(tr!("磁碟根目錄不能剪下", "A drive's root folder can't be cut").into()),
+                    _ if paths::is_virtual_list(&path) || paths::is_network_device(&path) => self.set_footer(tr!("網路上的電腦和裝置不能剪下、複製或刪除", "Computers and devices on your network can't be cut, copied or deleted", "ネットワーク上のコンピューターとデバイスは、切り取り、コピー、削除ができません").into()),
+                    Cmd::Cut if paths::parent(&path).is_none() => self.set_footer(tr!("磁碟根目錄不能剪下", "A drive's root folder can't be cut", "ドライブのルートフォルダーは切り取れません").into()),
                     _ => self.clipboard_paths(vec![path], cmd == Cmd::Cut),
                 }
             }
@@ -311,9 +311,9 @@ impl App {
             // 按住和輕點在 handle_key 分辨
             Cmd::Preview => {}
             // 舊的 Ctrl+Shift+D：保留一兩個版本，只提示新的按鍵（不會落到清單的 Ctrl+D 刪除）
-            Cmd::OldDualShortcut => self.set_footer(tr!("切換雙欄改成 Ctrl+\\", "Single/dual pane is now Ctrl+\\").into()),
+            Cmd::OldDualShortcut => self.set_footer(tr!("切換雙欄改成 Ctrl+\\", "Single/dual pane is now Ctrl+\\", "シングル/デュアルペインの切り替えはCtrl+\\になりました").into()),
             Cmd::QuickGo => self.open_quick_go(),
-            Cmd::OldPathShortcut => self.set_footer(tr!("輸入路徑改成 Ctrl+E（Alt+D 也可以）", "Editing the path is now Ctrl+E (or Alt+D)").into()),
+            Cmd::OldPathShortcut => self.set_footer(tr!("輸入路徑改成 Ctrl+E（Alt+D 也可以）", "Editing the path is now Ctrl+E (or Alt+D)", "パスの編集はCtrl+E（またはAlt+D）になりました").into()),
             Cmd::View(d) => {
                 if let Some(mode) = feather_core::view::ViewMode::from_digit(d) {
                     self.set_view_mode(mode);

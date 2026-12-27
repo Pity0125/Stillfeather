@@ -293,7 +293,7 @@ fn hresult_error(hr: HRESULT) -> FsError {
     if code & 0xFFFF_0000 == 0x8007_0000 {
         FsError::win32(code & 0xFFFF)
     } else {
-        FsError::msg(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", code))
+        FsError::msg(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windowsがエラー0x{:08X} を報告しました。", code))
     }
 }
 
@@ -409,6 +409,7 @@ fn missing(path: &str) -> FsError {
     FsError::msg(trf!(
         "找不到「{}」。手機拔掉了嗎？解鎖手機、USB 用途選「傳輸檔案」後再試一次。",
         "Couldn't find “{}”. Was the phone unplugged? Unlock it, choose “File transfer” for USB and try again.",
+        "「{}」が見つかりませんでした。スマートフォンが取り外された可能性があります。ロックを解除し、USBで「ファイル転送」を選択して、もう一度お試しください。",
         paths::friendly(path)
     ))
 }
@@ -529,7 +530,7 @@ impl Operation {
         let mut obj: *mut c_void = std::ptr::null_mut();
         let hr = CoCreateInstance(&CLSID_FILEOPERATION, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_IFILEOPERATION, &mut obj);
         if hr < 0 || obj.is_null() {
-            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr as u32));
+            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windows がエラー 0x{:08X} を報告しました。", hr as u32));
         }
         let op = Operation(Com(obj));
         (op.vt().set_operation_flags)(obj, flags);
@@ -557,7 +558,7 @@ impl Operation {
             return Ok(true);
         }
         if hr < 0 {
-            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr as u32));
+            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windows がエラー 0x{:08X} を報告しました。", hr as u32));
         }
         Ok(false)
     }
@@ -589,7 +590,7 @@ fn perform(kind: OpKind, sources: &[Source], dest: Option<&str>, owner: HWND) ->
             for source in sources {
                 let name = source_name(source);
                 let Some(item) = shell_item(source) else {
-                    errors.push(trf!("找不到「{name}」。", "Couldn't find “{name}”."));
+                    errors.push(trf!("找不到「{name}」。", "Couldn't find “{name}”.", "「{name}」が見つかりませんでした。"));
                     continue;
                 };
                 let hr = match (&target, kind) {
@@ -598,7 +599,7 @@ fn perform(kind: OpKind, sources: &[Source], dest: Option<&str>, owner: HWND) ->
                     _ => (op.vt().delete_item)(op.ptr(), item.0, std::ptr::null_mut()),
                 };
                 if hr < 0 {
-                    errors.push(trf!("{name}：Windows 回報錯誤 0x{:08X}。", "{name}: Windows reported error 0x{:08X}.", hr as u32));
+                    errors.push(trf!("{name}：Windows 回報錯誤 0x{:08X}。", "{name}: Windows reported error 0x{:08X}.", "{name}：Windows がエラー 0x{:08X} を報告しました。", hr as u32));
                     continue;
                 }
                 names.push(name);
@@ -642,7 +643,7 @@ fn quickly(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<()
         f()
     })
     .join()
-    .unwrap_or_else(|_| Err(tr!("作業失敗。", "The operation failed.").into()))
+    .unwrap_or_else(|_| Err(tr!("作業失敗。", "The operation failed.", "操作に失敗しました。").into()))
 }
 
 /// 改名（不顯示 Windows 的對話方塊，錯誤回傳給呼叫端）
@@ -654,13 +655,13 @@ pub fn rename(path: &str, new_name: &str) -> Result<(), String> {
         let w = wide(&new_name);
         let hr = (op.vt().rename_item)(op.ptr(), item.0, w.as_ptr(), std::ptr::null_mut());
         if hr < 0 {
-            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr as u32));
+            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windows がエラー 0x{:08X} を報告しました。", hr as u32));
         }
         let cancelled = op.run()?;
         forget();
         match cancelled {
             false => Ok(()),
-            true => Err(tr!("手機不接受這個名稱。", "The device didn't accept that name.").into()),
+            true => Err(tr!("手機不接受這個名稱。", "The device didn't accept that name.", "デバイスはその名前を受け付けませんでした。").into()),
         }
     })
 }
@@ -676,20 +677,20 @@ pub fn create_new_folder(dir: &str) -> Result<String, String> {
         .map(|e| e.name.to_lowercase())
         .collect();
     let name = (1..1000)
-        .map(|i| if i == 1 { tr!("新增資料夾", "New folder").to_string() } else { trf!("新增資料夾 ({i})", "New folder ({i})") })
+        .map(|i| if i == 1 { tr!("新增資料夾", "New folder", "新しいフォルダー").to_string() } else { trf!("新增資料夾 ({i})", "New folder ({i})", "新しいフォルダー ({i})") })
         .find(|n| !existing.contains(&n.to_lowercase()))
-        .ok_or_else(|| tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.").to_string())?;
+        .ok_or_else(|| tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.", "新しいフォルダーの名前を決定できませんでした。").to_string())?;
     let (dir, created) = (dir.to_string(), name.clone());
     let target = dir.clone();
     // 有些裝置不能建資料夾（例如 iPhone 是唯讀的），Windows 不一定回錯誤，所以建完再看一次清單
-    let refused = || tr!("這個裝置不允許在這裡新增資料夾。", "The device doesn't allow creating a folder here.").to_string();
+    let refused = || tr!("這個裝置不允許在這裡新增資料夾。", "The device doesn't allow creating a folder here.", "このデバイスでは、ここにフォルダーを作成できません。").to_string();
     quickly(move || unsafe {
         let folder = locate(&target).ok_or_else(|| missing_text(&target))?;
         let op = Operation::new(0, FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMATION as u32)?;
         let w = wide(&created);
         let hr = (op.vt().new_item)(op.ptr(), folder.0, FILE_ATTRIBUTE_DIRECTORY, w.as_ptr(), std::ptr::null(), std::ptr::null_mut());
         if hr < 0 {
-            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr as u32));
+            return Err(trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windows がエラー 0x{:08X} を報告しました。", hr as u32));
         }
         match op.run()? {
             false => Ok(()),
@@ -744,7 +745,7 @@ pub fn copy_to_computer(items: &[String], owner: HWND) -> Result<Vec<String>, St
         let copy = std::fs::read_dir(&dir).ok().and_then(|mut r| r.find_map(|e| e.ok()));
         match copy.filter(|_| report.errors.is_empty()) {
             Some(copy) => out.push(copy.path().to_string_lossy().into_owned()),
-            None => return Err(report.errors.first().cloned().unwrap_or_else(|| trf!("無法從手機複製「{}」。", "Couldn't copy “{}” from the device.", paths::file_name(item)))),
+            None => return Err(report.errors.first().cloned().unwrap_or_else(|| trf!("無法從手機複製「{}」。", "Couldn't copy “{}” from the device.", "デバイスから「{}」をコピーできませんでした。", paths::file_name(item)))),
         }
     }
     Ok(out)

@@ -47,14 +47,14 @@ impl ViewMode {
     /// 選單上的名稱
     pub fn label(self) -> &'static str {
         match self {
-            ViewMode::ExtraLarge => tr!("超大圖示", "Extra large icons"),
-            ViewMode::Large => tr!("大圖示", "Large icons"),
-            ViewMode::Medium => tr!("中圖示", "Medium icons"),
-            ViewMode::Small => tr!("小圖示", "Small icons"),
-            ViewMode::List => tr!("清單", "List"),
-            ViewMode::Details => tr!("詳細資料", "Details"),
-            ViewMode::Tiles => tr!("並排", "Tiles"),
-            ViewMode::Content => tr!("內容", "Content"),
+            ViewMode::ExtraLarge => tr!("超大圖示", "Extra large icons", "特大アイコン"),
+            ViewMode::Large => tr!("大圖示", "Large icons", "大アイコン"),
+            ViewMode::Medium => tr!("中圖示", "Medium icons", "中アイコン"),
+            ViewMode::Small => tr!("小圖示", "Small icons", "小アイコン"),
+            ViewMode::List => tr!("清單", "List", "一覧"),
+            ViewMode::Details => tr!("詳細資料", "Details", "詳細"),
+            ViewMode::Tiles => tr!("並排", "Tiles", "並べて表示"),
+            ViewMode::Content => tr!("內容", "Content", "コンテンツ"),
         }
     }
 

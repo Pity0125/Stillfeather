@@ -119,7 +119,7 @@ impl Spec {
             rows: Vec::new(),
             fields: Vec::new(),
             footnote: String::new(),
-            buttons: vec![Button::primary(1, tr!("確定", "OK"))],
+            buttons: vec![Button::primary(1, tr!("確定", "OK", "OK"))],
             cancel: 1,
             width: 440,
             focus: None,
@@ -205,7 +205,7 @@ impl Spec {
 pub fn confirm(owner: HWND, icon: Icon, heading: &str, body: &str, ok: &str) -> bool {
     Spec::new(icon, heading)
         .body(body)
-        .buttons(vec![Button::primary(1, ok).key('Y'), Button::normal(0, tr!("取消", "Cancel")).key('N')], 0)
+        .buttons(vec![Button::primary(1, ok).key('Y'), Button::normal(0, tr!("取消", "Cancel", "キャンセル")).key('N')], 0)
         .show(owner)
         == 1
 }
@@ -215,7 +215,7 @@ pub fn confirm(owner: HWND, icon: Icon, heading: &str, body: &str, ok: &str) -> 
 pub fn confirm_danger(owner: HWND, heading: &str, body: &str, ok: &str) -> bool {
     Spec::new(Icon::Warning, heading)
         .body(body)
-        .buttons(vec![Button::primary(1, ok), Button::normal(0, tr!("取消", "Cancel")).key('N')], 0)
+        .buttons(vec![Button::primary(1, ok), Button::normal(0, tr!("取消", "Cancel", "キャンセル")).key('N')], 0)
         .focus(0)
         .show(owner)
         == 1
@@ -224,7 +224,7 @@ pub fn confirm_danger(owner: HWND, heading: &str, body: &str, ok: &str) -> bool 
 pub fn text_input(owner: HWND, title: &str, label: &str, current: &str, cue: &str) -> Option<String> {
     let (button, fields) = Spec::new(Icon::Info, title)
         .fields(vec![Field::Text { label: label.into(), value: current.into(), cue: cue.into() }])
-        .buttons(vec![Button::primary(1, tr!("確定", "OK")), Button::normal(2, tr!("取消", "Cancel"))], 2)
+        .buttons(vec![Button::primary(1, tr!("確定", "OK", "OK")), Button::normal(2, tr!("取消", "Cancel", "キャンセル"))], 2)
         .show_form(owner);
     match fields.into_iter().next() {
         Some(FieldValue::Text(value)) if button == 1 => Some(value.trim().into()),

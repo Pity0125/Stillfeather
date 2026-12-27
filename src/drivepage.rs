@@ -84,7 +84,7 @@ impl Grid {
 
 /// 卡片上的剩餘空間：「剩 45.2 GB，共 476.3 GB」
 pub fn space_text(free: u64, total: u64) -> String {
-    trf!("剩 {}，共 {}", "{} free of {}", format_size(Some(free)), format_size(Some(total)))
+    trf!("剩 {}，共 {}", "{} free of {}", "空き {} / {}", format_size(Some(free)), format_size(Some(total)))
 }
 
 /// 已使用的比例（0～1）

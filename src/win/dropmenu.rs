@@ -33,15 +33,15 @@ pub enum Choice {
 pub fn choose(owner: HWND, folder: &str, data: *mut c_void, allowed: u32, same: bool, default: u32, pt: POINT) -> Choice {
     let mut top = Vec::new();
     if allowed & DROPEFFECT_COPY != 0 {
-        top.push(Cmd::new(COPY_ID, tr!("複製到這裡(&C)", "&Copy here"), glyph::COPY));
+        top.push(Cmd::new(COPY_ID, tr!("複製到這裡(&C)", "&Copy here", "ここにコピー(&C)"), glyph::COPY));
     }
     if allowed & DROPEFFECT_MOVE != 0 && !same {
-        top.push(Cmd::new(MOVE_ID, tr!("移動到這裡(&M)", "&Move here"), glyph::MOVE_TO));
+        top.push(Cmd::new(MOVE_ID, tr!("移動到這裡(&M)", "&Move here", "ここに移動(&M)"), glyph::MOVE_TO));
     }
     if allowed & DROPEFFECT_LINK != 0 {
-        top.push(Cmd::new(LINK_ID, tr!("建立捷徑到這裡(&S)", "Create &shortcuts here"), glyph::LINK));
+        top.push(Cmd::new(LINK_ID, tr!("建立捷徑到這裡(&S)", "Create &shortcuts here", "ここにショートカットを作成(&S)"), glyph::LINK));
     }
-    let bottom = [Cmd { id: CANCEL_ID, text: tr!("取消", "Cancel"), enabled: true, glyph: None }];
+    let bottom = [Cmd { id: CANCEL_ID, text: tr!("取消", "Cancel", "キャンセル"), enabled: true, glyph: None }];
     let default = [(DROPEFFECT_COPY, COPY_ID), (DROPEFFECT_MOVE, MOVE_ID), (DROPEFFECT_LINK, LINK_ID)].into_iter().find(|d| d.0 == default).map(|d| d.1);
     let handlers = load(folder, data);
     let menus: Vec<&ShellMenu> = handlers.iter().map(|h| &h.menu).collect();

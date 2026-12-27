@@ -36,7 +36,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
     let v = p.value(0)?;
     p.ws();
     if p.i != p.s.len() {
-        return Err(trf!("JSON 第 {} 個位元組之後有多餘內容", "Unexpected content after byte {} of the JSON", p.i));
+        return Err(trf!("JSON 第 {} 個位元組之後有多餘內容", "Unexpected content after byte {} of the JSON", "JSONの {} バイト目の後に予期しない内容があります", p.i));
     }
     Ok(v)
 }
@@ -55,15 +55,15 @@ impl<'a> Parser<'a> {
     }
 
     fn err<T>(&self, what: &str) -> Result<T, String> {
-        Err(trf!("JSON 格式錯誤（位置 {}）：{}", "Invalid JSON (position {}): {}", self.i, what))
+        Err(trf!("JSON 格式錯誤（位置 {}）：{}", "Invalid JSON (position {}): {}", "無効なJSONです（位置 {}）：{}", self.i, what))
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, String> {
         if depth > MAX_DEPTH {
-            return self.err(tr!("巢狀層數過深", "nesting too deep"));
+            return self.err(tr!("巢狀層數過深", "nesting too deep", "入れ子が深すぎます"));
         }
         match self.s.get(self.i) {
-            None => self.err(tr!("內容意外結束", "unexpected end of content")),
+            None => self.err(tr!("內容意外結束", "unexpected end of content", "内容が予期せず終了しています")),
             Some(b'{') => self.object(depth),
             Some(b'[') => self.array(depth),
             Some(b'"') => Ok(Value::Str(self.string()?)),
@@ -71,7 +71,7 @@ impl<'a> Parser<'a> {
             Some(b'f') => self.literal("false", Value::Bool(false)),
             Some(b'n') => self.literal("null", Value::Null),
             Some(c) if *c == b'-' || c.is_ascii_digit() => self.number(),
-            Some(_) => self.err(tr!("無法辨識的值", "unrecognized value")),
+            Some(_) => self.err(tr!("無法辨識的值", "unrecognized value", "認識できない値です")),
         }
     }
 
@@ -80,7 +80,7 @@ impl<'a> Parser<'a> {
             self.i += word.len();
             Ok(v)
         } else {
-            self.err(tr!("無法辨識的常值", "unrecognized literal"))
+            self.err(tr!("無法辨識的常值", "unrecognized literal", "認識できないリテラルです"))
         }
     }
 
@@ -95,17 +95,17 @@ impl<'a> Parser<'a> {
             self.i += 1;
         }
         let slice = &self.text[start..self.i];
-        slice.parse::<f64>().map(Value::Num).or_else(|_| self.err(tr!("數字格式錯誤", "invalid number")))
+        slice.parse::<f64>().map(Value::Num).or_else(|_| self.err(tr!("數字格式錯誤", "invalid number", "無効な数値")))
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
         let Some(digits) = self.s.get(self.i..self.i + 4) else {
-            return self.err(tr!("\\u 跳脫不完整", "incomplete \\u escape"));
+            return self.err(tr!("\\u 跳脫不完整", "incomplete \\u escape", "不完全な \\u エスケープ"));
         };
         // 逐位元組檢查：`\u` 後面若接中文等多位元組字元，直接切字串會落在字元中間而閃退。
         let mut v = 0u32;
         for &b in digits {
-            let Some(d) = (b as char).to_digit(16) else { return self.err(tr!("\\u 跳脫不是十六進位", "\\u escape isn't hexadecimal")) };
+            let Some(d) = (b as char).to_digit(16) else { return self.err(tr!("\\u 跳脫不是十六進位", "\\u escape isn't hexadecimal", "\\uエスケープが16進数ではありません")) };
             v = v * 16 + d;
         }
         self.i += 4;
@@ -116,7 +116,7 @@ impl<'a> Parser<'a> {
         self.i += 1; // opening quote
         let mut out = String::new();
         loop {
-            let Some(&c) = self.s.get(self.i) else { return self.err(tr!("字串未結束", "unterminated string")) };
+            let Some(&c) = self.s.get(self.i) else { return self.err(tr!("字串未結束", "unterminated string", "文字列が終了していません")) };
             match c {
                 b'"' => {
                     self.i += 1;
@@ -124,7 +124,7 @@ impl<'a> Parser<'a> {
                 }
                 b'\\' => {
                     self.i += 1;
-                    let Some(&e) = self.s.get(self.i) else { return self.err(tr!("跳脫序列不完整", "incomplete escape sequence")) };
+                    let Some(&e) = self.s.get(self.i) else { return self.err(tr!("跳脫序列不完整", "incomplete escape sequence", "不完全なエスケープシーケンス")) };
                     self.i += 1;
                     match e {
                         b'"' => out.push('"'),
@@ -142,24 +142,24 @@ impl<'a> Parser<'a> {
                                     self.i += 2;
                                     let lo = self.hex4()?;
                                     if !(0xDC00..0xE000).contains(&lo) {
-                                        return self.err(tr!("代理對不完整", "incomplete surrogate pair"));
+                                        return self.err(tr!("代理對不完整", "incomplete surrogate pair", "不完全なサロゲートペア"));
                                     }
                                     0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
                                 } else {
-                                    return self.err(tr!("代理對不完整", "incomplete surrogate pair"));
+                                    return self.err(tr!("代理對不完整", "incomplete surrogate pair", "不完全なサロゲートペア"));
                                 }
                             } else {
                                 hi
                             };
                             match char::from_u32(code) {
                                 Some(ch) => out.push(ch),
-                                None => return self.err(tr!("無效的 Unicode 字元", "invalid Unicode character")),
+                                None => return self.err(tr!("無效的 Unicode 字元", "invalid Unicode character", "無効なUnicode文字")),
                             }
                         }
-                        _ => return self.err(tr!("未知的跳脫字元", "unknown escape character")),
+                        _ => return self.err(tr!("未知的跳脫字元", "unknown escape character", "不明なエスケープ文字です")),
                     }
                 }
-                c if c < 0x20 => return self.err(tr!("字串內含控制字元", "control character in string")),
+                c if c < 0x20 => return self.err(tr!("字串內含控制字元", "control character in string", "文字列に制御文字が含まれています")),
                 _ => {
                     // 複製一段連續的一般 UTF-8 位元組
                     let start = self.i;
@@ -190,7 +190,7 @@ impl<'a> Parser<'a> {
                     self.i += 1;
                     return Ok(Value::Arr(items));
                 }
-                _ => return self.err(tr!("陣列缺少 , 或 ]", "array is missing , or ]")),
+                _ => return self.err(tr!("陣列缺少 , 或 ]", "array is missing , or ]", "配列に , または ] がありません")),
             }
         }
     }
@@ -206,12 +206,12 @@ impl<'a> Parser<'a> {
         loop {
             self.ws();
             if self.s.get(self.i) != Some(&b'"') {
-                return self.err(tr!("物件鍵必須是字串", "object keys must be strings"));
+                return self.err(tr!("物件鍵必須是字串", "object keys must be strings", "オブジェクトのキーは文字列でなければなりません"));
             }
             let key = self.string()?;
             self.ws();
             if self.s.get(self.i) != Some(&b':') {
-                return self.err(tr!("物件缺少 :", "object is missing :"));
+                return self.err(tr!("物件缺少 :", "object is missing :", "オブジェクトに : がありません"));
             }
             self.i += 1;
             self.ws();
@@ -224,7 +224,7 @@ impl<'a> Parser<'a> {
                     self.i += 1;
                     return Ok(Value::Obj(items));
                 }
-                _ => return self.err(tr!("物件缺少 , 或 }", "object is missing , or }")),
+                _ => return self.err(tr!("物件缺少 , 或 }", "object is missing , or }", "オブジェクトに , または } がありません")),
             }
         }
     }

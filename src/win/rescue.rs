@@ -84,7 +84,7 @@ pub fn rescue_if_crash_loop(targets: &[String]) -> bool {
              •  Default file manager and Win+E: File Explorer\n\
              •  Other programs' file dialogs: the standard Windows dialogs\n\n\
              The location you wanted was opened in File Explorer. Once the problem is fixed (for example, by updating Stillfeather), turn the options back on in Stillfeather's Settings (F12).\n\n\
-             Please report the problem and attach crash-before-rescue.log and trace-before-rescue.log from this folder (they may contain folder paths):\n{logs}",
+             Please report the problem and attach crash-before-rescue.log and trace-before-rescue.log from this folder (they may contain folder paths):\n{logs}", "Stillfeatherが {} 回連続で起動に失敗しました。フォルダーを開き続けられるよう、ひとまずWindowsの設定に戻しました:\n\n             • 既定のファイルマネージャーとWin+E: エクスプローラー\n             • 他のプログラムのファイルダイアログ: 標準のWindowsダイアログ\n\n             開こうとしていた場所はエクスプローラーで開きました。問題が解決したら（たとえばStillfeatherを更新したら）、Stillfeatherの設定（F12）でオプションを再度オンにしてください。\n\n             問題を報告する際は、このフォルダーのcrash-before-rescue.logとtrace-before-rescue.logを添付してください（フォルダーのパスが含まれている場合があります）:\n{logs}",
             crashguard::LIMIT
         ),
         MB_OK | MB_ICONWARNING,

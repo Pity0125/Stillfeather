@@ -25,18 +25,18 @@ use crate::namematch::{fold, Pattern};
 /// 說明視窗「搜尋語法」的表格（寫法、意思）；README 的表格內容相同
 pub fn syntax_rows() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("報告 2025", tr!("檔名同時有這些詞，順序不限", "Names containing all of these words, in any order")),
-        ("\"年度 報告\"", tr!("完整的詞組（也可以用「」）", "The exact phrase (“ ” also works)")),
-        ("-草稿", tr!("排除檔名有「草稿」的", "Exclude names containing the word")),
-        ("*.pdf", tr!("萬用字元比對整個檔名：* 是任意個字，? 是一個字", "Wildcards match the whole name: * is any text, ? is one character")),
-        ("ext:pdf;docx", tr!("依副檔名（多個用 ; 分開）", "By extension (separate several with ;)")),
-        ("size:>100mb", tr!("大於 100 MB（也可以 <、>=、<=；資料夾不會顯示）", "Larger than 100 MB (also <, >=, <=; folders are hidden)")),
-        ("size:1mb..10mb", tr!("1～10 MB 之間（size:empty 是空檔案）", "Between 1 and 10 MB (size:empty for empty files)")),
-        ("dm:today", tr!("今天修改的（yesterday、thisweek、thismonth、thisyear）", "Modified today (yesterday, thisweek, thismonth, thisyear)")),
-        ("dm:7d", tr!("最近 7 天修改的（2w 是最近兩週）", "Modified in the last 7 days (2w for two weeks)")),
-        ("dm:2026-11-01..2026-11-20", tr!("這段日期修改的（也可以寫 datemodified:）", "Modified between these dates (datemodified: also works)")),
-        ("taken:2024-07", tr!("這段期間拍的相片、影片（寫法同 dm:，例如 taken:thisyear、taken:2024-07..2024-08）", "Photos and videos taken in this period (same forms as dm:, e.g. taken:thisyear, taken:2024-07..2024-08)")),
-        ("folder:  file:", tr!("只要資料夾／只要檔案（folder:src 是名稱有 src 的資料夾）", "Folders only / files only (folder:src: folders named with src)")),
+        ("報告 2025", tr!("檔名同時有這些詞，順序不限", "Names containing all of these words, in any order", "これらの語をすべて含む名前（順序は問いません）")),
+        ("\"年度 報告\"", tr!("完整的詞組（也可以用「」）", "The exact phrase (“ ” also works)", "完全なフレーズ（「」も使用できます）")),
+        ("-草稿", tr!("排除檔名有「草稿」的", "Exclude names containing the word", "その単語を含む名前を除外")),
+        ("*.pdf", tr!("萬用字元比對整個檔名：* 是任意個字，? 是一個字", "Wildcards match the whole name: * is any text, ? is one character", "ワイルドカードは名前全体に一致します。* は任意のテキスト、? は 1 文字です")),
+        ("ext:pdf;docx", tr!("依副檔名（多個用 ; 分開）", "By extension (separate several with ;)", "拡張子で指定（複数は ; で区切る）")),
+        ("size:>100mb", tr!("大於 100 MB（也可以 <、>=、<=；資料夾不會顯示）", "Larger than 100 MB (also <, >=, <=; folders are hidden)", "100 MBより大きい（<、>=、<= も使えます。フォルダーは表示されません）")),
+        ("size:1mb..10mb", tr!("1～10 MB 之間（size:empty 是空檔案）", "Between 1 and 10 MB (size:empty for empty files)", "1～10 MB（空のファイルはsize:empty）")),
+        ("dm:today", tr!("今天修改的（yesterday、thisweek、thismonth、thisyear）", "Modified today (yesterday, thisweek, thismonth, thisyear)", "今日更新されたもの（yesterday、thisweek、thismonth、thisyear）")),
+        ("dm:7d", tr!("最近 7 天修改的（2w 是最近兩週）", "Modified in the last 7 days (2w for two weeks)", "過去7日間に更新されたもの（2週間なら2w）")),
+        ("dm:2026-11-01..2026-11-20", tr!("這段日期修改的（也可以寫 datemodified:）", "Modified between these dates (datemodified: also works)", "この期間に更新されたもの（datemodified:も使えます）")),
+        ("taken:2024-07", tr!("這段期間拍的相片、影片（寫法同 dm:，例如 taken:thisyear、taken:2024-07..2024-08）", "Photos and videos taken in this period (same forms as dm:, e.g. taken:thisyear, taken:2024-07..2024-08)", "この期間に撮影した写真と動画（書き方はdm:と同じ。例: taken:thisyear、taken:2024-07..2024-08）")),
+        ("folder:  file:", tr!("只要資料夾／只要檔案（folder:src 是名稱有 src 的資料夾）", "Folders only / files only (folder:src: folders named with src)", "フォルダーのみ / ファイルのみ（folder:src: 名前にsrcを含むフォルダー）")),
     ]
 }
 
@@ -167,17 +167,17 @@ impl DateSpec {
     /// 篩選籤與狀態列上的文字
     pub fn label(&self) -> String {
         match *self {
-            DateSpec::Today => tr!("今天", "Today").into(),
-            DateSpec::Yesterday => tr!("昨天", "Yesterday").into(),
-            DateSpec::LastDays(n) => trf!("最近 {n} 天", "Last {n} days"),
-            DateSpec::ThisWeek => tr!("本週", "This week").into(),
-            DateSpec::ThisMonth => tr!("本月", "This month").into(),
-            DateSpec::ThisYear => tr!("今年", "This year").into(),
+            DateSpec::Today => tr!("今天", "Today", "今日").into(),
+            DateSpec::Yesterday => tr!("昨天", "Yesterday", "昨日").into(),
+            DateSpec::LastDays(n) => trf!("最近 {n} 天", "Last {n} days", "過去 {n} 日間"),
+            DateSpec::ThisWeek => tr!("本週", "This week", "今週").into(),
+            DateSpec::ThisMonth => tr!("本月", "This month", "今月").into(),
+            DateSpec::ThisYear => tr!("今年", "This year", "今年").into(),
             DateSpec::Range { from: Some(a), to: Some(b) } if a == b => a.text(),
             DateSpec::Range { from: Some(a), to: Some(b) } => format!("{}～{}", a.text(), b.text()),
-            DateSpec::Range { from: Some(a), to: None } => trf!("{} 之後", "Since {}", a.text()),
-            DateSpec::Range { from: None, to: Some(b) } => trf!("{} 之前", "Until {}", b.text()),
-            DateSpec::Range { from: None, to: None } => tr!("不限", "Any time").into(),
+            DateSpec::Range { from: Some(a), to: None } => trf!("{} 之後", "Since {}", "{} 以降", a.text()),
+            DateSpec::Range { from: None, to: Some(b) } => trf!("{} 之前", "Until {}", "{} まで", b.text()),
+            DateSpec::Range { from: None, to: None } => tr!("不限", "Any time", "期間指定なし").into(),
         }
     }
 }
@@ -243,7 +243,7 @@ impl SizeRange {
     pub fn label(&self) -> String {
         let open = self.max == u64::MAX;
         match (self.min, open) {
-            (0, true) => tr!("不限", "Any size").into(),
+            (0, true) => tr!("不限", "Any size", "サイズ指定なし").into(),
             (0, false) => format!("< {}", format_bytes(self.max)),
             (min, true) => format!("> {}", format_bytes(min)),
             (min, false) => {
@@ -432,7 +432,7 @@ fn split_range(v: &str) -> Option<(&str, &str)> {
 
 fn parse_size_condition(raw: &str) -> Result<SizeRange, String> {
     let v = half_width(raw).to_ascii_lowercase();
-    let bad = || trf!("看不懂的大小條件：size:{raw}（例如 size:>100mb、size:1mb..10mb）", "Can't read the size condition size:{raw} (e.g. size:>100mb, size:1mb..10mb)");
+    let bad = || trf!("看不懂的大小條件：size:{raw}（例如 size:>100mb、size:1mb..10mb）", "Can't read the size condition size:{raw} (e.g. size:>100mb, size:1mb..10mb)", "サイズ条件size:{raw}を読み取れません（例：size:>100mb、size:1mb..10mb）");
     let num = |s: &str| parse_size(s).ok_or_else(bad);
     if v == "empty" || v == "空" {
         return Ok(SizeRange { min: 0, max: 1 });
@@ -484,7 +484,8 @@ fn parse_date_condition(key: &str, raw: &str) -> Result<DateSpec, String> {
     let bad = || {
         trf!(
             "看不懂的日期條件：{key}:{raw}（例如 {key}:today、{key}:7d、{key}:2026-11-01..2026-11-20）",
-            "Can't read the date condition {key}:{raw} (e.g. {key}:today, {key}:7d, {key}:2026-11-01..2026-11-20)"
+            "Can't read the date condition {key}:{raw} (e.g. {key}:today, {key}:7d, {key}:2026-11-01..2026-11-20)",
+            "日付条件{key}:{raw}を読み取れません（例：{key}:today、{key}:7d、{key}:2026-11-01..2026-11-20）"
         )
     };
     let named = match v.as_str() {
@@ -568,7 +569,7 @@ impl Query {
                 "ext" => {
                     let exts = parse_exts(&value);
                     if exts.is_empty() {
-                        return Err(tr!("ext: 後面要寫副檔名，例如 ext:pdf;docx", "Write extensions after ext:, e.g. ext:pdf;docx").into());
+                        return Err(tr!("ext: 後面要寫副檔名，例如 ext:pdf;docx", "Write extensions after ext:, e.g. ext:pdf;docx", "ext:の後に拡張子を入力してください（例：ext:pdf;docx）").into());
                     }
                     if tok.neg {
                         q.exclude_exts.extend(exts);
@@ -590,7 +591,7 @@ impl Query {
                         q.terms.push(value);
                     }
                 }
-                _ => return Err(trf!("「-{key}:」不能排除，請改寫成範圍", "“-{key}:” can't be excluded; write a range instead")),
+                _ => return Err(trf!("「-{key}:」不能排除，請改寫成範圍", "“-{key}:” can't be excluded; write a range instead", "「-{key}:」は除外できません。代わりに範囲を指定してください")),
             }
         }
         Ok(q)

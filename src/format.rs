@@ -30,7 +30,7 @@ pub fn format_size(size: Option<u64>) -> String {
 
 /// 磁碟的剩餘空間：「剩 45.2 GB」
 pub fn free_space(free: u64) -> String {
-    trf!("剩 {}", "{} free", format_size(Some(free)))
+    trf!("剩 {}", "{} free", "空き {}", format_size(Some(free)))
 }
 
 /// 側欄磁碟列的剩餘空間，寫得下和比較窄時的兩種寫法：（「剩 436 GB」, 「436 GB」）。
@@ -38,7 +38,7 @@ pub fn free_space(free: u64) -> String {
 pub fn sidebar_free_space(free: u64) -> (String, String) {
     const GB: u64 = 1 << 30;
     let size = if free >= 100 * GB { format!("{} GB", group_digits((free + GB / 2) / GB)) } else { format_size(Some(free)) };
-    (trf!("剩 {}", "{} free", size.clone()), size)
+    (trf!("剩 {}", "{} free", "空き {}", size.clone()), size)
 }
 
 /// 剩餘空間低於一成（側欄的用量條與文字變成紅色，同 Windows 的磁碟用量條）

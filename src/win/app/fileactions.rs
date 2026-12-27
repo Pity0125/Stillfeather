@@ -23,10 +23,10 @@ fn without_skipped(app: &mut App, sources: Vec<String>, skipped: &[String]) -> O
     let skipped: std::collections::HashSet<String> = skipped.iter().map(|p| paths::path_key(p)).collect();
     let rest: Vec<String> = sources.into_iter().filter(|s| !skipped.contains(&paths::path_key(s))).collect();
     if rest.is_empty() {
-        app.set_footer(tr!("全部的項目都被其他程式使用中，沒有處理", "Every item is in use by another program; nothing was done").into());
+        app.set_footer(tr!("全部的項目都被其他程式使用中，沒有處理", "Every item is in use by another program; nothing was done", "すべての項目が別のプログラムで使用中のため、何も実行されませんでした").into());
         return None;
     }
-    app.set_footer(trn!(skipped.len(); "已略過被佔用的 {} 個項目", "Skipped {} item in use", "Skipped {} items in use", skipped.len()));
+    app.set_footer(trn!(skipped.len(); "已略過被佔用的 {} 個項目", "Skipped {} item in use", "Skipped {} items in use", "使用中の {} 項目をスキップしました", skipped.len()));
     Some(rest)
 }
 
@@ -35,7 +35,7 @@ impl App {
     pub(in crate::win) fn batch_rename(&mut self, side: Side, sel: Vec<usize>) {
         use feather_core::batchrename::{name_key, Item};
         if self.op_busy {
-            self.set_footer(tr!("請等目前的檔案操作完成再重新命名", "Wait for the current file operation to finish before renaming").into());
+            self.set_footer(tr!("請等目前的檔案操作完成再重新命名", "Wait for the current file operation to finish before renaming", "現在のファイル操作が終わってから名前を変更してください").into());
             return;
         }
         let Some(id) = self.bound[side.index()] else { return };
@@ -45,7 +45,7 @@ impl App {
             return;
         }
         if items.iter().any(|i| paths::is_device_path(&i.dir)) {
-            self.set_footer(tr!("手機上的項目請一個一個重新命名", "Rename items on the device one at a time").into());
+            self.set_footer(tr!("手機上的項目請一個一個重新命名", "Rename items on the device one at a time", "デバイス上の項目は 1 つずつ名前を変更してください").into());
             return;
         }
         // 清單上看得到的名稱（依資料夾）：新名稱和不在這批裡的項目同名時標出來
@@ -93,6 +93,7 @@ impl App {
             self.show_error(&trf!(
                 "已重新命名 {} 個項目，{} 個無法重新命名。\n\n「{}」：{}",
                 "Renamed {} items; {} couldn't be renamed.\n\n“{}”: {}",
+                "{} 個の項目の名前を変更しました。{} 個は変更できませんでした。\n\n「{}」: {}",
                 done.len(),
                 errors.len(),
                 paths::file_name(from),
@@ -104,7 +105,8 @@ impl App {
                 n;
                 "已重新命名 {n} 個項目（按 Ctrl+Z 全部改回來）",
                 "Renamed {n} item (press Ctrl+Z to undo)",
-                "Renamed {n} items (press Ctrl+Z to undo all of them)"
+                "Renamed {n} items (press Ctrl+Z to undo all of them)",
+                "{n} 個の項目の名前を変更しました（Ctrl+Zですべて元に戻す）"
             ));
         }
     }
@@ -112,7 +114,7 @@ impl App {
     /// 上一個檔案作業還沒完成時，貼上、刪除、新增資料夾等要說明原因（沒反應會讓人以為壞了）。回傳是否正在忙。
     pub(super) fn refuse_while_busy(&mut self) -> bool {
         if self.op_busy {
-            self.set_footer_hot(tr!("上一個作業還在進行，完成後再試一次", "Another file operation is still running").into());
+            self.set_footer_hot(tr!("上一個作業還在進行，完成後再試一次", "Another file operation is still running", "別のファイル操作がまだ実行中です").into());
         }
         self.op_busy
     }
@@ -139,7 +141,7 @@ impl App {
                     }
                     self.navigate(id, &dir, NavKind::NoHistory, vec![path]);
                 }
-                Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}")),
+                Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}", "フォルダーを作成できませんでした：{e}")),
             }
             return;
         }
@@ -163,7 +165,7 @@ impl App {
                     drop(unsafe { Box::from_raw(msg) });
                 }
             }
-            Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}")),
+            Err(e) => self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}", "フォルダーを作成できませんでした：{e}")),
         }
     }
 
@@ -187,7 +189,7 @@ impl App {
         // 只搬直接在這個資料夾裡的項目
         let sources: Vec<String> = self.selected_paths(side).into_iter().filter(|p| paths::parent(p).is_some_and(|d| paths::same_path(&d, &dir))).collect();
         if sources.is_empty() {
-            self.set_footer(tr!("請先選取要搬進新資料夾的項目", "First select the items to move into a new folder").into());
+            self.set_footer(tr!("請先選取要搬進新資料夾的項目", "First select the items to move into a new folder", "まず、新しいフォルダーに移動する項目を選択してください").into());
             return;
         }
         // 被其他程式開著的：先說出是哪個程式（見 locks.rs）；略過的不搬
@@ -203,7 +205,7 @@ impl App {
         let folder = match fileops::create_new_folder(&dir) {
             Ok(p) => p,
             Err(e) => {
-                self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}"));
+                self.show_error(&trf!("無法新增資料夾：{e}", "Couldn't create the folder: {e}", "フォルダーを作成できませんでした：{e}"));
                 return;
             }
         };
@@ -223,12 +225,12 @@ impl App {
         if moved.is_empty() {
             fileops::remove_empty_dir(&folder);
             let (src, e) = &failed[0];
-            self.show_error(&trf!("無法移到新資料夾：{}：{e}", "Couldn't move to a new folder: {}: {e}", paths::file_name(src)));
+            self.show_error(&trf!("無法移到新資料夾：{}：{e}", "Couldn't move to a new folder: {}: {e}", "新しいフォルダーに移動できませんでした：{}：{e}", paths::file_name(src)));
             return;
         }
         self.history.push(feather_core::undo::Action::NewFolder { dir: dir.clone(), folder: folder.clone(), names: moved.clone() });
         if let Some((src, e)) = failed.first() {
-            self.set_footer(trf!("{} 個項目無法搬進去：{}：{e}", "{} items couldn't be moved in: {}: {e}", failed.len(), paths::file_name(src)));
+            self.set_footer(trf!("{} 個項目無法搬進去：{}：{e}", "{} items couldn't be moved in: {}: {e}", "{} 件を移動できませんでした：{}：{e}", failed.len(), paths::file_name(src)));
         }
         if let Some(t) = self.tabs.get_mut(&id) {
             t.pending_rename = true;
@@ -336,13 +338,14 @@ impl App {
     /// 目前的位置是共用資料夾清單（`\\nas`）：這一層不能新增、貼上、搜尋。顯示原因並回傳 true。
     pub(in crate::win) fn refuse_share_list(&mut self, dir: &str) -> bool {
         if dir == paths::NETWORK_PAGE {
-            self.set_footer(tr!("「網路」列出的是電腦和裝置，這裡不能新增、貼上或搜尋。請先開啟一台電腦的共用資料夾。", "Network lists computers and devices; you can't create, paste or search here. Open a shared folder on a computer first.").into());
+            self.set_footer(tr!("「網路」列出的是電腦和裝置，這裡不能新增、貼上或搜尋。請先開啟一台電腦的共用資料夾。", "Network lists computers and devices; you can't create, paste or search here. Open a shared folder on a computer first.", "「ネットワーク」にはコンピューターとデバイスが表示されます。ここでは新規作成、貼り付け、検索はできません。まずコンピューター上の共有フォルダーを開いてください。").into());
             return true;
         }
         let Some(server) = paths::unc_server(dir) else { return false };
         self.set_footer(trf!(
             "這裡列出 {server} 分享的資料夾，這一層不能新增、貼上或搜尋。請先開啟其中一個共用資料夾。",
-            "This lists the folders {server} shares; you can't create, paste or search at this level. Open one of the shared folders first."
+            "This lists the folders {server} shares; you can't create, paste or search at this level. Open one of the shared folders first.",
+            "ここには {server} が共有しているフォルダーが表示されます。この階層では作成、貼り付け、検索はできません。まず共有フォルダーのいずれかを開いてください。"
         ));
         true
     }
@@ -369,7 +372,7 @@ impl App {
         match set {
             Ok(()) => {
                 self.update_chrome();
-                self.set_footer(trn!(files.len(); "已{} {} 個項目，請至目的地貼上", "{} {} item. Go to the destination and paste it.", "{} {} items. Go to the destination and paste them.", if cut { tr!("剪下", "Cut") } else { tr!("複製", "Copied") }, files.len()));
+                self.set_footer(trn!(files.len(); "已{} {} 個項目，請至目的地貼上", "{} {} item. Go to the destination and paste it.", "{} {} items. Go to the destination and paste them.", "{} {} 件。移動先で貼り付けてください。", if cut { tr!("剪下", "Cut", "切り取り") } else { tr!("複製", "Copied", "コピー済み") }, files.len()));
             }
             Err(e) => self.show_error(&e),
         }
@@ -396,7 +399,7 @@ impl App {
                     let kind = if moving { OpKind::Move } else { OpKind::Copy };
                     self.run_device_operation(kind, items.into_iter().map(device::Source::Pidl).collect(), Some(dest));
                 }
-                None if paths::is_device_path(&dest) => self.set_footer(tr!("手機上只能貼上檔案和資料夾", "Only files and folders can be pasted onto the device").into()),
+                None if paths::is_device_path(&dest) => self.set_footer(tr!("手機上只能貼上檔案和資料夾", "Only files and folders can be pasted onto the device", "デバイスにはファイルとフォルダーだけを貼り付けられます").into()),
                 // 沒有檔案：圖片或文字直接存成檔案
                 None => self.paste_content(&dest),
             },
@@ -413,7 +416,7 @@ impl App {
         let content = match crate::win::clipboard::content(self.hwnd) {
             Ok(Some(c)) => c,
             Ok(None) => {
-                self.set_footer(tr!("剪貼簿是空的（沒有檔案、圖片或文字）", "The clipboard is empty (no files, images or text)").into());
+                self.set_footer(tr!("剪貼簿是空的（沒有檔案、圖片或文字）", "The clipboard is empty (no files, images or text)", "クリップボードは空です（ファイル、画像、テキストがありません）").into());
                 return;
             }
             Err(e) => {
@@ -428,17 +431,17 @@ impl App {
         let stamp = |prefix: &str| pastefile::stamped(prefix, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         // (檔名, 副檔名, 內容；圖片要編碼時內容是空的)
         let (base, ext, bytes, pixels) = match content {
-            Content::Png(bytes) => (stamp(tr!("螢幕擷取畫面", "Screenshot")), "png", bytes, None),
+            Content::Png(bytes) => (stamp(tr!("螢幕擷取畫面", "Screenshot", "スクリーンショット")), "png", bytes, None),
             Content::Dib(dib) => match pastefile::dib_to_bgra(&dib) {
-                Some(p) => (stamp(tr!("螢幕擷取畫面", "Screenshot")), "png", Vec::new(), Some(p)),
+                Some(p) => (stamp(tr!("螢幕擷取畫面", "Screenshot", "スクリーンショット")), "png", Vec::new(), Some(p)),
                 None => {
-                    self.show_error(tr!("剪貼簿裡的圖片格式不支援（只支援 24 與 32 位元的點陣圖）。", "The image format on the clipboard isn't supported (only 24- and 32-bit bitmaps are)."));
+                    self.show_error(tr!("剪貼簿裡的圖片格式不支援（只支援 24 與 32 位元的點陣圖）。", "The image format on the clipboard isn't supported (only 24- and 32-bit bitmaps are).", "クリップボード上の画像形式はサポートされていません（24 ビットおよび 32 ビットのビットマップのみ対応しています）。"));
                     return;
                 }
             },
             Content::Text(text) => match pastefile::classify_text(&text) {
                 TextKind::Url(url) => (pastefile::url_base_name(&url), "url", pastefile::url_file(&url).into_bytes(), None),
-                TextKind::Text => (stamp(tr!("貼上的文字", "Pasted text")), "txt", pastefile::text_file(&text), None),
+                TextKind::Text => (stamp(tr!("貼上的文字", "Pasted text", "貼り付けたテキスト")), "txt", pastefile::text_file(&text), None),
             },
         };
         crate::win::crashlog::crumb("貼上：剪貼簿內容存成檔案");
@@ -453,13 +456,13 @@ impl App {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => {
-                    self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}"));
+                    self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}", "貼り付けできませんでした：{e}"));
                     return;
                 }
             }
         }
         let Some((path, mut file)) = target else {
-            self.show_error(tr!("無法決定檔案名稱。", "Couldn't pick a file name."));
+            self.show_error(tr!("無法決定檔案名稱。", "Couldn't pick a file name.", "ファイル名を決定できませんでした。"));
             return;
         };
         let written = match pixels {
@@ -476,11 +479,11 @@ impl App {
         };
         if let Err(e) = written {
             let _ = std::fs::remove_file(paths::to_long_path(&path));
-            self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}"));
+            self.show_error(&trf!("無法貼上：{e}", "Couldn't paste: {e}", "貼り付けできませんでした：{e}"));
             return;
         }
         let id = self.active_tab_id();
-        self.set_footer(trf!("已把剪貼簿的內容存成「{}」", "Saved the clipboard as “{}”", paths::file_name(&path)));
+        self.set_footer(trf!("已把剪貼簿的內容存成「{}」", "Saved the clipboard as “{}”", "クリップボードを「{}」として保存しました", paths::file_name(&path)));
         if self.tabs.get(&id).is_some_and(|t| t.search_mode) {
             // 正在看搜尋結果：回到資料夾清單，讀好時選取並改名（同新增資料夾）
             if let Some(t) = self.tabs.get_mut(&id) {
@@ -503,12 +506,12 @@ impl App {
         let side = self.active_side();
         let files = self.selected_paths(side);
         if files.is_empty() {
-            self.set_footer(tr!("請先選取要複製的檔案或資料夾", "First select the files or folders to copy").into());
+            self.set_footer(tr!("請先選取要複製的檔案或資料夾", "First select the files or folders to copy", "まず、コピーするファイルまたはフォルダーを選択してください").into());
             return;
         }
         if !self.ws.dual {
             self.open_dual();
-            self.set_footer(tr!("已開啟雙欄；右欄讀取完成後請再按一次「複製到另一欄」", "Dual pane is on. Once the right pane finishes loading, click “Copy to the other pane” again").into());
+            self.set_footer(tr!("已開啟雙欄；右欄讀取完成後請再按一次「複製到另一欄」", "Dual pane is on. Once the right pane finishes loading, click “Copy to the other pane” again", "2ペイン表示がオンになりました。右ペインの読み込みが終わったら、「もう一方のペインにコピー」をもう一度クリックしてください").into());
             return;
         }
         let other = side.other();
@@ -517,7 +520,7 @@ impl App {
             return;
         }
         if dest_tab.recycle.is_some() {
-            self.set_footer(tr!("另一欄是資源回收筒，不能複製到那裡", "The other pane shows the Recycle Bin, so nothing can be copied there").into());
+            self.set_footer(tr!("另一欄是資源回收筒，不能複製到那裡", "The other pane shows the Recycle Bin, so nothing can be copied there", "もう一方のペインにはごみ箱が表示されているため、そこへコピーできません").into());
             return;
         }
         let dest = dest_tab.path.clone();
@@ -558,28 +561,28 @@ impl App {
         // 手機上的檔案沒有資源回收筒：一律永久刪除並確認
         let permanent = permanent || files.iter().any(|f| paths::is_device_path(f));
         let names: Vec<String> = files.iter().take(5).map(|f| paths::file_name(f).to_string()).collect();
-        let more = if files.len() > 5 { trf!("\n…等 {} 個項目", "\n…and {} more", files.len()) } else { String::new() };
+        let more = if files.len() > 5 { trf!("\n…等 {} 個項目", "\n…and {} more", "\n…ほか{}件", files.len()) } else { String::new() };
         if permanent {
             let (heading, body) = if files.len() == 1 {
-                (trf!("要永久刪除「{}」嗎？", "Permanently delete “{}”?", names[0]), tr!("不會放進資源回收筒，無法復原。", "It won't go to the Recycle Bin and can't be undone.").to_string())
+                (trf!("要永久刪除「{}」嗎？", "Permanently delete “{}”?", "「{}」を完全に削除しますか？", names[0]), tr!("不會放進資源回收筒，無法復原。", "It won't go to the Recycle Bin and can't be undone.", "ごみ箱には入らず、元に戻すことはできません。").to_string())
             } else {
                 (
-                    trf!("要永久刪除 {} 個項目嗎？", "Permanently delete {} items?", files.len()),
-                    trf!("{}{}\n\n不會放進資源回收筒，無法復原。", "{}{}\n\nThey won't go to the Recycle Bin and can't be undone.", names.join("\n"), more),
+                    trf!("要永久刪除 {} 個項目嗎？", "Permanently delete {} items?", "{} 個の項目を完全に削除しますか？", files.len()),
+                    trf!("{}{}\n\n不會放進資源回收筒，無法復原。", "{}{}\n\nThey won't go to the Recycle Bin and can't be undone.", "{}{}\n\nごみ箱には入らず、元に戻すことはできません。", names.join("\n"), more),
                 )
             };
-            if !dialog::confirm_danger(self.hwnd, &heading, &body, tr!("永久刪除", "Delete permanently")) {
+            if !dialog::confirm_danger(self.hwnd, &heading, &body, tr!("永久刪除", "Delete permanently", "完全に削除")) {
                 return false;
             }
             return self.run_operation(OpKind::DeletePermanently, files, None);
         }
         if recycle_needs_confirm() {
             let (heading, body) = if files.len() == 1 {
-                (trf!("要把「{}」移到資源回收筒嗎？", "Move “{}” to the Recycle Bin?", names[0]), tr!("之後仍可從資源回收筒還原。", "You can still restore it from the Recycle Bin later.").to_string())
+                (trf!("要把「{}」移到資源回收筒嗎？", "Move “{}” to the Recycle Bin?", "「{}」をごみ箱へ移動しますか？", names[0]), tr!("之後仍可從資源回收筒還原。", "You can still restore it from the Recycle Bin later.", "後でごみ箱から復元できます。").to_string())
             } else {
-                (trf!("要把 {} 個項目移到資源回收筒嗎？", "Move {} items to the Recycle Bin?", files.len()), trf!("{}{}\n\n之後仍可從資源回收筒還原。", "{}{}\n\nYou can still restore them from the Recycle Bin later.", names.join("\n"), more))
+                (trf!("要把 {} 個項目移到資源回收筒嗎？", "Move {} items to the Recycle Bin?", "{} 個の項目をごみ箱へ移動しますか？", files.len()), trf!("{}{}\n\n之後仍可從資源回收筒還原。", "{}{}\n\nYou can still restore them from the Recycle Bin later.", "{}{}\n\n後でごみ箱から復元できます。", names.join("\n"), more))
             };
-            if !dialog::confirm(self.hwnd, Icon::Delete, &heading, &body, tr!("移到資源回收筒", "Move to Recycle Bin")) {
+            if !dialog::confirm(self.hwnd, Icon::Delete, &heading, &body, tr!("移到資源回收筒", "Move to Recycle Bin", "ごみ箱へ移動")) {
                 return false;
             }
         }
@@ -621,7 +624,7 @@ impl App {
             // 被佔用的項目（本身被佔用，或資料夾裡有檔案被佔用）
             let blocked: Vec<String> = items.iter().filter(|it| files.iter().any(|f| paths::is_same_or_descendant(it, f))).cloned().collect();
             let skip = (can_skip && !blocked.is_empty()).then(|| {
-                trn!(blocked.len(); "按「略過」就不處理被佔用的 {} 個項目，其他照常。", " Skip leaves the {} item in use alone and handles the rest.", " Skip leaves the {} items in use alone and handles the rest.", blocked.len())
+                trn!(blocked.len(); "按「略過」就不處理被佔用的 {} 個項目，其他照常。", " Skip leaves the {} item in use alone and handles the rest.", " Skip leaves the {} items in use alone and handles the rest.", "「スキップ」を選ぶと、使用中の{}件はそのままにして、残りを処理します。", blocked.len())
             });
             let a = Ask { files: &files, partial, lockers: &lockers, skip, skip_all: false, ticked: &ticked, foreign_owner: false };
             let (answer, t) = inuse::ask(self.hwnd, &a);
@@ -629,13 +632,13 @@ impl App {
             match answer {
                 Answer::Switch(window, name) => {
                     bring_to_front(window);
-                    self.set_footer(trf!("在「{}」關閉檔案後再試一次", "Close the file in “{}”, then try again", name));
+                    self.set_footer(trf!("在「{}」關閉檔案後再試一次", "Close the file in “{}”, then try again", "「{}」のファイルを閉じてから、もう一度お試しください", name));
                     return InUse::Cancelled;
                 }
                 Answer::Again => {}
                 Answer::Ended(all) => {
                     if !all {
-                        self.set_footer(tr!("有些程式沒有結束（可能在等你存檔，或不回應）", "Some programs didn't close (they may be waiting for you to save, or not responding)").into());
+                        self.set_footer(tr!("有些程式沒有結束（可能在等你存檔，或不回應）", "Some programs didn't close (they may be waiting for you to save, or not responding)", "一部のプログラムが終了しませんでした（保存を待っているか、応答していない可能性があります）").into());
                     }
                 }
                 Answer::Skip | Answer::SkipAll => return InUse::Skip(blocked),
@@ -657,7 +660,7 @@ impl App {
         // 手機等裝置：走殼層（win/device.rs）
         if sources.iter().any(|s| paths::is_device_path(s)) || dest.as_deref().is_some_and(paths::is_device_path) {
             if kind != OpKind::Copy && sources.iter().any(|s| paths::is_device_root(s)) {
-                self.set_footer(tr!("手機本身不能刪除或移動；可以開啟它，管理裡面的檔案。", "The device itself can't be deleted or moved; open it to manage the files inside.").into());
+                self.set_footer(tr!("手機本身不能刪除或移動；可以開啟它，管理裡面的檔案。", "The device itself can't be deleted or moved; open it to manage the files inside.", "デバイス自体は削除も移動もできません。開いて中のファイルを管理してください。").into());
                 return false;
             }
             return self.run_device_operation(kind, sources.into_iter().map(device::Source::Path).collect(), dest);
@@ -666,7 +669,8 @@ impl App {
         if kind != OpKind::Copy && sources.iter().any(|s| paths::is_share_root(s)) {
             self.set_footer(tr!(
                 "共用資料夾要在分享它的那台電腦上刪除、移動或改名；可以開啟它，管理裡面的檔案。",
-                "Shared folders are deleted, moved or renamed on the computer that shares them; you can open one and manage the files inside."
+                "Shared folders are deleted, moved or renamed on the computer that shares them; you can open one and manage the files inside.",
+                "共有フォルダーの削除、移動、名前の変更は、共有しているコンピューターで行います。共有フォルダーを開いて、中のファイルを管理することはできます。"
             )
             .into());
             return false;
@@ -685,7 +689,7 @@ impl App {
             }
         };
         self.op_busy = true;
-        self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", kind.verb(), sources.len()));
+        self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", "{} {} 項目を開始しています…", kind.verb(), sources.len()));
         self.prepare_undo(kind, &sources, dest.as_deref());
         self.notes_before_op(kind, &sources, dest.as_deref());
         if kind != OpKind::Copy {
@@ -705,7 +709,7 @@ impl App {
             return false;
         }
         self.op_busy = true;
-        self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", kind.verb(), sources.len()));
+        self.set_footer(trn!(sources.len(); "正在{} {} 個項目…", "Starting to {} {} item…", "Starting to {} {} items…", "{} {} 項目を開始しています…", kind.verb(), sources.len()));
         if kind != OpKind::Copy {
             self.op_sources = sources.iter().filter_map(|s| if let device::Source::Path(p) = s { Some(p.clone()) } else { None }).collect();
         }
@@ -832,31 +836,31 @@ impl App {
         self.update_chrome();
         if report.undo {
             self.set_footer(trf!(
-                "已復原{} · 還原 {} 項{}", "Undid {} · restored {}{}",
+                "已復原{} · 還原 {} 項{}", "Undid {} · restored {}{}", "{}を元に戻しました · {} 個を復元しました{}",
                 report.kind.verb(),
                 report.completed,
-                if report.skipped > 0 { trf!(" · {} 項無法還原", " · {} couldn't be restored", report.skipped) } else { String::new() }
+                if report.skipped > 0 { trf!(" · {} 項無法還原", " · {} couldn't be restored", " · {}件を復元できませんでした", report.skipped) } else { String::new() }
             ));
         } else if report.completed > 0 && report.skipped == 0 && report.errors.is_empty() && !report.cancelled {
             // 全部完成：一句話說清楚做了什麼；可以復原的用重點色顯示幾秒（刪除、移動不再先確認）
             let n = report.completed;
             match report.kind {
-                OpKind::Delete => self.set_footer_hot(trn!(n; "已把 {} 個項目移到資源回收筒 · Ctrl+Z 可復原", "Moved {} item to the Recycle Bin · Ctrl+Z to undo", "Moved {} items to the Recycle Bin · Ctrl+Z to undo", n)),
-                OpKind::Move if undoable > 0 => self.set_footer_hot(trn!(n; "已移動 {} 個項目 · Ctrl+Z 可復原", "Moved {} item · Ctrl+Z to undo", "Moved {} items · Ctrl+Z to undo", n)),
-                OpKind::Move => self.set_footer(trn!(n; "已移動 {} 個項目", "Moved {} item", "Moved {} items", n)),
-                OpKind::DeletePermanently => self.set_footer(trn!(n; "已永久刪除 {} 個項目", "Permanently deleted {} item", "Permanently deleted {} items", n)),
-                OpKind::Copy => self.set_footer(trn!(n; "已複製 {} 個項目", "Copied {} item", "Copied {} items", n)),
+                OpKind::Delete => self.set_footer_hot(trn!(n; "已把 {} 個項目移到資源回收筒 · Ctrl+Z 可復原", "Moved {} item to the Recycle Bin · Ctrl+Z to undo", "Moved {} items to the Recycle Bin · Ctrl+Z to undo", "{} 個の項目をごみ箱へ移動しました · Ctrl+Zで元に戻せます", n)),
+                OpKind::Move if undoable > 0 => self.set_footer_hot(trn!(n; "已移動 {} 個項目 · Ctrl+Z 可復原", "Moved {} item · Ctrl+Z to undo", "Moved {} items · Ctrl+Z to undo", "{} 個の項目を移動しました · Ctrl+Zで元に戻せます", n)),
+                OpKind::Move => self.set_footer(trn!(n; "已移動 {} 個項目", "Moved {} item", "Moved {} items", "{} 個の項目を移動しました", n)),
+                OpKind::DeletePermanently => self.set_footer(trn!(n; "已永久刪除 {} 個項目", "Permanently deleted {} item", "Permanently deleted {} items", "{} 個の項目を完全に削除しました", n)),
+                OpKind::Copy => self.set_footer(trn!(n; "已複製 {} 個項目", "Copied {} item", "Copied {} items", "{}個の項目をコピーしました", n)),
             }
         } else {
             let can_undo = undoable > 0 && report.completed > 0 && matches!(report.kind, OpKind::Delete | OpKind::Move);
             let text = trf!(
-                "{}{} · 完成 {} 項 · 略過 {} 項 · 錯誤 {} 項{}", "{1} {0} · {2} done · {3} skipped · {4} errors{5}",
+                "{}{} · 完成 {} 項 · 略過 {} 項 · 錯誤 {} 項{}", "{1} {0} · {2} done · {3} skipped · {4} errors{5}", "{1} {0} · 完了 {2} 件 · スキップ {3} 件 · エラー {4} 件{5}",
                 report.kind.verb(),
-                if report.cancelled { tr!("已取消", "Cancelled") } else { tr!("結束", "Finished") },
+                if report.cancelled { tr!("已取消", "Cancelled", "キャンセル済み") } else { tr!("結束", "Finished", "完了") },
                 report.completed,
                 report.skipped,
                 report.errors.len(),
-                if can_undo { tr!(" · Ctrl+Z 可復原", " · Ctrl+Z to undo") } else { "" }
+                if can_undo { tr!(" · Ctrl+Z 可復原", " · Ctrl+Z to undo", " · Ctrl+Zで元に戻す") } else { "" }
             );
             if can_undo {
                 self.set_footer_hot(text);
@@ -867,12 +871,12 @@ impl App {
         if !report.errors.is_empty() {
             let mut text: Vec<String> = report.errors.iter().take(8).cloned().collect();
             if report.errors.len() > 8 {
-                text.push(trf!("…等 {} 項", "…and {} more", report.errors.len()));
+                text.push(trf!("…等 {} 項", "…and {} more", "…ほか {} 件", report.errors.len()));
             }
             let heading = if report.undo {
-                trn!(report.errors.len(); "復原{}時有 {} 個項目沒有還原", "Undo {0}: {1} item wasn't restored", "Undo {0}: {1} items weren't restored", report.kind.verb(), report.errors.len())
+                trn!(report.errors.len(); "復原{}時有 {} 個項目沒有還原", "Undo {0}: {1} item wasn't restored", "Undo {0}: {1} items weren't restored", "{0}を元に戻す際、{1} 個の項目を復元できませんでした", report.kind.verb(), report.errors.len())
             } else {
-                trn!(report.errors.len(); "{}時有 {} 個項目沒有完成", "{1} item didn't finish ({0})", "{1} items didn't finish ({0})", report.kind.verb(), report.errors.len())
+                trn!(report.errors.len(); "{}時有 {} 個項目沒有完成", "{1} item didn't finish ({0})", "{1} items didn't finish ({0})", "{1} 件が完了しませんでした（{0}）", report.kind.verb(), report.errors.len())
             };
             dialog::Spec::new(Icon::Warning, &heading).body(&text.join("\n")).width(500).show(self.hwnd);
         }
@@ -894,9 +898,9 @@ impl App {
             let source = sources.iter().find(|s| paths::is_same_or_descendant(s, &old)).map_or(String::new(), |s| paths::tab_title(s));
             let went_up = paths::is_same_or_descendant(&target, &old);
             let note = match (went_up, kind) {
-                (false, _) => trf!("「{}」已移到「{}」，分頁跟著過去", "“{}” was moved to “{}”; the tab followed it", source, paths::tab_title(dest.unwrap_or(&target))),
-                (true, OpKind::Move) => trf!("「{}」已被移走，改為顯示「{}」", "“{}” was moved away, so “{}” is shown instead", source, paths::tab_title(&target)),
-                (true, _) => trf!("「{}」已被刪除，改為顯示「{}」", "“{}” was deleted, so “{}” is shown instead", source, paths::tab_title(&target)),
+                (false, _) => trf!("「{}」已移到「{}」，分頁跟著過去", "“{}” was moved to “{}”; the tab followed it", "「{}」が「{}」に移動されました。タブも追随しました", source, paths::tab_title(dest.unwrap_or(&target))),
+                (true, OpKind::Move) => trf!("「{}」已被移走，改為顯示「{}」", "“{}” was moved away, so “{}” is shown instead", "「{}」が移動されたため、代わりに「{}」を表示しています", source, paths::tab_title(&target)),
+                (true, _) => trf!("「{}」已被刪除，改為顯示「{}」", "“{}” was deleted, so “{}” is shown instead", "「{}」が削除されたため、代わりに「{}」を表示しています", source, paths::tab_title(&target)),
             };
             crate::win::crashlog::crumb("檔案操作後：分頁顯示的資料夾已不在，改顯示還在的位置");
             if visible.contains(&id) {
@@ -988,7 +992,7 @@ impl App {
         match crate::win::clipboard::set_text(self.hwnd, &text.join("\r\n")) {
             Ok(()) => {
                 self.update_chrome();
-                self.set_footer(tr!("已複製路徑", "Path copied").into());
+                self.set_footer(tr!("已複製路徑", "Path copied", "パスをコピーしました").into());
             }
             Err(e) => self.show_error(&e),
         }
@@ -1073,7 +1077,7 @@ impl App {
             self.copy_from_device(vec![entry.full_path()], false);
         } else if let Err(e) = fileops::shell_open(self.hwnd, &entry.full_path()) {
             if let Some(t) = self.ws.current(side).and_then(|id| self.tabs.get_mut(&id)) {
-                t.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
+                t.status = trf!("無法完成：{e}", "Couldn't complete: {e}", "完了できませんでした：{e}");
             }
             self.update_chrome();
         }
@@ -1084,9 +1088,9 @@ impl App {
     fn open_many(&mut self, side: Side, entries: Vec<Entry>) {
         const ASK_ABOVE: usize = 15;
         if entries.len() > ASK_ABOVE {
-            let heading = trf!("要開啟 {} 個項目嗎？", "Open {} items?", entries.len());
-            let body = tr!("每個檔案都會用預設程式開啟，資料夾會各開一個新分頁。", "Each file opens in its default app, and each folder opens in a new tab.");
-            if !dialog::confirm(self.hwnd, Icon::Question, &heading, body, tr!("全部開啟", "Open all")) {
+            let heading = trf!("要開啟 {} 個項目嗎？", "Open {} items?", "{} 個の項目を開きますか？", entries.len());
+            let body = tr!("每個檔案都會用預設程式開啟，資料夾會各開一個新分頁。", "Each file opens in its default app, and each folder opens in a new tab.", "各ファイルは既定のアプリで開き、各フォルダーは新しいタブで開きます。");
+            if !dialog::confirm(self.hwnd, Icon::Question, &heading, body, tr!("全部開啟", "Open all", "すべて開く")) {
                 return;
             }
         }
@@ -1101,7 +1105,7 @@ impl App {
             if let Some(folder) = crate::win::recent::folder_target(&e.full_path()) {
                 folders.push(folder);
             } else if let Err(err) = fileops::shell_open(self.hwnd, &e.full_path()) {
-                failed.push(trf!("{}：{err}", "{}: {err}", e.name));
+                failed.push(trf!("{}：{err}", "{}: {err}", "{}：{err}", e.name));
             }
         }
         for folder in folders {
@@ -1114,16 +1118,16 @@ impl App {
         if !failed.is_empty() {
             let mut text: Vec<String> = failed.iter().take(8).cloned().collect();
             if failed.len() > 8 {
-                text.push(trf!("…等 {} 項", "…and {} more", failed.len()));
+                text.push(trf!("…等 {} 項", "…and {} more", "…ほか {} 件", failed.len()));
             }
-            dialog::Spec::new(Icon::Warning, &trn!(failed.len(); "有 {} 個項目無法開啟", "{} item couldn't be opened", "{} items couldn't be opened", failed.len())).body(&text.join("\n")).width(500).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, &trn!(failed.len(); "有 {} 個項目無法開啟", "{} item couldn't be opened", "{} items couldn't be opened", "{} 件を開けませんでした", failed.len())).body(&text.join("\n")).width(500).show(self.hwnd);
         }
         self.update_chrome();
     }
 
     /// 手機上的檔案要先複製到電腦：開啟（`pick` 為 false），或當成選取視窗選好的檔案
     pub(in crate::win) fn copy_from_device(&mut self, files: Vec<String>, pick: bool) {
-        self.set_footer(tr!("正在從手機複製…", "Copying from the device…").into());
+        self.set_footer(tr!("正在從手機複製…", "Copying from the device…", "デバイスからコピーしています…").into());
         let owner = self.hwnd;
         std::thread::spawn(move || {
             let result = device::copy_to_computer(&files, owner);
@@ -1139,7 +1143,7 @@ impl App {
         match result {
             Ok(files) if pick => self.picker_accept(files),
             Ok(files) => {
-                self.set_footer(tr!("開啟的是複製到電腦暫存區的檔案，改了要自己複製回手機", "A temporary copy on this PC was opened; copy it back to the device if you change it").into());
+                self.set_footer(tr!("開啟的是複製到電腦暫存區的檔案，改了要自己複製回手機", "A temporary copy on this PC was opened; copy it back to the device if you change it", "このPC上の一時コピーが開かれました。変更した場合はデバイスにコピーし直してください").into());
                 for f in &files {
                     if let Err(e) = fileops::shell_open(self.hwnd, f) {
                         self.show_error(&e);
@@ -1147,7 +1151,7 @@ impl App {
                     }
                 }
             }
-            Err(e) if e.is_empty() => self.set_footer(tr!("已取消", "Cancelled").into()),
+            Err(e) if e.is_empty() => self.set_footer(tr!("已取消", "Cancelled", "キャンセル済み").into()),
             Err(e) => self.show_error(&e),
         }
     }
@@ -1158,7 +1162,7 @@ impl App {
 
     pub(in crate::win) fn pin_to_group(&mut self, candidates: Vec<String>, group: Option<&str>) {
         if candidates.iter().any(|p| paths::is_device_path(p)) {
-            self.set_footer(tr!("手機裡的資料夾不能釘選到側欄", "Folders on a device can't be pinned to the sidebar").into());
+            self.set_footer(tr!("手機裡的資料夾不能釘選到側欄", "Folders on a device can't be pinned to the sidebar", "デバイス上のフォルダーはサイドバーにピン留めできません").into());
             return;
         }
         let mut settings = self.settings.clone();
@@ -1202,10 +1206,10 @@ impl App {
             self.build_tree();
         }
         self.update_chrome();
-        let skipped = if ignored > 0 { trf!("，{ignored} 個不是資料夾或已達上限", "; {ignored} weren't folders or the limit was reached") } else { String::new() };
+        let skipped = if ignored > 0 { trf!("，{ignored} 個不是資料夾或已達上限", "; {ignored} weren't folders or the limit was reached", "；{ignored}件はフォルダーでないか、上限に達しました") } else { String::new() };
         self.set_footer(match group {
-            Some(name) => trn!(added; "已把 {added} 個資料夾放進「{name}」{skipped}", "Added {added} folder to “{name}”{skipped}", "Added {added} folders to “{name}”{skipped}"),
-            None => trn!(added; "已釘選 {added} 個資料夾到常用位置{skipped}", "Pinned {added} folder to Favorites{skipped}", "Pinned {added} folders to Favorites{skipped}"),
+            Some(name) => trn!(added; "已把 {added} 個資料夾放進「{name}」{skipped}", "Added {added} folder to “{name}”{skipped}", "Added {added} folders to “{name}”{skipped}", "「{name}」に{added}個のフォルダーを追加しました{skipped}"),
+            None => trn!(added; "已釘選 {added} 個資料夾到常用位置{skipped}", "Pinned {added} folder to Favorites{skipped}", "Pinned {added} folders to Favorites{skipped}", "{added} 個のフォルダーをお気に入りにピン留めしました{skipped}"),
         });
     }
 
@@ -1230,7 +1234,7 @@ impl App {
             self.settings = settings;
             self.build_tree();
             self.update_chrome();
-            self.set_footer(trn!(removed; "已從常用位置取消釘選 {removed} 個資料夾（資料夾本身沒有刪除）", "Unpinned {removed} folder from Favorites (the folder itself wasn't deleted)", "Unpinned {removed} folders from Favorites (the folders themselves weren't deleted)"));
+            self.set_footer(trn!(removed; "已從常用位置取消釘選 {removed} 個資料夾（資料夾本身沒有刪除）", "Unpinned {removed} folder from Favorites (the folder itself wasn't deleted)", "Unpinned {removed} folders from Favorites (the folders themselves weren't deleted)", "お気に入りから {removed} 個のフォルダーのピン留めを外しました（フォルダー自体は削除されていません）"));
         }
     }
 

@@ -51,12 +51,12 @@ pub(super) struct Drive {
 impl Drive {
     pub(super) fn kind_label(&self) -> &'static str {
         match self.kind {
-            DriveKind::Fixed => tr!("本機磁碟", "Local Disk"),
-            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive"),
-            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
-            DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
-            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
-            DriveKind::Device => tr!("行動裝置", "Portable Device"),
+            DriveKind::Fixed => tr!("本機磁碟", "Local Disk", "ローカル ディスク"),
+            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive", "USBドライブ"),
+            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive", "DVDドライブ"),
+            DriveKind::Network => tr!("網路磁碟機", "Network Drive", "ネットワーク ドライブ"),
+            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk", "RAMディスク"),
+            DriveKind::Device => tr!("行動裝置", "Portable Device", "ポータブルデバイス"),
         }
     }
 
@@ -69,7 +69,7 @@ impl Drive {
 
     /// 螢幕閱讀器念的文字
     fn describe(&self) -> String {
-        format!("{}{}{}", self.title, tr!("，", ", "), self.detail())
+        format!("{}{}{}", self.title, tr!("，", ", ", "、"), self.detail())
     }
 }
 

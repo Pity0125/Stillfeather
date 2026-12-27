@@ -60,7 +60,7 @@ impl App {
     pub(in crate::win) fn open_tab(&mut self, side: Side, path: &str) -> TabId {
         if let Some(id) = self.tab_with_folder(path) {
             self.switch_to_tab(id);
-            self.set_footer(trf!("「{}」已經開著，切到那個分頁", "“{}” is already open; switched to its tab", paths::tab_title(path)));
+            self.set_footer(trf!("「{}」已經開著，切到那個分頁", "“{}” is already open; switched to its tab", "「{}」は既に開いています。そのタブに切り替えました", paths::tab_title(path)));
             return id;
         }
         self.new_tab(side, path)
@@ -86,11 +86,11 @@ impl App {
         let id = self.ws.insert_tab_background(side, at);
         let mut tab = Tab::new();
         tab.requested = path.to_string();
-        tab.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
+        tab.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab", "このタブに切り替えたときに読み込みます").into();
         tab.restored = true;
         self.tabs.insert(id, tab);
         self.update_chrome();
-        self.set_footer(trf!("已在新分頁開啟「{}」", "Opened “{}” in a new tab", paths::tab_title(path)));
+        self.set_footer(trf!("已在新分頁開啟「{}」", "Opened “{}” in a new tab", "「{}」を新しいタブで開きました", paths::tab_title(path)));
     }
 
     pub(super) fn new_tab_active(&mut self) {
@@ -167,7 +167,7 @@ impl App {
             return;
         }
         let Some(c) = self.closed_tabs.pop() else {
-            self.set_footer(tr!("沒有剛關掉的分頁", "No recently closed tabs").into());
+            self.set_footer(tr!("沒有剛關掉的分頁", "No recently closed tabs", "最近閉じたタブはありません").into());
             return;
         };
         let (side, index) = if c.side == Side::Right && !self.ws.dual { (Side::Left, usize::MAX) } else { (c.side, c.index) };
@@ -365,16 +365,16 @@ impl App {
         }
         // 這個分頁顯示的資料夾（「本機」「最近使用的檔案」「資源回收筒」沒有）
         let folder = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).filter(|t| !t.recent && t.recycle.is_none()).map(|t| t.display_path()).filter(|p| has_folder_path(p));
-        let mut items: Vec<(u16, &str, bool)> = vec![(id::TAB_NEW, tr!("新增分頁\tCtrl+T", "New tab\tCtrl+T"), true)];
+        let mut items: Vec<(u16, &str, bool)> = vec![(id::TAB_NEW, tr!("新增分頁\tCtrl+T", "New tab\tCtrl+T", "新しいタブ\tCtrl+T"), true)];
         if valid {
-            items.push((id::TAB_DUPLICATE, tr!("複製分頁", "Duplicate tab"), true));
+            items.push((id::TAB_DUPLICATE, tr!("複製分頁", "Duplicate tab", "タブを複製"), true));
             if folder.is_some() {
-                items.push((id::TAB_COPY_PATH, tr!("複製路徑", "Copy path"), true));
+                items.push((id::TAB_COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), true));
             }
-            items.push((id::TAB_MOVE_LEFT, tr!("向左移\tCtrl+Shift+PgUp", "Move left\tCtrl+Shift+PgUp"), index > 0));
-            items.push((id::TAB_MOVE_RIGHT, tr!("向右移\tCtrl+Shift+PgDn", "Move right\tCtrl+Shift+PgDn"), index + 1 < count));
+            items.push((id::TAB_MOVE_LEFT, tr!("向左移\tCtrl+Shift+PgUp", "Move left\tCtrl+Shift+PgUp", "左へ移動\tCtrl+Shift+PgUp"), index > 0));
+            items.push((id::TAB_MOVE_RIGHT, tr!("向右移\tCtrl+Shift+PgDn", "Move right\tCtrl+Shift+PgDn", "右へ移動\tCtrl+Shift+PgDn"), index + 1 < count));
             items.push((0, "", true));
-            items.push((id::TAB_CLOSE, tr!("關閉分頁\tCtrl+W", "Close tab\tCtrl+W"), true));
+            items.push((id::TAB_CLOSE, tr!("關閉分頁\tCtrl+W", "Close tab\tCtrl+W", "タブを閉じる\tCtrl+W"), true));
         }
         let labels: Vec<_> = items.iter().map(|(id, text, _)| match shortcut_command(*id) {
             Some(cmd) => self.keymap.with_hint(text.split('\t').next().unwrap_or(text), cmd, "\t"),
@@ -512,7 +512,7 @@ impl App {
     fn set_unloaded(&mut self, id: TabId, path: &str) {
         if let Some(t) = self.tabs.get_mut(&id) {
             t.requested = path.to_string();
-            t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab").into();
+            t.status = tr!("切換到這個分頁時讀取", "Loads when you switch to this tab", "このタブに切り替えたときに読み込みます").into();
             t.restored = true;
         }
     }
@@ -530,7 +530,8 @@ impl App {
                 missing;
                 "起始畫面有 {missing} 個資料夾找不到，沒有開啟",
                 "Couldn't find {missing} of your startup folders",
-                "Couldn't find {missing} of your startup folders"
+                "Couldn't find {missing} of your startup folders",
+                "スタートアップフォルダーのうち{missing}個が見つかりませんでした"
             ));
         }
         if folders.is_empty() {
@@ -601,7 +602,8 @@ impl App {
                 merged;
                 "已把上次獨立視窗的 {merged} 個分頁併進來",
                 "Brought back {merged} tab from last time's separate windows",
-                "Brought back {merged} tabs from last time's separate windows"
+                "Brought back {merged} tabs from last time's separate windows",
+                "前回の別ウィンドウから{merged}個のタブを復元しました"
             ));
         }
         if !session.right.tabs.is_empty() {

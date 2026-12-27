@@ -1960,13 +1960,13 @@ pub unsafe fn load_comctl() -> Result<(), String> {
     let name: Vec<u16> = "comctl32.dll\0".encode_utf16().collect();
     let module = LoadLibraryW(name.as_ptr());
     if module == 0 {
-        return Err(tr!("無法載入 comctl32.dll", "Couldn't load comctl32.dll").into());
+        return Err(tr!("無法載入 comctl32.dll", "Couldn't load comctl32.dll", "comctl32.dllを読み込めませんでした").into());
     }
     macro_rules! load {
         ($name:expr, $ord:expr) => {{
             let p = proc_address(module, $name, $ord);
             if p.is_null() {
-                return Err(trf!("comctl32.dll 缺少 {}", "comctl32.dll is missing {}", $name));
+                return Err(trf!("comctl32.dll 缺少 {}", "comctl32.dll is missing {}", "comctl32.dllに{}がありません", $name));
             }
             std::mem::transmute::<*const c_void, _>(p)
         }};

@@ -104,21 +104,21 @@ impl App {
                     .map(|(i, (m, label))| Item::radio(id::VIEW_FIRST + i as u16, label, *m == current).with_glyph(view_glyph(*m)))
                     .collect();
                 items.push(Item::Separator);
-                items.push(Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions"), extensions));
-                items.push(Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), hidden));
-                out.push(menu::submenu(tr!("檢視", "View"), glyph::VIEW_MEDIUM, &items));
+                items.push(Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions", "ファイル名拡張子"), extensions));
+                items.push(Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items", "隠し項目"), hidden));
+                out.push(menu::submenu(tr!("檢視", "View", "表示"), glyph::VIEW_MEDIUM, &items));
             }
             if sort {
                 let items = [
-                    Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME),
-                    Item::radio(id::SORT_DATE, tr!("修改日期", "Date modified"), col == sorting::COL_MODIFIED),
-                    Item::radio(id::SORT_SIZE, tr!("大小", "Size"), col == sorting::COL_SIZE),
-                    Item::radio(id::SORT_TYPE, tr!("類型", "Type"), col == sorting::COL_TYPE),
+                    Item::radio(id::SORT_NAME, tr!("名稱", "Name", "名前"), col == sorting::COL_NAME),
+                    Item::radio(id::SORT_DATE, tr!("修改日期", "Date modified", "更新日時"), col == sorting::COL_MODIFIED),
+                    Item::radio(id::SORT_SIZE, tr!("大小", "Size", "サイズ"), col == sorting::COL_SIZE),
+                    Item::radio(id::SORT_TYPE, tr!("類型", "Type", "種類"), col == sorting::COL_TYPE),
                     Item::Separator,
-                    Item::radio(id::SORT_ASC, tr!("遞增", "Ascending"), !desc),
-                    Item::radio(id::SORT_DESC, tr!("遞減", "Descending"), desc),
+                    Item::radio(id::SORT_ASC, tr!("遞增", "Ascending", "昇順"), !desc),
+                    Item::radio(id::SORT_DESC, tr!("遞減", "Descending", "降順"), desc),
                 ];
-                out.push(menu::submenu(tr!("排序方式", "Sort by"), glyph::SORT, &items));
+                out.push(menu::submenu(tr!("排序方式", "Sort by", "並べ替え項目"), glyph::SORT, &items));
             }
             out
         })
@@ -131,42 +131,42 @@ impl App {
         let relevance = col == sorting::COL_RELEVANCE;
         // 相片資料夾：拍攝日期放在第一層（手機、相機匯入的相片，修改日期常常不準）
         let photos = self.active_tab().is_some_and(|t| t.media && !t.search_mode);
-        let taken = Item::radio(id::SORT_TAKEN, tr!("拍攝日期（新的在前）", "Date taken (newest first)"), col == sorting::COL_TAKEN);
+        let taken = Item::radio(id::SORT_TAKEN, tr!("拍攝日期（新的在前）", "Date taken (newest first)", "撮影日時（新しい順）"), col == sorting::COL_TAKEN);
         // 資源回收筒：時間是刪除時間，位置是原本的資料夾
         let recycle = self.active_in_recycle();
-        let location = if recycle { tr!("原始位置", "Original location") } else { tr!("所在位置", "Location") };
+        let location = if recycle { tr!("原始位置", "Original location", "元の場所") } else { tr!("所在位置", "Location", "場所") };
         let mut more = vec![Item::radio(id::SORT_LOCATION, location, col == sorting::COL_LOCATION)];
         let mut taken = Some(taken);
         if !photos {
             more.extend(taken.take());
         }
-        more.push(Item::radio(id::SORT_DIMENSIONS, tr!("尺寸（大的在前）", "Dimensions (largest first)"), col == sorting::COL_DIMENSIONS));
-        more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)"), col == sorting::COL_DURATION));
+        more.push(Item::radio(id::SORT_DIMENSIONS, tr!("尺寸（大的在前）", "Dimensions (largest first)", "大きさ（大きい順）"), col == sorting::COL_DIMENSIONS));
+        more.push(Item::radio(id::SORT_DURATION, tr!("長度（長的在前）", "Length (longest first)", "長さ（長い順）"), col == sorting::COL_DURATION));
         if !recycle {
-            more.push(Item::radio(id::SORT_NOTE, tr!("備註", "Notes"), col == sorting::COL_NOTE));
+            more.push(Item::radio(id::SORT_NOTE, tr!("備註", "Notes", "メモ"), col == sorting::COL_NOTE));
         }
         let mut items = Vec::new();
         // 搜尋結果：相關性（檔名完全相同的在前，再來是開頭相同、在詞的開頭出現、中間有出現）
         if searching && !recycle {
             // 最近使用的檔案：分數是使用的先後
             let recent = self.active_tab().is_some_and(|t| t.recent);
-            let label = if recent { tr!("使用時間（最近的在前）", "Last used (newest first)") } else { tr!("相關性", "Relevance") };
+            let label = if recent { tr!("使用時間（最近的在前）", "Last used (newest first)", "最後に使用した日時（新しい順）") } else { tr!("相關性", "Relevance", "関連度") };
             items.push(Item::radio(id::SORT_RELEVANCE, label, relevance));
         }
-        items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name"), col == sorting::COL_NAME));
-        let date = if recycle { tr!("刪除日期（新的在前）", "Date deleted (newest first)") } else { tr!("修改日期（新的在前）", "Date modified (newest first)") };
+        items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name", "名前"), col == sorting::COL_NAME));
+        let date = if recycle { tr!("刪除日期（新的在前）", "Date deleted (newest first)", "削除日時（新しい順）") } else { tr!("修改日期（新的在前）", "Date modified (newest first)", "更新日時（新しい順）") };
         items.push(Item::radio(id::SORT_DATE, date, col == sorting::COL_MODIFIED));
         items.extend(taken);
         items.extend([
-            Item::radio(id::SORT_SIZE, tr!("大小（大的在前）", "Size (largest first)"), col == sorting::COL_SIZE),
-            Item::radio(id::SORT_TYPE, tr!("類型", "Type"), col == sorting::COL_TYPE),
-            Item::Submenu { text: tr!("更多選項", "More options"), glyph: None, items: more },
+            Item::radio(id::SORT_SIZE, tr!("大小（大的在前）", "Size (largest first)", "サイズ（大きい順）"), col == sorting::COL_SIZE),
+            Item::radio(id::SORT_TYPE, tr!("類型", "Type", "種類"), col == sorting::COL_TYPE),
+            Item::Submenu { text: tr!("更多選項", "More options", "その他のオプション"), glyph: None, items: more },
             Item::Separator,
             // 相關性沒有方向
-            Item::Command { id: id::SORT_ASC, text: tr!("遞增", "Ascending"), glyph: None, mark: Mark::Radio, on: !desc && !relevance, enabled: !relevance },
-            Item::Command { id: id::SORT_DESC, text: tr!("遞減", "Descending"), glyph: None, mark: Mark::Radio, on: desc && !relevance, enabled: !relevance },
+            Item::Command { id: id::SORT_ASC, text: tr!("遞增", "Ascending", "昇順"), glyph: None, mark: Mark::Radio, on: !desc && !relevance, enabled: !relevance },
+            Item::Command { id: id::SORT_DESC, text: tr!("遞減", "Descending", "降順"), glyph: None, mark: Mark::Radio, on: desc && !relevance, enabled: !relevance },
             Item::Separator,
-            Item::check(id::SORT_FOLDERS_ON_TOP, tr!("資料夾一律排在最前面", "Keep folders on top"), self.settings.folders_on_top),
+            Item::check(id::SORT_FOLDERS_ON_TOP, tr!("資料夾一律排在最前面", "Keep folders on top", "フォルダーを常に先頭に表示"), self.settings.folders_on_top),
         ]);
         if let Some(cmd) = menu::drop_down(self.hwnd, self.sort_btn, &items) {
             if cmd == id::SORT_FOLDERS_ON_TOP {
@@ -199,9 +199,9 @@ impl App {
         }
         self.update_chrome();
         self.set_footer(if on {
-            tr!("資料夾一律排在最前面", "Folders are always kept on top").into()
+            tr!("資料夾一律排在最前面", "Folders are always kept on top", "フォルダーは常に先頭に表示されます").into()
         } else {
-            tr!("資料夾跟著排序方向：遞增在前、遞減在後（和檔案總管相同）", "Folders follow the sort order: first when ascending, last when descending (like File Explorer)").into()
+            tr!("資料夾跟著排序方向：遞增在前、遞減在後（和檔案總管相同）", "Folders follow the sort order: first when ascending, last when descending (like File Explorer)", "フォルダーは並べ替え順に従います。昇順では先頭、降順では末尾です（エクスプローラーと同じ）").into()
         });
     }
 
@@ -247,8 +247,8 @@ impl App {
             return;
         }
         match write_folder_views(&self.views) {
-            Ok(()) => self.set_footer(tr!("已記住這個資料夾的排序", "Sort order remembered for this folder").into()),
-            Err(e) => self.set_footer(trf!("排序已切換，但無法儲存資料夾檢視記錄：{e}", "The sort order changed, but the folder view record couldn't be saved: {e}")),
+            Ok(()) => self.set_footer(tr!("已記住這個資料夾的排序", "Sort order remembered for this folder", "このフォルダーの並べ替え順を記憶しました").into()),
+            Err(e) => self.set_footer(trf!("排序已切換，但無法儲存資料夾檢視記錄：{e}", "The sort order changed, but the folder view record couldn't be saved: {e}", "並べ替え順は変更されましたが、フォルダー表示のレコードを保存できませんでした: {e}")),
         }
     }
 
@@ -264,32 +264,32 @@ impl App {
             .collect();
         items.push(Item::Separator);
         let mut show = vec![
-            Item::check(id::SHOW_COMPACT, tr!("精簡檢視", "Compact view"), self.settings.compact_rows),
-            Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions"), self.settings.show_extensions),
-            Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items"), self.show_hidden),
+            Item::check(id::SHOW_COMPACT, tr!("精簡檢視", "Compact view", "コンパクト表示"), self.settings.compact_rows),
+            Item::check(id::SHOW_EXTENSIONS, tr!("副檔名", "File name extensions", "ファイル名拡張子"), self.settings.show_extensions),
+            Item::check(id::HIDDEN, tr!("隱藏的項目", "Hidden items", "隠し項目"), self.show_hidden),
         ];
         // 選擇器視窗的大小欄不寫資料夾大小
-        let pane_label = self.keymap.with_hint(tr!("預覽窗格", "Preview pane"), feather_core::keymap::Cmd::PreviewPane, "\t");
+        let pane_label = self.keymap.with_hint(tr!("預覽窗格", "Preview pane", "プレビューウィンドウ"), feather_core::keymap::Cmd::PreviewPane, "\t");
         if !self.picker_mode() {
-            show.push(Item::check(id::SHOW_FOLDER_SIZES, tr!("資料夾大小", "Folder sizes"), self.settings.show_folder_sizes));
+            show.push(Item::check(id::SHOW_FOLDER_SIZES, tr!("資料夾大小", "Folder sizes", "フォルダーのサイズ"), self.settings.show_folder_sizes));
             show.push(Item::check(id::PREVIEW_PANE, &pane_label, self.settings.preview_pane));
         }
         show.push(Item::Separator);
-        show.push(Item::check(id::SHOW_MEDIA_ICONS, tr!("相片資料夾用大圖示", "Large icons for photo folders"), self.settings.media_folder_icons));
-        items.push(Item::Submenu { text: tr!("顯示", "Show"), glyph: Some(glyph::HIDDEN), items: show });
+        show.push(Item::check(id::SHOW_MEDIA_ICONS, tr!("相片資料夾用大圖示", "Large icons for photo folders", "写真フォルダーでは大アイコンを使う"), self.settings.media_folder_icons));
+        items.push(Item::Submenu { text: tr!("顯示", "Show", "表示"), glyph: Some(glyph::HIDDEN), items: show });
         // 文字大小：檔名、欄位、側欄與狀態列的字（存在設定裡，重開後仍有效）
-        let size_labels = [tr!("標準", "Standard"), tr!("大", "Large"), tr!("更大", "Larger"), tr!("最大", "Largest")];
+        let size_labels = [tr!("標準", "Standard", "標準"), tr!("大", "Large", "大"), tr!("更大", "Larger", "大きめ"), tr!("最大", "Largest", "最大")];
         let sizes: Vec<String> = TEXT_SIZES.iter().zip(size_labels).map(|(pct, label)| format!("{label}\t{pct}%")).collect();
         items.push(Item::Submenu {
-            text: tr!("文字大小", "Text size"),
+            text: tr!("文字大小", "Text size", "テキストサイズ"),
             glyph: Some(glyph::FONT_SIZE),
             items: sizes.iter().enumerate().map(|(i, label)| Item::radio(id::TEXT_SIZE_FIRST + i as u16, label, self.settings.text_size == TEXT_SIZES[i])).collect(),
         });
         if current == ViewMode::Details && (self.user_name_width() > 0 || self.user_note_width() > 0) {
-            let text = if self.user_note_width() > 0 { tr!("欄寬回到自動", "Reset column widths") } else { tr!("名稱欄回到自動寬度", "Reset name column width") };
+            let text = if self.user_note_width() > 0 { tr!("欄寬回到自動", "Reset column widths", "列の幅をリセット") } else { tr!("名稱欄回到自動寬度", "Reset name column width", "名前列の幅をリセット") };
             items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text, glyph: None, mark: Mark::None, on: false, enabled: true });
         }
-        items.push(Item::Command { id: id::VIEW_APPLY_ALL, text: tr!("套用到所有資料夾", "Apply to all folders"), glyph: None, mark: Mark::None, on: false, enabled: true });
+        items.push(Item::Command { id: id::VIEW_APPLY_ALL, text: tr!("套用到所有資料夾", "Apply to all folders", "すべてのフォルダーに適用"), glyph: None, mark: Mark::None, on: false, enabled: true });
         let Some(cmd) = menu::drop_down(self.hwnd, self.view_btn, &items) else { return };
         match cmd {
             id::SHOW_COMPACT => self.toggle_compact(),
@@ -342,13 +342,13 @@ impl App {
         if other_same {
             self.sync_view(other);
         }
-        let place = if searching { tr!("搜尋結果", "search results") } else { tr!("這個資料夾", "this folder") };
+        let place = if searching { tr!("搜尋結果", "search results", "検索結果") } else { tr!("這個資料夾", "this folder", "このフォルダー") };
         if !changed {
-            self.set_footer(trf!("檢視：{}", "View: {}", mode.label()));
+            self.set_footer(trf!("檢視：{}", "View: {}", "表示：{}", mode.label()));
         } else {
             match write_folder_views(&self.views) {
-                Ok(()) => self.set_footer(trf!("檢視：{}（記在{place}）", "View: {} (remembered for {place})", mode.label())),
-                Err(e) => self.set_footer(trf!("檢視已切換，但無法儲存資料夾檢視記錄：{e}", "The view changed, but the folder view record couldn't be saved: {e}")),
+                Ok(()) => self.set_footer(trf!("檢視：{}（記在{place}）", "View: {} (remembered for {place})", "表示：{}（{place} で記憶）", mode.label())),
+                Err(e) => self.set_footer(trf!("檢視已切換，但無法儲存資料夾檢視記錄：{e}", "The view changed, but the folder view record couldn't be saved: {e}", "表示は変更されましたが、フォルダー表示のレコードを保存できませんでした: {e}")),
             }
         }
         for s in [Side::Left, Side::Right] {
@@ -360,8 +360,8 @@ impl App {
     pub(super) fn apply_view_to_all(&mut self) {
         let mode = self.view[self.active_side().index()];
         if self.views.view_count() > 0 {
-            let body = trf!("所有資料夾都會改用「{}」，各資料夾記住的 {} 個檢視會清除。", "Every folder will use “{}”, and the {} views remembered by individual folders will be cleared.", mode.label(), self.views.view_count());
-            if !dialog::confirm(self.hwnd, Icon::Info, tr!("套用到所有資料夾？", "Apply to all folders?"), &body, tr!("套用", "Apply")) {
+            let body = trf!("所有資料夾都會改用「{}」，各資料夾記住的 {} 個檢視會清除。", "Every folder will use “{}”, and the {} views remembered by individual folders will be cleared.", "すべてのフォルダーで「{}」を使用し、個別のフォルダーが記憶している{}件の表示設定は消去されます。", mode.label(), self.views.view_count());
+            if !dialog::confirm(self.hwnd, Icon::Info, tr!("套用到所有資料夾？", "Apply to all folders?", "すべてのフォルダーに適用しますか？"), &body, tr!("套用", "Apply", "適用")) {
                 return;
             }
         }
@@ -373,11 +373,11 @@ impl App {
         match (write_settings(&new), saved_views) {
             (Ok(()), Ok(())) => {
                 self.settings = new;
-                self.set_footer(trf!("所有資料夾都改用「{}」", "Every folder now uses “{}”", mode.label()));
+                self.set_footer(trf!("所有資料夾都改用「{}」", "Every folder now uses “{}”", "すべてのフォルダーで「{}」を使用するようになりました", mode.label()));
             }
             (Err(e), _) | (_, Err(e)) => {
                 self.settings = new;
-                self.set_footer(trf!("已套用，但無法儲存：{e}", "Applied, but couldn't save: {e}"));
+                self.set_footer(trf!("已套用，但無法儲存：{e}", "Applied, but couldn't save: {e}", "適用しましたが、保存できませんでした：{e}"));
             }
         }
         let areas: Vec<_> = (0..if self.ws.dual { 2 } else { 1 }).map(|i| self.layout.panes[i].inflate(self.s(4), self.s(6))).collect();
@@ -393,7 +393,7 @@ impl App {
         change(&mut new);
         match write_settings(&new) {
             Ok(()) => self.apply_settings(new),
-            Err(e) => self.show_error(&trf!("設定未儲存，保留先前設定：{e}", "Settings weren't saved; the previous settings are kept: {e}")),
+            Err(e) => self.show_error(&trf!("設定未儲存，保留先前設定：{e}", "Settings weren't saved; the previous settings are kept: {e}", "設定は保存されませんでした。以前の設定が保持されます: {e}")),
         }
     }
 
@@ -416,6 +416,6 @@ impl App {
     pub(super) fn toggle_media_icons(&mut self) {
         self.change_setting(|s| s.media_folder_icons = !s.media_folder_icons);
         let on = self.settings.media_folder_icons;
-        self.set_footer(if on { tr!("相片資料夾會用大圖示顯示縮圖", "Photo folders show thumbnails in large icons").into() } else { tr!("相片資料夾改用預設的檢視", "Photo folders use the default view").into() });
+        self.set_footer(if on { tr!("相片資料夾會用大圖示顯示縮圖", "Photo folders show thumbnails in large icons", "写真フォルダーでは大きなアイコンでサムネイルを表示").into() } else { tr!("相片資料夾改用預設的檢視", "Photo folders use the default view", "写真フォルダーでは既定の表示を使用").into() });
     }
 }

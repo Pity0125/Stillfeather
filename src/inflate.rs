@@ -41,7 +41,7 @@ impl<'a> Bits<'a> {
         self.buf >>= n;
         self.count -= n;
         if self.overrun() {
-            return Err(tr!("壓縮資料不完整。", "The compressed data is incomplete.").into());
+            return Err(tr!("壓縮資料不完整。", "The compressed data is incomplete.", "圧縮データが不完全です。").into());
         }
         Ok(v)
     }
@@ -84,7 +84,7 @@ impl Huffman {
             left <<= 1;
             left -= c as i32;
             if left < 0 {
-                return Err(tr!("Huffman 碼長不合法。", "Invalid Huffman code lengths.").into());
+                return Err(tr!("Huffman 碼長不合法。", "Invalid Huffman code lengths.", "無効なHuffmanコード長です。").into());
             }
         }
         let mut offs = [0u16; 16];
@@ -128,7 +128,7 @@ impl Huffman {
         if entry != 0 {
             bits.consume((entry & 0xF) as u32);
             if bits.overrun() {
-                return Err(tr!("壓縮資料不完整。", "The compressed data is incomplete.").into());
+                return Err(tr!("壓縮資料不完整。", "The compressed data is incomplete.", "圧縮データが不完全です。").into());
             }
             return Ok(entry >> 4);
         }
@@ -147,7 +147,7 @@ impl Huffman {
             first <<= 1;
             code <<= 1;
         }
-        Err(tr!("無效的 Huffman 碼。", "Invalid Huffman code.").into())
+        Err(tr!("無效的 Huffman 碼。", "Invalid Huffman code.", "無効なHuffmanコードです。").into())
     }
 }
 
@@ -190,7 +190,7 @@ pub fn inflate_prefix(data: &[u8], max: usize, hint: usize) -> Result<(Vec<u8>, 
 }
 
 fn too_big() -> String {
-    tr!("解壓縮後超過大小上限。", "The decompressed data is larger than the size limit.").into()
+    tr!("解壓縮後超過大小上限。", "The decompressed data is larger than the size limit.", "展開後のデータがサイズ制限を超えています。").into()
 }
 
 fn run(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<(), String> {
@@ -204,7 +204,7 @@ fn run(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<(), String> {
                 let len = bits.bits(16)?;
                 let nlen = bits.bits(16)?;
                 if len != !nlen & 0xFFFF {
-                    return Err(tr!("不壓縮區塊的長度不一致。", "The length of an uncompressed block doesn't match.").into());
+                    return Err(tr!("不壓縮區塊的長度不一致。", "The length of an uncompressed block doesn't match.", "非圧縮ブロックの長さが一致しません。").into());
                 }
                 if out.len() + len as usize > limit {
                     return Err(too_big());
@@ -219,7 +219,7 @@ fn run(data: &[u8], limit: usize, out: &mut Vec<u8>) -> Result<(), String> {
                 let (lit, dist) = dynamic_tables(&mut bits)?;
                 block(&mut bits, out, &lit, &dist, limit)?;
             }
-            _ => return Err(tr!("無效的壓縮區塊類型。", "Invalid compressed block type.").into()),
+            _ => return Err(tr!("無效的壓縮區塊類型。", "Invalid compressed block type.", "無効な圧縮ブロックタイプです。").into()),
         }
         if last == 1 {
             break;
@@ -246,7 +246,7 @@ fn dynamic_tables(bits: &mut Bits) -> Result<(Huffman, Huffman), String> {
     let hdist = bits.bits(5)? as usize + 1;
     let hclen = bits.bits(4)? as usize + 4;
     if hlit > 286 || hdist > 30 {
-        return Err(tr!("動態 Huffman 表過大。", "The dynamic Huffman table is too large.").into());
+        return Err(tr!("動態 Huffman 表過大。", "The dynamic Huffman table is too large.", "動的Huffmanテーブルが大きすぎます。").into());
     }
     let mut code_lengths = [0u8; 19];
     for &i in CODE_ORDER.iter().take(hclen) {
@@ -263,10 +263,10 @@ fn dynamic_tables(bits: &mut Bits) -> Result<(Huffman, Huffman), String> {
                 i += 1;
             }
             16 => {
-                let prev = *lengths.get(i.wrapping_sub(1)).ok_or(tr!("重複碼長缺少前一個值。", "A repeated code length has no previous value."))?;
+                let prev = *lengths.get(i.wrapping_sub(1)).ok_or(tr!("重複碼長缺少前一個值。", "A repeated code length has no previous value.", "繰り返しのコード長に前の値がありません。"))?;
                 let n = 3 + bits.bits(2)? as usize;
                 if i + n > lengths.len() {
-                    return Err(tr!("碼長超出範圍。", "Code length out of range.").into());
+                    return Err(tr!("碼長超出範圍。", "Code length out of range.", "コードの長さが範囲外です。").into());
                 }
                 lengths[i..i + n].fill(prev);
                 i += n;
@@ -274,15 +274,15 @@ fn dynamic_tables(bits: &mut Bits) -> Result<(Huffman, Huffman), String> {
             17 | 18 => {
                 let n = if sym == 17 { 3 + bits.bits(3)? as usize } else { 11 + bits.bits(7)? as usize };
                 if i + n > lengths.len() {
-                    return Err(tr!("碼長超出範圍。", "Code length out of range.").into());
+                    return Err(tr!("碼長超出範圍。", "Code length out of range.", "コードの長さが範囲外です。").into());
                 }
                 i += n; // 已經是 0
             }
-            _ => return Err(tr!("無效的碼長符號。", "Invalid code length symbol.").into()),
+            _ => return Err(tr!("無效的碼長符號。", "Invalid code length symbol.", "無効なコード長シンボルです。").into()),
         }
     }
     if lengths[256] == 0 {
-        return Err(tr!("缺少區塊結尾碼。", "Missing end-of-block code.").into());
+        return Err(tr!("缺少區塊結尾碼。", "Missing end-of-block code.", "ブロック終了コードがありません。").into());
     }
     Ok((Huffman::new(&lengths[..hlit])?, Huffman::new(&lengths[hlit..])?))
 }
@@ -300,16 +300,16 @@ fn block(bits: &mut Bits, out: &mut Vec<u8>, lit: &Huffman, dist: &Huffman, limi
         } else {
             let li = sym - 257;
             if li >= 29 {
-                return Err(tr!("無效的長度碼。", "Invalid length code.").into());
+                return Err(tr!("無效的長度碼。", "Invalid length code.", "無効な長さコードです。").into());
             }
             let len = LEN_BASE[li] as usize + bits.bits(LEN_EXTRA[li] as u32)? as usize;
             let di = dist.decode(bits)? as usize;
             if di >= 30 {
-                return Err(tr!("無效的距離碼。", "Invalid distance code.").into());
+                return Err(tr!("無效的距離碼。", "Invalid distance code.", "無効な距離コードです。").into());
             }
             let d = DIST_BASE[di] as usize + bits.bits(DIST_EXTRA[di] as u32)? as usize;
             if d > out.len() {
-                return Err(tr!("距離超出已解壓的資料。", "The distance goes past the decompressed data.").into());
+                return Err(tr!("距離超出已解壓的資料。", "The distance goes past the decompressed data.", "距離が展開済みデータの範囲を超えています。").into());
             }
             if out.len() + len > limit {
                 return Err(too_big());

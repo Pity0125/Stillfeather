@@ -19,7 +19,7 @@ const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
 const GIVE_UP: Duration = Duration::from_secs(30);
 
 fn unreadable() -> String {
-    tr!("讀不到檔案總管的「快速存取」。", "Couldn't read File Explorer's Quick Access.").to_string()
+    tr!("讀不到檔案總管的「快速存取」。", "Couldn't read File Explorer's Quick Access.", "エクスプローラーのクイックアクセスを読み取れませんでした。").to_string()
 }
 
 /// 釘選的資料夾，依檔案總管的順序

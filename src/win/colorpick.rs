@@ -184,7 +184,7 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
         heading: theme::ui_font(13, percent, true, t.dpi),
     };
     let (cw, ch) = (px(BASE_W, percent), px(BASE_H, percent));
-    let dlg = modal::create(owner, CLASS, tr!("選色", "Pick a color"), cw, ch, &work);
+    let dlg = modal::create(owner, CLASS, tr!("選色", "Pick a color", "色を選択"), cw, ch, &work);
     if dlg == 0 {
         return None;
     }
@@ -223,9 +223,9 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
     let right = cw - k(MARGIN);
     let top = k(64);
     // 色盤與色相條
-    st.sv = area(dlg, ID_SV, RECT::new(x0, top, k(SV_W), k(AREA_H)), tr!("色盤：橫的是飽和度、直的是明度", "Color area: saturation across, brightness down"));
+    st.sv = area(dlg, ID_SV, RECT::new(x0, top, k(SV_W), k(AREA_H)), tr!("色盤：橫的是飽和度、直的是明度", "Color area: saturation across, brightness down", "カラーエリア：横軸は彩度、縦軸は明度です"));
     let hue_x = x0 + k(SV_W) + k(14);
-    st.hue = area(dlg, ID_HUE, RECT::new(hue_x, top, k(HUE_W), k(AREA_H)), tr!("色相", "Hue"));
+    st.hue = area(dlg, ID_HUE, RECT::new(hue_x, top, k(HUE_W), k(AREA_H)), tr!("色相", "Hue", "色相"));
     // 右邊：新舊顏色、對比、色碼與數值
     let rx = hue_x + k(HUE_W) + k(22);
     let rw = right - rx;
@@ -235,7 +235,7 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
     let mut y = st.contrast_rect.bottom + k(8);
     let row = k(32);
     let label_w = k(44);
-    label(dlg, tr!("色碼", "Hex"), RECT::new(rx, y, label_w, row), st.fonts.normal, 0);
+    label(dlg, tr!("色碼", "Hex", "16進数カラー"), RECT::new(rx, y, label_w, row), st.fonts.normal, 0);
     st.hex = edit(dlg, ID_HEX, RECT::new(rx + label_w, y, rw - label_w, row), &mut st, 0);
     y += row + k(10);
     // R G B、H S V：三格一列
@@ -272,12 +272,12 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
     let bar_top = ch - k(64);
     let by = bar_top + (k(64) - k(36)) / 2;
     // 先建立「確定」：Tab 的順序是確定、取消
-    let ok = button(dlg, IDOK as u16, tr!("確定", "OK"), RECT::new(right - k(96) * 2 - k(10), by, k(96), k(36)), &st.fonts);
+    let ok = button(dlg, IDOK as u16, tr!("確定", "OK", "OK"), RECT::new(right - k(96) * 2 - k(10), by, k(96), k(36)), &st.fonts);
     controls::set_primary(ok);
-    button(dlg, IDCANCEL as u16, tr!("取消", "Cancel"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
+    button(dlg, IDCANCEL as u16, tr!("取消", "Cancel", "キャンセル"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
     label(
         dlg,
-        tr!("方向鍵微調一格，按住 Shift 一次 10 格", "Arrow keys move one step; hold Shift for 10"),
+        tr!("方向鍵微調一格，按住 Shift 一次 10 格", "Arrow keys move one step; hold Shift for 10", "方向キーで1ステップ移動し、Shiftキーを押しながらで10ステップ移動します"),
         RECT::new(x0, by, right - k(96) * 2 - k(10) - k(12) - x0, k(36)),
         st.fonts.small,
         ID_NOTE,
@@ -288,7 +288,7 @@ pub fn pick(owner: HWND, initial: COLORREF, heading: &str, presets: &[Rgb]) -> O
     unsafe {
         SetWindowLongPtrW(dlg, GWLP_USERDATA, raw as isize);
         super::access::set_role(dlg, super::access::ROLE_DIALOG);
-        super::access::set_name(dlg, &format!("{} · {}", tr!("選色", "Pick a color"), heading));
+        super::access::set_name(dlg, &format!("{} · {}", tr!("選色", "Pick a color", "色を選択"), heading));
         let owner_enabled = IsWindowEnabled(owner) != 0;
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
@@ -689,21 +689,21 @@ unsafe fn paint(hwnd: HWND, st: &State) {
         theme::fill(dc, &back, to_colorref(st.original));
         let pad = st.k(10);
         let new_text = from_tuple(themes::text_on(c));
-        theme::draw_text(dc, tr!("新的", "New"), &RECT { left: st.new_rect.left + pad, right: st.new_rect.right - pad, ..st.new_rect }, st.fonts.small, new_text, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("新的", "New", "新規"), &RECT { left: st.new_rect.left + pad, right: st.new_rect.right - pad, ..st.new_rect }, st.fonts.small, new_text, DT_LEFT | DT_TOP | DT_SINGLELINE);
         theme::draw_text(dc, &cp::to_hex(c), &RECT { left: st.new_rect.left + pad, right: st.new_rect.right - pad, top: st.new_rect.top, bottom: st.new_rect.bottom - st.k(6) }, st.fonts.bold, new_text, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE);
         let old_text = from_tuple(themes::text_on(st.original));
-        theme::draw_text(dc, tr!("原本的（點一下改回來）", "Original (click to restore)"), &RECT { left: st.old_rect.left + pad, right: st.old_rect.right - pad, ..st.old_rect }, st.fonts.small, old_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        theme::draw_text(dc, tr!("原本的（點一下改回來）", "Original (click to restore)", "元の名前（クリックして戻す）"), &RECT { left: st.old_rect.left + pad, right: st.old_rect.right - pad, ..st.old_rect }, st.fonts.small, old_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         // 這個顏色上的文字用深色還是淺色、對比多少（WCAG；4.5 以上一般文字好讀）
         let on = themes::text_on(c);
         let ratio = themes::contrast(on, c);
-        let which = if on == themes::DARK_TEXT { tr!("深色", "dark") } else { tr!("淺色", "light") };
-        let note = trf!("這個顏色上的文字用{}，對比 {:.1}:1{}", "Text on this color: {}, contrast {:.1}:1{}", which, ratio, if ratio < 4.5 { tr!("（偏低）", " (low)") } else { "" });
+        let which = if on == themes::DARK_TEXT { tr!("深色", "dark", "ダーク") } else { tr!("淺色", "light", "ライト") };
+        let note = trf!("這個顏色上的文字用{}，對比 {:.1}:1{}", "Text on this color: {}, contrast {:.1}:1{}", "この色の上のテキスト: {}、コントラスト {:.1}:1{}", which, ratio, if ratio < 4.5 { tr!("（偏低）", " (low)", "（少ない）") } else { "" });
         theme::draw_text(dc, &note, &st.contrast_rect, st.fonts.small, p.muted, DT_LEFT | DT_TOP | DT_WORDBREAK);
         // 主題的顏色、最近用過的顏色
-        theme::draw_text(dc, tr!("主題調好的顏色", "Theme colors"), &st.preset_title, st.fonts.small, p.muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("主題調好的顏色", "Theme colors", "テーマの色"), &st.preset_title, st.fonts.small, p.muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         theme::draw_text(
             dc,
-            if st.recents.is_empty() { tr!("最近用過的顏色（選過之後會出現在這裡）", "Recent colors (they appear here after you pick one)") } else { tr!("最近用過的顏色", "Recent colors") },
+            if st.recents.is_empty() { tr!("最近用過的顏色（選過之後會出現在這裡）", "Recent colors (they appear here after you pick one)", "最近使った色（色を選択するとここに表示されます）") } else { tr!("最近用過的顏色", "Recent colors", "最近使った色") },
             &st.recent_title,
             st.fonts.small,
             p.muted,

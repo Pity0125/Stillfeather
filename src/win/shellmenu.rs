@@ -286,7 +286,7 @@ impl ShellMenu {
 
 /// 執行 Windows 的項目失敗時的說明
 pub fn invoke_error(hr: u32) -> String {
-    trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", hr)
+    trf!("Windows 回報錯誤 0x{:08X}。", "Windows reported error 0x{:08X}.", "Windowsがエラー0x{:08X} を報告しました。", hr)
 }
 
 /// 同一個資料夾中的項目的 Shell 物件（右鍵選單、拖曳資料、拖放目標…）。
@@ -512,7 +512,7 @@ pub fn popup(owner: HWND, parts: &[Part], shell: Option<Source>, item_menu: bool
 #[allow(clippy::too_many_arguments)]
 pub fn popup_compact(owner: HWND, mut compact: Vec<Part>, full: &[Part], choices: (Vec<String>, Vec<String>), shell: Option<Source>, item_menu: bool, hide: &[&str], default: Option<u16>, pt: POINT) -> Option<Pick> {
     let (menu, names) = request(owner, full, shell, item_menu, hide);
-    compact.push(Part::Ours(vec![Cmd::new(super::app::id::MORE_OPTIONS, tr!("顯示其他選項", "Show more options"), super::theme::glyph::OPEN_NEW_TAB)]));
+    compact.push(Part::Ours(vec![Cmd::new(super::app::id::MORE_OPTIONS, tr!("顯示其他選項", "Show more options", "その他のオプションを表示"), super::theme::glyph::OPEN_NEW_TAB)]));
     let keep: Keep = {
         let (names, (show, hidden)) = (names.clone(), choices);
         Rc::new(move |item: &Item| {
@@ -642,7 +642,7 @@ fn tidy(entries: &mut Vec<Entry>) {
 
 /// Windows 的項目還沒好：收在一個子選單，打開時還沒好就顯示「載入中…」
 fn later_entry(menu: Rc<shellworker::Menu>, keep: Option<Keep>) -> Entry {
-    let mut e = Entry::new(0, tr!("其他程式的項目", "From other apps"));
+    let mut e = Entry::new(0, tr!("其他程式的項目", "From other apps", "他のアプリから"));
     e.glyph = Some(super::theme::glyph::MORE);
     e.submenu = Some(Box::new(move || match menu.items(0) {
         Some(items) => or_empty(to_entries(filtered(items, &keep), &worker_expander(menu.clone()))),
@@ -656,7 +656,7 @@ fn later_entry(menu: Rc<shellworker::Menu>, keep: Option<Keep>) -> Entry {
 
 /// 「載入中…」：`poll` 有結果時 popup.rs 用它換掉整層
 fn loading(poll: impl Fn() -> Option<Vec<Entry>> + 'static) -> Entry {
-    Entry { enabled: false, wait: Some(Box::new(poll)), ..Entry::new(0, tr!("載入中…", "Loading…")) }
+    Entry { enabled: false, wait: Some(Box::new(poll)), ..Entry::new(0, tr!("載入中…", "Loading…", "読み込んでいます…")) }
 }
 
 fn or_empty(entries: Vec<Entry>) -> Vec<Entry> {

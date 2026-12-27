@@ -148,7 +148,7 @@ fn install_panic_hook() {
         let first: String = text.lines().take(6).collect::<Vec<_>>().join("\n");
         message_box(
             0,
-            &trf!("Stillfeather 發生未預期的錯誤，即將關閉。\n\n{first}\n\n詳細內容已寫入 %LOCALAPPDATA%\\Stillfeather\\rust-crash.log", "Stillfeather ran into an unexpected error and will close.\n\n{first}\n\nDetails were written to %LOCALAPPDATA%\\Stillfeather\\rust-crash.log"),
+            &trf!("Stillfeather 發生未預期的錯誤，即將關閉。\n\n{first}\n\n詳細內容已寫入 %LOCALAPPDATA%\\Stillfeather\\rust-crash.log", "Stillfeather ran into an unexpected error and will close.\n\n{first}\n\nDetails were written to %LOCALAPPDATA%\\Stillfeather\\rust-crash.log", "Stillfeatherで予期しないエラーが発生したため、終了します。\n\n{first}\n\n詳細は %LOCALAPPDATA%\\Stillfeather\\rust-crash.logに書き込まれました"),
             MB_OK | MB_ICONERROR,
         );
     }));
@@ -212,7 +212,7 @@ pub fn entry() -> i32 {
     rescue::migrate_data_dir();
     activate_visual_styles();
     if let Err(e) = unsafe { load_comctl() } {
-        message_box(0, &trf!("無法初始化 Windows 通用控制項：{e}", "Couldn't initialize the Windows common controls: {e}"), MB_OK | MB_ICONERROR);
+        message_box(0, &trf!("無法初始化 Windows 通用控制項：{e}", "Couldn't initialize the Windows common controls: {e}", "Windowsのコモンコントロールを初期化できませんでした：{e}"), MB_OK | MB_ICONERROR);
         return 1;
     }
     let icc = INITCOMMONCONTROLSEX {

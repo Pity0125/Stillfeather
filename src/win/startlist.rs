@@ -50,9 +50,9 @@ impl Row {
     fn new(path: &str) -> Row {
         let windows = app::theme().windows_icons;
         let (name, detail, icon, place) = if path == paths::DRIVES_PAGE {
-            (paths::drives_page_title().to_string(), tr!("列出所有磁碟和剩餘空間", "All drives and their free space").to_string(), glyph::THIS_PC, Some(Place::ThisPc))
+            (paths::drives_page_title().to_string(), tr!("列出所有磁碟和剩餘空間", "All drives and their free space", "すべてのドライブと空き容量").to_string(), glyph::THIS_PC, Some(Place::ThisPc))
         } else if path == paths::NETWORK_PAGE {
-            (paths::network_page_title().to_string(), tr!("網路上的電腦和裝置", "Computers and devices on your network").to_string(), glyph::NETWORK, Some(Place::Network))
+            (paths::network_page_title().to_string(), tr!("網路上的電腦和裝置", "Computers and devices on your network", "ネットワーク上のコンピューターとデバイス").to_string(), glyph::NETWORK, Some(Place::Network))
         } else {
             let name = app::app_opt().map_or_else(|| paths::tab_title(path), |a| a.location_title(path));
             let (icon, place) = if paths::is_device_path(path) {
@@ -148,7 +148,7 @@ pub fn create(parent: HWND, id: u16, rect: RECT, fonts: Fonts, percent: u32) -> 
     register(unsafe { GetModuleHandleW(std::ptr::null()) });
     let d = Box::new(Data { id, rows: Vec::new(), fonts, percent, scroll: 0, hot: None, pressed: None, focus: 0, tracking: false, thin: Thin::new().keep_visible() });
     let class = wide(CLASS);
-    let name = wide(tr!("指定的資料夾", "Startup folders"));
+    let name = wide(tr!("指定的資料夾", "Startup folders", "起動時に開くフォルダー"));
     unsafe {
         let hwnd = CreateWindowExW(
             0,
@@ -253,7 +253,7 @@ unsafe fn change(hwnd: HWND, row: usize) {
     let Some(current) = data(hwnd).and_then(|d| d.rows.get(row).map(|r| r.path.clone())) else { return };
     let start = if current.starts_with("::") { fs::profile_dir() } else { current.clone() };
     let owner = GetAncestor(hwnd, GA_ROOT);
-    let chosen = super::picker::choose_folder(owner, tr!("更換起始資料夾", "Change startup folder"), tr!("使用這個資料夾", "Use this folder"), &start);
+    let chosen = super::picker::choose_folder(owner, tr!("更換起始資料夾", "Change startup folder", "起動時のフォルダーを変更"), tr!("使用這個資料夾", "Use this folder", "このフォルダーを使う"), &start);
     let Some(path) = chosen else { return };
     let Some(d) = data(hwnd) else { return };
     let Some(slot) = d.rows.get_mut(row).filter(|r| r.path == current) else { return };
@@ -287,11 +287,11 @@ unsafe fn open_menu(hwnd: HWND, row: usize, at: Option<POINT>) {
     let more = d.more_rect(&d.row_rect(&client_rect(hwnd), row));
     let item = |id: u16, text: &'static str, enabled: bool| menu::Item::Command { id, text, glyph: None, mark: menu::Mark::None, on: false, enabled };
     let items = [
-        item(CMD_UP, tr!("上移", "Move up"), row > 0),
-        item(CMD_DOWN, tr!("下移", "Move down"), row + 1 < count),
-        item(CMD_CHANGE, tr!("更換資料夾…", "Change folder…"), true),
+        item(CMD_UP, tr!("上移", "Move up", "上へ移動"), row > 0),
+        item(CMD_DOWN, tr!("下移", "Move down", "下へ移動"), row + 1 < count),
+        item(CMD_CHANGE, tr!("更換資料夾…", "Change folder…", "フォルダーを変更…"), true),
         menu::Item::Separator,
-        item(CMD_REMOVE, tr!("移除", "Remove"), true),
+        item(CMD_REMOVE, tr!("移除", "Remove", "取り除く"), true),
     ];
     let owner = GetAncestor(hwnd, GA_ROOT);
     let chosen = match at {
@@ -568,7 +568,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
         let focused = GetFocus() == hwnd;
         let warn = if p.dark { rgb(236, 176, 92) } else { rgb(176, 112, 20) };
         if d.rows.is_empty() {
-            let text = tr!("還沒有指定資料夾。開啟時會顯示起始資料夾。", "No folders yet. The start folder is shown until you add one.");
+            let text = tr!("還沒有指定資料夾。開啟時會顯示起始資料夾。", "No folders yet. The start folder is shown until you add one.", "フォルダーがまだありません。追加するまでは起動時のフォルダーが表示されます。");
             let r = RECT { left: rect.left + d.k(16), right: rect.right - d.k(16), ..rect };
             theme::draw_text(dc, text, &r, d.fonts.small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
@@ -601,7 +601,7 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
             theme::draw_text(dc, &row.name, &name, d.fonts.normal, ink, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
             let detail = RECT { left: x, top: top + lh_n, right, bottom: top + lh_n + lh_s };
             if row.missing {
-                let text = trf!("找不到：{}", "Not found: {}", row.detail);
+                let text = trf!("找不到：{}", "Not found: {}", "見つかりません：{}", row.detail);
                 theme::draw_text(dc, &text, &detail, d.fonts.small, warn, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
             } else {
                 theme::draw_text(dc, &row.detail, &detail, d.fonts.small, p.muted, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);

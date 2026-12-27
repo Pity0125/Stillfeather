@@ -123,7 +123,7 @@ pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, logo: Opt
 
 /// 讀匯出檔。整份都看得懂才回傳（任何一部分壞掉就什麼都不改）
 pub fn import(text: &str, roots: &[(&str, String)]) -> Result<Package, String> {
-    let not_ours = || tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.").to_string();
+    let not_ours = || tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.", "これはStillfeatherからエクスポートされた設定ファイルではありません。").to_string();
     if text.len() as u64 > MAX_FILE_BYTES {
         return Err(not_ours());
     }
@@ -132,7 +132,7 @@ pub fn import(text: &str, roots: &[(&str, String)]) -> Result<Package, String> {
         return Err(not_ours());
     }
     if !matches!(root.get("Version"), Some(Value::Num(v)) if *v <= VERSION as f64) {
-        return Err(tr!("這個設定檔是較新版本的 Stillfeather 匯出的，請先更新。", "This settings file comes from a newer version of Stillfeather. Update Stillfeather first.").to_string());
+        return Err(tr!("這個設定檔是較新版本的 Stillfeather 匯出的，請先更新。", "This settings file comes from a newer version of Stillfeather. Update Stillfeather first.", "この設定ファイルは新しいバージョンのStillfeatherで作成されています。先にStillfeatherを更新してください。").to_string());
     }
     rewrite(&mut root, &|v| to_local(v, roots));
     let part = |name: &str| root.get(name).filter(|v| matches!(v, Value::Obj(_))).map(json::write);

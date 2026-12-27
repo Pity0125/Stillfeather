@@ -30,18 +30,18 @@ impl ScopeChoice {
     /// 選單上的文字
     fn menu_label(self) -> &'static str {
         match self {
-            ScopeChoice::Here => tr!("只搜這個資料夾", "This folder only"),
-            ScopeChoice::Subfolders => tr!("含子資料夾", "Include subfolders"),
-            ScopeChoice::Computer => tr!("整台電腦", "Whole PC"),
+            ScopeChoice::Here => tr!("只搜這個資料夾", "This folder only", "このフォルダーのみ"),
+            ScopeChoice::Subfolders => tr!("含子資料夾", "Include subfolders", "サブフォルダーを含める"),
+            ScopeChoice::Computer => tr!("整台電腦", "Whole PC", "PC全体"),
         }
     }
 
     /// 按鈕上的文字（目前的範圍）
     fn short_label(self) -> &'static str {
         match self {
-            ScopeChoice::Here => tr!("這個資料夾", "This folder"),
-            ScopeChoice::Subfolders => tr!("含子資料夾", "Subfolders"),
-            ScopeChoice::Computer => tr!("整台電腦", "Whole PC"),
+            ScopeChoice::Here => tr!("這個資料夾", "This folder", "このフォルダー"),
+            ScopeChoice::Subfolders => tr!("含子資料夾", "Subfolders", "サブフォルダー"),
+            ScopeChoice::Computer => tr!("整台電腦", "Whole PC", "PC全体"),
         }
     }
 
@@ -77,11 +77,11 @@ impl App {
         let name = self.active_tab().map(|t| self.location_title(&t.path)).unwrap_or_default();
         let cue = match scope {
             // 資源回收筒：打字就是篩選
-            _ if self.active_in_recycle() => tr!("篩選資源回收筒…", "Filter the Recycle Bin…").to_string(),
-            Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…").to_string(),
-            Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…"),
-            Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…"),
-            None => tr!("搜尋檔名…", "Search file names…").to_string(),
+            _ if self.active_in_recycle() => tr!("篩選資源回收筒…", "Filter the Recycle Bin…", "ごみ箱をフィルター…").to_string(),
+            Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…", "PC全体を検索…").to_string(),
+            Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…", "「{name}」とそのサブフォルダーを検索…"),
+            Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…", "「{name}」内のみを検索…"),
+            None => tr!("搜尋檔名…", "Search file names…", "ファイル名を検索…").to_string(),
         };
         if cue != self.search_cue {
             let w = wide(&cue);
@@ -211,13 +211,13 @@ impl App {
             .collect();
         let mut items = Vec::new();
         if list.is_empty() {
-            items.push(menu::Item::Command { id: RECENT_NONE, text: tr!("還沒有最近搜尋", "No recent searches yet"), glyph: None, mark: menu::Mark::None, on: false, enabled: false });
+            items.push(menu::Item::Command { id: RECENT_NONE, text: tr!("還沒有最近搜尋", "No recent searches yet", "最近の検索はまだありません"), glyph: None, mark: menu::Mark::None, on: false, enabled: false });
         } else {
             for (i, t) in texts.iter().enumerate() {
                 items.push(menu::Item::Command { id: RECENT_FIRST + i as u16, text: t, glyph: Some(glyph::SEARCH), mark: menu::Mark::None, on: false, enabled: true });
             }
             items.push(menu::Item::Separator);
-            items.push(menu::Item::Command { id: RECENT_CLEAR, text: tr!("清除最近搜尋", "Clear recent searches"), glyph: Some(glyph::DELETE), mark: menu::Mark::None, on: false, enabled: true });
+            items.push(menu::Item::Command { id: RECENT_CLEAR, text: tr!("清除最近搜尋", "Clear recent searches", "最近の検索をクリア"), glyph: Some(glyph::DELETE), mark: menu::Mark::None, on: false, enabled: true });
         }
         let mut anchor = self.layout.search;
         unsafe {
@@ -240,7 +240,7 @@ impl App {
                 match write_settings(&settings) {
                     Ok(()) => {
                         self.settings = settings;
-                        self.set_footer(tr!("已清除最近搜尋", "Cleared recent searches").into());
+                        self.set_footer(tr!("已清除最近搜尋", "Cleared recent searches", "最近の検索をクリアしました").into());
                     }
                     Err(e) => self.show_error(&e),
                 }
@@ -346,7 +346,7 @@ impl App {
             return;
         }
         if !global && paths::is_device_path(&tab.path) {
-            tab.status = tr!("手機裡的資料夾不支援搜尋；可以在「範圍」改成整台電腦", "Folders on a device can't be searched; choose “Whole PC” as the scope").into();
+            tab.status = tr!("手機裡的資料夾不支援搜尋；可以在「範圍」改成整台電腦", "Folders on a device can't be searched; choose “Whole PC” as the scope", "デバイス上のフォルダーは検索できません。範囲で「PC全体」を選択してください").into();
             self.update_chrome();
             return;
         }
@@ -368,7 +368,7 @@ impl App {
                 self.exit_search(id);
                 return;
             }
-            tab.status = tr!("請輸入要搜尋的檔案名稱，或先選篩選條件", "Enter a file name to search for, or pick a filter first").into();
+            tab.status = tr!("請輸入要搜尋的檔案名稱，或先選篩選條件", "Enter a file name to search for, or pick a filter first", "検索するファイル名を入力するか、先にフィルターを選択してください").into();
             unsafe {
                 SetFocus(self.query);
             }
@@ -412,12 +412,12 @@ impl App {
         let category = baked.category;
         let scope = if global { fs::SearchScope::Computer } else { fs::SearchScope::Folder(tab.path.clone()) };
         tab.status = if global {
-            trf!("搜尋整台電腦（{}）· 只比對檔名，不讀取檔案內容", "Searching the whole PC ({}) · file names only, file contents aren't read", fs::computer_roots().iter().map(|r| r.trim_end_matches('\\')).collect::<Vec<_>>().join(tr!("、", ", ")))
+            trf!("搜尋整台電腦（{}）· 只比對檔名，不讀取檔案內容", "Searching the whole PC ({}) · file names only, file contents aren't read", "PC全体を検索中（{}）· ファイル名のみで、ファイルの内容は読み取りません", fs::computer_roots().iter().map(|r| r.trim_end_matches('\\')).collect::<Vec<_>>().join(tr!("、", ", ", "、")))
         } else if filter.taken.is_some() {
             // taken:：要讀每張相片、每部影片的拍攝日期，比只比對檔名慢
-            tr!("搜尋中 · 讀取相片與影片的拍攝日期", "Searching · reading when photos and videos were taken").into()
+            tr!("搜尋中 · 讀取相片與影片的拍攝日期", "Searching · reading when photos and videos were taken", "検索中 · 写真と動画の撮影日時を読み取っています").into()
         } else {
-            tr!("搜尋中 · 只比對檔名，不讀取檔案內容", "Searching · file names only, file contents aren't read").into()
+            tr!("搜尋中 · 只比對檔名，不讀取檔案內容", "Searching · file names only, file contents aren't read", "検索中 · ファイル名のみで、ファイルの内容は読み取りません").into()
         };
         std::thread::spawn(move || {
             let result = fs::search(&scope, &filter, category, recursive, show_hidden, &cancel, |entries, scanned, skipped| {
@@ -469,7 +469,7 @@ impl App {
         tab.refilter();
         tab.resummarize();
         tab.view = ViewState::default();
-        tab.status = tr!("正在讀取最近使用的檔案…", "Reading recent files…").into();
+        tab.status = tr!("正在讀取最近使用的檔案…", "Reading recent files…", "最近使用したファイルを読み取っています…").into();
         std::thread::spawn(move || {
             unsafe {
                 CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -509,9 +509,9 @@ impl App {
         tab.refilter();
         tab.resummarize();
         tab.status = if n == 0 {
-            tr!("Windows 的最近清單裡沒有還在的檔案", "There are no existing files in Windows' recent list").into()
+            tr!("Windows 的最近清單裡沒有還在的檔案", "There are no existing files in Windows' recent list", "Windowsの最近使った項目の一覧に、存在するファイルがありません").into()
         } else {
-            trn!(n; "{} 個檔案 · Windows 的最近清單（所有程式開過的檔案）", "{} file · Windows' recent list (files opened in any program)", "{} files · Windows' recent list (files opened in any program)", group_digits(n as u64))
+            trn!(n; "{} 個檔案 · Windows 的最近清單（所有程式開過的檔案）", "{} file · Windows' recent list (files opened in any program)", "{} files · Windows' recent list (files opened in any program)", "{} ファイル · Windowsの最近使った項目の一覧（すべてのプログラムで開いたファイル）", group_digits(n as u64))
         };
         if let Some(side) = self.ws.side_of(id) {
             if self.bound[side.index()] == Some(id) {
@@ -551,7 +551,7 @@ impl App {
         tab.refilter();
         tab.status = trn!(
             tab.entries.len();
-            "搜尋中 · {} 個結果 · 已檢查 {} 項 · 略過 {} 項", "Searching · {} result · {} checked · {} skipped", "Searching · {} results · {} checked · {} skipped",
+            "搜尋中 · {} 個結果 · 已檢查 {} 項 · 略過 {} 項", "Searching · {} result · {} checked · {} skipped", "Searching · {} results · {} checked · {} skipped", "検索中 · {} 件の結果 · {} 件を確認済み · {} 件をスキップ",
             group_digits(tab.entries.len() as u64),
             group_digits(scanned as u64),
             group_digits(skipped as u64)
@@ -580,20 +580,20 @@ impl App {
         tab.status = match result {
             Ok(s) => trn!(
                 s.matched;
-                "{} · {} 個結果 · 已檢查 {} 項 · 略過 {} 項", "{} · {} result · {} checked · {} skipped", "{} · {} results · {} checked · {} skipped",
+                "{} · {} 個結果 · 已檢查 {} 項 · 略過 {} 項", "{} · {} result · {} checked · {} skipped", "{} · {} results · {} checked · {} skipped", "{} · 結果 {} 件 · 確認済み {} 件 · スキップ {} 件",
                 if s.truncated {
-                    tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)")
+                    tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)", "結果の上限に達しました（検索は完了していません）")
                 } else if s.skipped > 0 {
-                    tr!("部分完成", "Partly done")
+                    tr!("部分完成", "Partly done", "一部完了")
                 } else {
-                    tr!("搜尋完成", "Search complete")
+                    tr!("搜尋完成", "Search complete", "検索が完了しました")
                 },
                 group_digits(s.matched as u64),
                 group_digits(s.scanned as u64),
                 group_digits(s.skipped as u64)
             ),
-            Err(FsError::Cancelled) => trf!("已取消 · 保留 {} 個結果（未完整搜尋）", "Cancelled · kept {} results (search incomplete)", group_digits(tab.entries.len() as u64)),
-            Err(FsError::Message(e)) => trf!("無法完成：{e}", "Couldn't complete: {e}"),
+            Err(FsError::Cancelled) => trf!("已取消 · 保留 {} 個結果（未完整搜尋）", "Cancelled · kept {} results (search incomplete)", "キャンセル済み · {}件の結果を保持（検索は未完了）", group_digits(tab.entries.len() as u64)),
+            Err(FsError::Message(e)) => trf!("無法完成：{e}", "Couldn't complete: {e}", "完了できませんでした：{e}"),
         };
         if let Some(side) = self.ws.side_of(id) {
             if self.bound[side.index()] == Some(id) {
@@ -621,9 +621,9 @@ impl App {
                 return;
             }
             let notice = if tab.truncated {
-                tr!("結果太多，已用篩選條件重新搜尋", "Too many results; searched again with the filters")
+                tr!("結果太多，已用篩選條件重新搜尋", "Too many results; searched again with the filters", "結果が多すぎるため、フィルターを適用して再検索しました")
             } else {
-                tr!("已用新的篩選條件重新搜尋", "Searched again with the new filters")
+                tr!("已用新的篩選條件重新搜尋", "Searched again with the new filters", "新しいフィルターで再検索しました")
             };
             let (text, global) = (tab.query.clone(), tab.search_global);
             self.run_search(id, text, global, true, Some(notice.into()));
@@ -693,12 +693,12 @@ impl App {
                 let current = self.tabs.get(&id).and_then(|t| t.date.map(|d| d.0));
                 let labels: Vec<String> = DATE_PRESETS.iter().map(|d| d.label()).collect();
                 let custom = current.is_some_and(|c| !DATE_PRESETS.contains(&c));
-                let mut items = vec![menu::Item::radio(id::DATE_ANY, tr!("不限", "Any time"), current.is_none())];
+                let mut items = vec![menu::Item::radio(id::DATE_ANY, tr!("不限", "Any time", "期間指定なし"), current.is_none())];
                 for (i, (d, label)) in DATE_PRESETS.iter().zip(&labels).enumerate() {
                     items.push(menu::Item::radio(id::DATE_FIRST + i as u16, label, current == Some(*d)));
                 }
                 items.push(menu::Item::Separator);
-                items.push(menu::Item::radio(id::DATE_CUSTOM, tr!("自訂範圍…", "Custom range…"), custom));
+                items.push(menu::Item::radio(id::DATE_CUSTOM, tr!("自訂範圍…", "Custom range…", "カスタム範囲…"), custom));
                 chips::set_menu_open(self.chips, Some(which));
                 let cmd = menu::drop_down_at(self.hwnd, anchor, &items);
                 chips::set_menu_open(self.chips, None);
@@ -718,18 +718,18 @@ impl App {
                 let labels: Vec<String> = SIZE_PRESETS
                     .iter()
                     .map(|r| match (r.min, r.max) {
-                        (0, max) => trf!("小於 {}", "Smaller than {}", format_bytes(max)),
-                        (min, u64::MAX) => trf!("大於 {}", "Larger than {}", format_bytes(min)),
+                        (0, max) => trf!("小於 {}", "Smaller than {}", "{} より小さい", format_bytes(max)),
+                        (min, u64::MAX) => trf!("大於 {}", "Larger than {}", "{} より大きい", format_bytes(min)),
                         _ => r.label(),
                     })
                     .collect();
                 let custom = current.is_some_and(|c| !SIZE_PRESETS.contains(&c));
-                let mut items = vec![menu::Item::radio(id::SIZE_ANY, tr!("不限", "Any size"), current.is_none())];
+                let mut items = vec![menu::Item::radio(id::SIZE_ANY, tr!("不限", "Any size", "サイズ指定なし"), current.is_none())];
                 for (i, (r, label)) in SIZE_PRESETS.iter().zip(&labels).enumerate() {
                     items.push(menu::Item::radio(id::SIZE_FIRST + i as u16, label, current == Some(*r)));
                 }
                 items.push(menu::Item::Separator);
-                items.push(menu::Item::radio(id::SIZE_CUSTOM, tr!("自訂…", "Custom…"), custom));
+                items.push(menu::Item::radio(id::SIZE_CUSTOM, tr!("自訂…", "Custom…", "カスタム…"), custom));
                 chips::set_menu_open(self.chips, Some(which));
                 let cmd = menu::drop_down_at(self.hwnd, anchor, &items);
                 chips::set_menu_open(self.chips, None);
@@ -759,14 +759,14 @@ impl App {
             }
             None => (Some(today.add_days(-6)), Some(today)),
         };
-        let (button, values) = dialog::Spec::new(Icon::Info, tr!("自訂日期範圍", "Custom date range"))
-            .body(tr!("只顯示這段期間修改過的項目（頭尾兩天都包含在內）。", "Show only items modified in this period (both days included)."))
+        let (button, values) = dialog::Spec::new(Icon::Info, tr!("自訂日期範圍", "Custom date range", "カスタムの日付範囲"))
+            .body(tr!("只顯示這段期間修改過的項目（頭尾兩天都包含在內）。", "Show only items modified in this period (both days included).", "この期間に更新された項目のみ表示します（開始日と終了日の両方を含みます）。"))
             .fields(vec![
-                dialog::Field::Date { label: tr!("從", "From").into(), value: from, optional: true },
-                dialog::Field::Date { label: tr!("到", "To").into(), value: to, optional: true },
+                dialog::Field::Date { label: tr!("從", "From", "差出人").into(), value: from, optional: true },
+                dialog::Field::Date { label: tr!("到", "To", "宛先").into(), value: to, optional: true },
             ])
-            .footnote(tr!("取消勾選表示不限。也可以在搜尋框輸入 dm:2026-11-01..2026-11-20。", "Clear a check box for no limit. You can also type dm:2026-11-01..2026-11-20 in the search box."))
-            .buttons(vec![dialog::Button::primary(1, tr!("套用", "Apply")), dialog::Button::normal(0, tr!("取消", "Cancel"))], 0)
+            .footnote(tr!("取消勾選表示不限。也可以在搜尋框輸入 dm:2026-11-01..2026-11-20。", "Clear a check box for no limit. You can also type dm:2026-11-01..2026-11-20 in the search box.", "チェックボックスをオフにすると制限なしになります。検索ボックスにdm:2026-11-01..2026-11-20と入力することもできます。"))
+            .buttons(vec![dialog::Button::primary(1, tr!("套用", "Apply", "適用")), dialog::Button::normal(0, tr!("取消", "Cancel", "キャンセル"))], 0)
             .show_form(self.hwnd);
         if button != 1 {
             return None;
@@ -790,14 +790,14 @@ impl App {
         let mut min_text = current.filter(|r| r.min > 0).map(|r| format_bytes(r.min)).unwrap_or_default();
         let mut max_text = current.filter(|r| r.max != u64::MAX).map(|r| format_bytes(shown_max(r.max))).unwrap_or_default();
         loop {
-            let (button, values) = dialog::Spec::new(Icon::Info, tr!("自訂大小", "Custom size"))
-                .body(tr!("只顯示大小在這個範圍內的檔案（資料夾沒有大小，不會顯示）。", "Show only files in this size range (folders have no size and are hidden)."))
+            let (button, values) = dialog::Spec::new(Icon::Info, tr!("自訂大小", "Custom size", "カスタムサイズ"))
+                .body(tr!("只顯示大小在這個範圍內的檔案（資料夾沒有大小，不會顯示）。", "Show only files in this size range (folders have no size and are hidden).", "このサイズ範囲内のファイルのみ表示します（フォルダーにはサイズがないため表示されません）。"))
                 .fields(vec![
-                    dialog::Field::Text { label: tr!("最小", "At least").into(), value: min_text.clone(), cue: tr!("例如 10 MB", "e.g. 10 MB").into() },
-                    dialog::Field::Text { label: tr!("最大", "At most").into(), value: max_text.clone(), cue: tr!("例如 1.5 GB", "e.g. 1.5 GB").into() },
+                    dialog::Field::Text { label: tr!("最小", "At least", "最小").into(), value: min_text.clone(), cue: tr!("例如 10 MB", "e.g. 10 MB", "例: 10 MB").into() },
+                    dialog::Field::Text { label: tr!("最大", "At most", "最大").into(), value: max_text.clone(), cue: tr!("例如 1.5 GB", "e.g. 1.5 GB", "例: 1.5 GB").into() },
                 ])
-                .footnote(tr!("可以寫 KB、MB、GB、TB（1 KB = 1024 位元組）；空著表示不限。也可以在搜尋框輸入 size:10mb..1gb。", "Use KB, MB, GB or TB (1 KB = 1024 bytes); leave blank for no limit. You can also type size:10mb..1gb in the search box."))
-                .buttons(vec![dialog::Button::primary(1, tr!("套用", "Apply")), dialog::Button::normal(0, tr!("取消", "Cancel"))], 0)
+                .footnote(tr!("可以寫 KB、MB、GB、TB（1 KB = 1024 位元組）；空著表示不限。也可以在搜尋框輸入 size:10mb..1gb。", "Use KB, MB, GB or TB (1 KB = 1024 bytes); leave blank for no limit. You can also type size:10mb..1gb in the search box.", "KB、MB、GB、TBが使えます（1 KB = 1024 バイト）。制限しない場合は空欄にしてください。検索ボックスにsize:10mb..1gbと入力することもできます。"))
+                .buttons(vec![dialog::Button::primary(1, tr!("套用", "Apply", "適用")), dialog::Button::normal(0, tr!("取消", "Cancel", "キャンセル"))], 0)
                 .show_form(self.hwnd);
             if button != 1 {
                 return None;
@@ -819,8 +819,8 @@ impl App {
                 }
                 _ => dialog::error(
                     self.hwnd,
-                    tr!("看不懂這個大小", "Can't read that size"),
-                    tr!("請寫成數字加單位，例如 500 KB、10 MB、1.5 GB；空著表示不限。", "Write a number and a unit, such as 500 KB, 10 MB or 1.5 GB; leave blank for no limit."),
+                    tr!("看不懂這個大小", "Can't read that size", "そのサイズを読み取れません"),
+                    tr!("請寫成數字加單位，例如 500 KB、10 MB、1.5 GB；空著表示不限。", "Write a number and a unit, such as 500 KB, 10 MB or 1.5 GB; leave blank for no limit.", "500 KB、10 MB、1.5 GBのように数値と単位を入力してください。空欄の場合は制限なしになります。"),
                 ),
             }
         }
@@ -869,7 +869,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&id) else { return };
         if tab.working() {
             tab.cancel.store(true, Ordering::Relaxed);
-            tab.status = tr!("正在取消…", "Cancelling…").into();
+            tab.status = tr!("正在取消…", "Cancelling…", "キャンセル中…").into();
             self.update_chrome();
         } else {
             self.exit_search(id);

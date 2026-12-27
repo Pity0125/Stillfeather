@@ -197,7 +197,7 @@ pub fn register(hinst: HINSTANCE) {
 
 pub fn create_popup(owner: HWND) -> HWND {
     let class = wide(POPUP_CLASS);
-    let name = wide(tr!("快速預覽", "Quick preview"));
+    let name = wide(tr!("快速預覽", "Quick preview", "クイックプレビュー"));
     unsafe {
         // 不搶焦點：鍵盤仍留在清單，方向鍵換項目、空白鍵或 Esc 關閉
         let hwnd = CreateWindowExW(
@@ -479,7 +479,7 @@ pub(super) fn load_into(state: &mut State, target: Target, edge: i32) {
         let mut result = load(&target, edge, opts, &cancel);
         // 資源回收筒裡沒有內容可看的檔案：說明裡不提示按 Enter 開啟
         if target.restore && !target.is_dir && matches!(result, Ok(Loaded::Message(_))) {
-            result = Ok(Loaded::Message(tr!("這個檔案沒有內容預覽。還原後就能開啟。", "There's no content preview for this file. Restore it to open it.").to_string()));
+            result = Ok(Loaded::Message(tr!("這個檔案沒有內容預覽。還原後就能開啟。", "There's no content preview for this file. Restore it to open it.", "このファイルのコンテンツプレビューはありません。開くには復元してください。").to_string()));
         }
         mark("背景：載入結束");
         if !cancel.load(Ordering::Relaxed) {
@@ -734,7 +734,7 @@ fn paint_text(state: &mut State, dc: HDC, body: &RECT) {
     let p = &t.pal;
     let Content::Text { doc, .. } = &state.content else { return };
     if doc.lines.is_empty() {
-        theme::draw_text(dc, tr!("（空白檔案）", "(Empty file)"), body, t.fonts.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("（空白檔案）", "(Empty file)", "（空のファイル）"), body, t.fonts.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return;
     }
     let digits = doc.lines.len().to_string().len() as i32;
@@ -792,7 +792,7 @@ pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
     let f = &t.fonts;
     match &state.content {
         Content::Loading => {
-            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…", "プレビューを読み込んでいます…"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             String::new()
         }
         Content::Message(m) => {
@@ -863,7 +863,7 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     if buttons {
         let hot_fill = |on: bool| if on { p.hover } else { p.surface };
         theme::round_rect(dc, &open_r, open_r.height(), Some(hot_fill(state.hot == Hot::Open)), Some(p.line));
-        let open_label = if target.restore { tr!("還原", "Restore") } else { tr!("開啟", "Open") };
+        let open_label = if target.restore { tr!("還原", "Restore", "元に戻す") } else { tr!("開啟", "Open", "開く") };
         theme::draw_text(dc, open_label, &open_r, f.ui, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         theme::round_rect(dc, &close_r, close_r.height(), Some(hot_fill(state.hot == Hot::Close)), None);
         theme::draw_text(dc, &theme::glyph::CLOSE.to_string(), &close_r, f.icon_small, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -880,23 +880,23 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     let sep = RECT { left: rect.left + s(PAD), top: foot.top, right: rect.right - s(PAD), bottom: foot.top + 1 };
     theme::fill(dc, &sep, theme::blend(p.ink, p.surface, 0.08));
     let scroll_hint = match state.content {
-        Content::Text { .. } | Content::Document { .. } => Some(tr!("滾輪捲動", "Scroll with the mouse wheel")),
-        Content::Sheet { .. } => Some(tr!("滾輪捲動（按住 Shift 左右）", "Scroll with the mouse wheel (hold Shift for left/right)")),
+        Content::Text { .. } | Content::Document { .. } => Some(tr!("滾輪捲動", "Scroll with the mouse wheel", "マウスホイールでスクロール")),
+        Content::Sheet { .. } => Some(tr!("滾輪捲動（按住 Shift 左右）", "Scroll with the mouse wheel (hold Shift for left/right)", "マウスホイールでスクロール（Shiftキーで左右）")),
         _ => None,
     };
     // 預覽鍵照目前的快速鍵寫（沒有設快速鍵時不提）；`k` 放在句子裡（中文和英數之間空一格）
     let k = state.opts.key.map(|c| c.inline_label()).unwrap_or_default();
-    let close = state.opts.key.map_or_else(|| "Esc".to_string(), |c| trf!("{}或 Esc", "{} or Esc", c.inline_label().trim_start()));
+    let close = state.opts.key.map_or_else(|| "Esc".to_string(), |c| trf!("{}或 Esc", "{} or Esc", "{} またはEsc", c.inline_label().trim_start()));
     let hint = match (state.mode, scroll_hint) {
-        (Mode::Hover, _) if state.opts.key.is_none() => tr!("移開滑鼠就關閉", "Move the mouse away to close").to_string(),
-        (Mode::Hover, _) if state.opts.space => trf!("放開{k}關閉 · 按住時移到別的項目就換", "Release {k} to close · move to another item while holding to switch"),
-        (Mode::Hover, _) => trf!("移開滑鼠就關閉 · 按住{k}放大，輕點留著", "Move the mouse away to close · hold {k} to enlarge, tap to keep open"),
-        (Mode::Hold, Some(h)) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目 · {h}", "Release {k} to close · ↑↓ to switch items while holding · {h}"),
-        (Mode::Hold, None) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目", "Release {k} to close · ↑↓ to switch items while holding"),
-        (Mode::Pinned, Some(h)) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目 · {h}", "{close} to close · ↑↓ to switch items · {h}"),
-        (Mode::Pinned, None) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目", "{close} to close · ↑↓ to switch items"),
-        (Mode::Pinned, Some(h)) => trf!("{close} 關閉 · ↑↓ 換項目 · {h} · Enter 開啟", "{close} to close · ↑↓ to switch items · {h} · Enter to open"),
-        (Mode::Pinned, None) => trf!("{close} 關閉 · ↑↓ 換項目 · Enter 開啟", "{close} to close · ↑↓ to switch items · Enter to open"),
+        (Mode::Hover, _) if state.opts.key.is_none() => tr!("移開滑鼠就關閉", "Move the mouse away to close", "マウスを離すと閉じます").to_string(),
+        (Mode::Hover, _) if state.opts.space => trf!("放開{k}關閉 · 按住時移到別的項目就換", "Release {k} to close · move to another item while holding to switch", "{k} を離すと閉じます · 押し続けたまま別の項目へ移動すると切り替わります"),
+        (Mode::Hover, _) => trf!("移開滑鼠就關閉 · 按住{k}放大，輕點留著", "Move the mouse away to close · hold {k} to enlarge, tap to keep open", "マウスを離すと閉じます · {k} を押し続けると拡大、タップすると開いたままになります"),
+        (Mode::Hold, Some(h)) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目 · {h}", "Release {k} to close · ↑↓ to switch items while holding · {h}", "{k} を離すと閉じます · 押し続けたまま ↑↓ で項目を切り替え · {h}"),
+        (Mode::Hold, None) => trf!("放開{k}關閉 · 按住時 ↑↓ 換項目", "Release {k} to close · ↑↓ to switch items while holding", "{k} を離すと閉じます · 押し続けたまま ↑↓ で項目を切り替え"),
+        (Mode::Pinned, Some(h)) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目 · {h}", "{close} to close · ↑↓ to switch items · {h}", "{close} で閉じる · ↑↓ で項目を切り替え · {h}"),
+        (Mode::Pinned, None) if target.restore => trf!("{close} 關閉 · ↑↓ 換項目", "{close} to close · ↑↓ to switch items", "{close} で閉じる · ↑↓ で項目を切り替え"),
+        (Mode::Pinned, Some(h)) => trf!("{close} 關閉 · ↑↓ 換項目 · {h} · Enter 開啟", "{close} to close · ↑↓ to switch items · {h} · Enter to open", "{close} で閉じる · ↑↓ で項目を切り替え · {h} · Enterで開く"),
+        (Mode::Pinned, None) => trf!("{close} 關閉 · ↑↓ 換項目 · Enter 開啟", "{close} to close · ↑↓ to switch items · Enter to open", "{close} で閉じる · ↑↓ で項目を切り替え · Enterで開く"),
     };
     // 說明靠右（最多占一半多一點），操作提示在左邊剩下的空間，兩者不重疊
     let cap_w = if caption.is_empty() { 0 } else { (theme::text_width(dc, &caption, f.small) + s(2)).min(foot.width() * 55 / 100) };
@@ -1334,7 +1334,7 @@ fn draw_table(dc: HDC, t: &Table, cols: &[i32], rows: &[i32], x: i32, y: i32) {
     }
     if t.more_rows || t.more_cols {
         let note = RECT { left: x, top: y + height + s(4), right: x + width.max(s(320)), bottom: y + height + s(TABLE_NOTE) };
-        theme::draw_text(dc, tr!("（表格還有更多內容沒有顯示）", "(The table has more content that isn't shown)"), &note, f.small, p.muted, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("（表格還有更多內容沒有顯示）", "(The table has more content that isn't shown)", "（表には表示されていない内容がさらにあります）"), &note, f.small, p.muted, DT_LEFT | DT_TOP | DT_SINGLELINE);
     }
 }
 
@@ -1356,7 +1356,7 @@ fn draw_block(dc: HDC, b: &Block, l: &Laid, x: i32, y: i32, width: i32, fonts: &
             theme::draw_text(dc, text, &RECT { left: x + indent, ..r }, fonts.body, p.ink, PARA_FMT);
         }
         Block::Slide { number } => {
-            let label = trf!("投影片 {number}", "Slide {number}");
+            let label = trf!("投影片 {number}", "Slide {number}", "スライド {number}");
             let pill = RECT { left: x, top: y, right: x + theme::text_width(dc, &label, fonts.label) + s(22), bottom: y + l.h };
             theme::round_rect(dc, &pill, pill.height(), Some(theme::blend(p.accent, p.surface, 0.14)), None);
             theme::draw_text(dc, &label, &pill, fonts.label, p.accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1380,7 +1380,7 @@ fn paint_document(state: &mut State, dc: HDC, body: &RECT) {
     let Content::Document { doc, cover, layout, .. } = &mut state.content else { return };
     extend_layout(dc, &fonts, doc, cover.as_ref(), layout, inner.width(), inner.height(), scroll + inner.height());
     if doc.blocks.is_empty() && cover.is_none() {
-        theme::draw_text(dc, tr!("（文件裡沒有文字內容）", "(The document has no text)"), body, th.fonts.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("（文件裡沒有文字內容）", "(The document has no text)", "（ドキュメントにテキストがありません）"), body, th.fonts.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return;
     }
     unsafe {
@@ -1476,7 +1476,7 @@ fn paint_sheet(state: &mut State, dc: HDC, body: &RECT) {
     }
     let t = &book.table;
     if t.rows.is_empty() {
-        theme::draw_text(dc, tr!("（這個工作表是空的）", "(This sheet is empty)"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        theme::draw_text(dc, tr!("（這個工作表是空的）", "(This sheet is empty)", "（このシートは空です）"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return;
     }
     let grid = sheet_grid(body);
@@ -1604,21 +1604,21 @@ fn load(target: &Target, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<L
     let path = target.path.as_str();
     // 手機裡的內容不在背景讀（不是檔案系統的路徑，而且手機可能很慢）
     if paths::is_device_path(path) {
-        return msg(if target.is_dir { tr!("手機裡的資料夾。按 Enter 開啟。", "A folder on the device. Press Enter to open it.") } else { tr!("手機裡的檔案不在這裡預覽。按 Enter 開啟（會先複製到電腦）。", "Files on a device aren't previewed here. Press Enter to open it (it's copied to this PC first).") });
+        return msg(if target.is_dir { tr!("手機裡的資料夾。按 Enter 開啟。", "A folder on the device. Press Enter to open it.", "デバイス上のフォルダーです。Enterキーを押して開きます。") } else { tr!("手機裡的檔案不在這裡預覽。按 Enter 開啟（會先複製到電腦）。", "Files on a device aren't previewed here. Press Enter to open it (it's copied to this PC first).", "デバイス上のファイルはここではプレビューされません。Enterキーを押して開いてください（先にこのPCにコピーされます）。") });
     }
     mark("背景：讀取屬性");
     let Some((attrs, size, modified)) = fs::attributes_size_modified(path) else {
-        return Err(FsError::msg(trf!("無法讀取：{}", "Couldn't read: {}", last_error_text())));
+        return Err(FsError::msg(trf!("無法讀取：{}", "Couldn't read: {}", "読み取れませんでした：{}", last_error_text())));
     };
     if attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0 {
-        return msg(tr!("這個檔案在雲端，還沒下載到這台電腦；為了不觸發下載，先不讀取內容。按 Enter 開啟。", "This file is in the cloud and hasn't been downloaded to this PC; its contents aren't read so the download isn't triggered. Press Enter to open it."));
+        return msg(tr!("這個檔案在雲端，還沒下載到這台電腦；為了不觸發下載，先不讀取內容。按 Enter 開啟。", "This file is in the cloud and hasn't been downloaded to this PC; its contents aren't read so the download isn't triggered. Press Enter to open it.", "このファイルはクラウドにあり、このPCにダウンロードされていません。ダウンロードを開始しないよう、内容は読み取られません。開くにはEnterキーを押してください。"));
     }
     if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
         let count = std::fs::read_dir(paths::to_long_path(path)).map(|d| d.take(100_000).count()).unwrap_or(0);
         if target.restore && count > 0 {
-            return Ok(Loaded::Message(trn!(count; "這個資料夾有 {count} 個項目。還原後就能開啟。", "This folder has {count} item. Restore it to open it.", "This folder has {count} items. Restore it to open it.")));
+            return Ok(Loaded::Message(trn!(count; "這個資料夾有 {count} 個項目。還原後就能開啟。", "This folder has {count} item. Restore it to open it.", "This folder has {count} items. Restore it to open it.", "このフォルダーには {count} 個の項目があります。開くには復元してください。")));
         }
-        return Ok(Loaded::Message(if count == 0 { tr!("空的資料夾", "Empty folder").to_string() } else { trn!(count; "這個資料夾有 {count} 個項目。按 Enter 開啟。", "This folder has {count} item. Press Enter to open it.", "This folder has {count} items. Press Enter to open it.") }));
+        return Ok(Loaded::Message(if count == 0 { tr!("空的資料夾", "Empty folder", "空のフォルダー").to_string() } else { trn!(count; "這個資料夾有 {count} 個項目。按 Enter 開啟。", "This folder has {count} item. Press Enter to open it.", "This folder has {count} items. Press Enter to open it.", "このフォルダーには {count} 個の項目があります。開くにはEnterキーを押してください。") }));
     }
     let key = CacheKey { path: path.to_string(), size, modified, edge, images: opts.images, pdf: opts.pdf };
     if let Some(hit) = CACHE.lock().ok().and_then(|mut c| c.get(&key)) {
@@ -1650,12 +1650,12 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
     let result = load(&target, edge, Opts { images: true, pdf: true, space: false, key: None }, &cancel);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     let what = match result {
-        Ok(Loaded::Image(img)) => trf!("影像 {}×{}（{}）", "Image {}×{} ({})", img.width, img.height, img.caption),
-        Ok(Loaded::Text { doc, caption }) => trf!("文字 {} 行（{}）", "Text, {} lines ({})", doc.lines.len(), caption),
-        Ok(Loaded::Office { cover, caption, .. }) => trf!("Office（{caption}{}）", "Office ({caption}{})", if cover.is_some() { tr!(" · 含封面縮圖", " · with cover thumbnail") } else { "" }),
-        Ok(Loaded::Message(m)) => trf!("訊息：{m}", "Message: {m}"),
-        Err(FsError::Message(m)) => trf!("錯誤：{m}", "Error: {m}"),
-        Err(FsError::Cancelled) => tr!("已取消", "Cancelled").into(),
+        Ok(Loaded::Image(img)) => trf!("影像 {}×{}（{}）", "Image {}×{} ({})", "画像 {}×{} ({})", img.width, img.height, img.caption),
+        Ok(Loaded::Text { doc, caption }) => trf!("文字 {} 行（{}）", "Text, {} lines ({})", "テキスト、{} 行（{}）", doc.lines.len(), caption),
+        Ok(Loaded::Office { cover, caption, .. }) => trf!("Office（{caption}{}）", "Office ({caption}{})", "Office（{caption}{}）", if cover.is_some() { tr!(" · 含封面縮圖", " · with cover thumbnail", " · 表紙のサムネイル付き") } else { "" }),
+        Ok(Loaded::Message(m)) => trf!("訊息：{m}", "Message: {m}", "メッセージ：{m}"),
+        Err(FsError::Message(m)) => trf!("錯誤：{m}", "Error: {m}", "エラー: {m}"),
+        Err(FsError::Cancelled) => tr!("已取消", "Cancelled", "キャンセル済み").into(),
     };
     (ms, what)
 }
@@ -1663,17 +1663,17 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
 fn load_content(target: &Target, size: u64, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     let path = target.path.as_str();
     match quicklook::classify(&target.name) {
-        Kind::Image | Kind::Video if !opts.images => msg(tr!("設定中已關閉圖片與影片的快速預覽。", "Quick preview of images and videos is turned off in Settings.")),
-        Kind::Pdf if !opts.pdf => msg(tr!("設定中已關閉 PDF 的快速預覽。", "Quick preview of PDFs is turned off in Settings.")),
-        Kind::Image if size > MAX_IMAGE_BYTES => msg(tr!("圖片超過 256 MiB，不產生預覽。", "The image is larger than 256 MiB, so no preview is made.")),
+        Kind::Image | Kind::Video if !opts.images => msg(tr!("設定中已關閉圖片與影片的快速預覽。", "Quick preview of images and videos is turned off in Settings.", "画像と動画のクイックプレビューは設定でオフになっています。")),
+        Kind::Pdf if !opts.pdf => msg(tr!("設定中已關閉 PDF 的快速預覽。", "Quick preview of PDFs is turned off in Settings.", "PDFのクイックプレビューは設定でオフになっています。")),
+        Kind::Image if size > MAX_IMAGE_BYTES => msg(tr!("圖片超過 256 MiB，不產生預覽。", "The image is larger than 256 MiB, so no preview is made.", "画像が 256 MiBを超えているため、プレビューは作成されません。")),
         Kind::Image => thumbnail(path, edge, false, cancel),
         Kind::Video => thumbnail(path, edge, true, cancel),
-        Kind::Pdf if size > MAX_PDF_BYTES => msg(tr!("PDF 超過 64 MiB，不產生預覽。", "The PDF is larger than 64 MiB, so no preview is made.")),
+        Kind::Pdf if size > MAX_PDF_BYTES => msg(tr!("PDF 超過 64 MiB，不產生預覽。", "The PDF is larger than 64 MiB, so no preview is made.", "PDFが64 MiBを超えているため、プレビューは作成されません。")),
         Kind::Pdf => pdf(path, edge, cancel),
         Kind::Text(lang) => text(path, size, lang),
-        Kind::Office(_) if size > MAX_OFFICE_BYTES => msg(tr!("文件超過 64 MiB，不產生預覽。", "The document is larger than 64 MiB, so no preview is made.")),
+        Kind::Office(_) if size > MAX_OFFICE_BYTES => msg(tr!("文件超過 64 MiB，不產生預覽。", "The document is larger than 64 MiB, so no preview is made.", "ドキュメントが 64 MiBを超えているため、プレビューは作成されません。")),
         Kind::Office(format) => office_doc(path, format, edge, opts, cancel),
-        Kind::LegacyOffice => msg(tr!("舊版 Office 格式（.doc、.xls、.ppt）沒有內容預覽；用 Office 另存成 .docx、.xlsx 或 .pptx 就能預覽。按 Enter 開啟。", "Old Office formats (.doc, .xls, .ppt) have no content preview; save them as .docx, .xlsx or .pptx in Office to preview them. Press Enter to open.")),
+        Kind::LegacyOffice => msg(tr!("舊版 Office 格式（.doc、.xls、.ppt）沒有內容預覽；用 Office 另存成 .docx、.xlsx 或 .pptx 就能預覽。按 Enter 開啟。", "Old Office formats (.doc, .xls, .ppt) have no content preview; save them as .docx, .xlsx or .pptx in Office to preview them. Press Enter to open.", "古いOffice形式（.doc、.xls、.ppt）には内容のプレビューがありません。Officeで.docx、.xlsx、.pptxとして保存するとプレビューできます。開くにはEnterキーを押してください。")),
         Kind::Other => {
             // 沒有副檔名的小檔案（LICENSE、README）試著當純文字
             if paths::extension_lower(&target.name).is_empty() && size <= MAX_TEXT_BYTES {
@@ -1681,7 +1681,7 @@ fn load_content(target: &Target, size: u64, edge: i32, opts: Opts, cancel: &Atom
                     return Ok(Loaded::Text { doc, caption });
                 }
             }
-            msg(tr!("這種檔案沒有內容預覽。按 Enter 用預設程式開啟。", "There's no content preview for this type of file. Press Enter to open it in its default app."))
+            msg(tr!("這種檔案沒有內容預覽。按 Enter 用預設程式開啟。", "There's no content preview for this type of file. Press Enter to open it in its default app.", "この種類のファイルにはコンテンツプレビューがありません。Enterキーを押すと既定のアプリで開きます。"))
         }
     }
 }
@@ -1692,7 +1692,7 @@ static SHELL_OFFICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::
 
 fn office_doc(path: &str, format: Format, edge: i32, opts: Opts, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     mark("背景：讀取 Office 文件");
-    let bytes = std::fs::read(paths::to_long_path(path)).map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}")))?;
+    let bytes = std::fs::read(paths::to_long_path(path)).map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}", "読み取れませんでした：{e}")))?;
     if cancel.load(Ordering::Relaxed) {
         return Err(FsError::Cancelled);
     }
@@ -1725,7 +1725,7 @@ fn office_doc(path: &str, format: Format, edge: i32, opts: Opts, cancel: &Atomic
             }
             // 文字讀不出來但有縮圖：至少顯示第 1 張投影片
             (Err(_), Some(mut img)) => {
-                img.caption = trf!("{} · 第 1 張投影片", "{} · slide 1", format.label());
+                img.caption = trf!("{} · 第 1 張投影片", "{} · slide 1", "{} · スライド 1", format.label());
                 Ok(Loaded::Image(img))
             }
             (Err(e), None) => msg(&e),
@@ -1738,23 +1738,23 @@ fn text(path: &str, size: u64, lang: Lang) -> Result<Loaded, FsError> {
     let mut bytes = Vec::new();
     std::fs::File::open(paths::to_long_path(path))
         .and_then(|f| f.take(MAX_TEXT_BYTES).read_to_end(&mut bytes))
-        .map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}")))?;
+        .map_err(|e| FsError::msg(trf!("無法讀取：{e}", "Couldn't read: {e}", "読み取れませんでした：{e}")))?;
     let (content, encoding) = match quicklook::decode(&bytes) {
         Decoded::Text(t) => (t, ""),
-        Decoded::Binary => return msg(tr!("看起來是二進位檔案，沒有文字預覽。", "This looks like a binary file, so there's no text preview.")),
-        Decoded::Legacy => (legacy_decode(&bytes), tr!("系統字碼頁 · ", "System code page · ")),
+        Decoded::Binary => return msg(tr!("看起來是二進位檔案，沒有文字預覽。", "This looks like a binary file, so there's no text preview.", "バイナリファイルのようですので、テキストのプレビューはありません。")),
+        Decoded::Legacy => (legacy_decode(&bytes), tr!("系統字碼頁 · ", "System code page · ", "システムコードページ · ")),
     };
     mark("背景：語法上色");
     let doc = quicklook::highlight(&content, lang);
     mark("背景：語法上色完成");
-    let mut caption = trf!("{}{} · {} 行", "{}{} · {} lines", encoding, lang.label(), doc.lines.len());
+    let mut caption = trf!("{}{} · {} 行", "{}{} · {} lines", "{}{} · {} 行", encoding, lang.label(), doc.lines.len());
     if size > MAX_TEXT_BYTES {
-        caption.push_str(tr!(" · 只顯示前 1 MiB", " · only the first 1 MiB is shown"));
+        caption.push_str(tr!(" · 只顯示前 1 MiB", " · only the first 1 MiB is shown", " · 先頭の1 MiBのみ表示しています"));
     } else if doc.truncated_lines {
-        caption.push_str(&trf!(" · 只顯示前 {} 行", " · only the first {} lines are shown", quicklook::MAX_LINES));
+        caption.push_str(&trf!(" · 只顯示前 {} 行", " · only the first {} lines are shown", " · 先頭の{}行のみ表示しています", quicklook::MAX_LINES));
     }
     if doc.long_lines {
-        caption.push_str(tr!(" · 過長的行已截斷", " · long lines are cut off"));
+        caption.push_str(tr!(" · 過長的行已截斷", " · long lines are cut off", " · 長い行は切り捨てられています"));
     }
     Ok(Loaded::Text { doc, caption })
 }
@@ -1787,11 +1787,11 @@ fn duration_text(hundred_ns: u64) -> String {
 
 fn thumbnail(path: &str, edge: i32, video: bool, cancel: &AtomicBool) -> Result<Loaded, FsError> {
     mark("背景：縮圖工作程序");
-    let exe = std::env::current_exe().map_err(|e| FsError::msg(trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}")))?;
+    let exe = std::env::current_exe().map_err(|e| FsError::msg(trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}", "プレビューワーカーが見つかりません：{e}")))?;
     let edge_arg = edge.to_string();
     let out = run_child(exe.as_os_str(), &["--preview-worker".as_ref(), path.as_ref(), edge_arg.as_ref()], &[], cancel)?;
     let (mut img, ow, oh, dur) = parse_worker_output(out, video)?;
-    let mut parts = vec![if video { tr!("影片縮圖", "Video thumbnail").to_string() } else { tr!("圖片", "Image").to_string() }];
+    let mut parts = vec![if video { tr!("影片縮圖", "Video thumbnail", "ビデオのサムネイル").to_string() } else { tr!("圖片", "Image", "画像").to_string() }];
     if ow > 0 && oh > 0 {
         parts.push(format!("{ow} × {oh}"));
     }
@@ -1800,7 +1800,7 @@ fn thumbnail(path: &str, edge: i32, video: bool, cancel: &AtomicBool) -> Result<
     }
     let ext = paths::extension_lower(path);
     if !video && (ext == "gif" || ext.starts_with("tif")) {
-        parts.push(tr!("顯示第 1 幀", "Showing frame 1").into());
+        parts.push(tr!("顯示第 1 幀", "Showing frame 1", "フレーム 1 を表示中").into());
     }
     img.caption = parts.join(" · ");
     Ok(Loaded::Image(img))
@@ -1809,7 +1809,7 @@ fn thumbnail(path: &str, edge: i32, video: bool, cancel: &AtomicBool) -> Result<
 /// 在工作程序解碼一張圖片（縮到邊長 `edge` 以內）：側欄圖示換成自己的圖片時用。第三方的解碼器出錯也不影響 Stillfeather
 pub(super) fn decode_image(path: &str, edge: i32) -> Result<Image, String> {
     let cancel = AtomicBool::new(false);
-    let exe = std::env::current_exe().map_err(|e| trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}", "プレビューワーカーが見つかりません：{e}"))?;
     let edge_arg = edge.to_string();
     let out = run_child(exe.as_os_str(), &["--preview-worker".as_ref(), path.as_ref(), edge_arg.as_ref()], &[], &cancel).map_err(fs_error_text)?;
     parse_worker_output(out, false).map(|(img, ..)| img).map_err(fs_error_text)
@@ -1817,7 +1817,7 @@ pub(super) fn decode_image(path: &str, edge: i32) -> Result<Image, String> {
 
 fn fs_error_text(e: FsError) -> String {
     match e {
-        FsError::Cancelled => tr!("已取消", "Cancelled").to_string(),
+        FsError::Cancelled => tr!("已取消", "Cancelled", "キャンセル済み").to_string(),
         FsError::Message(m) => m.text,
     }
 }
@@ -1832,7 +1832,7 @@ fn pdf(path: &str, edge: i32, cancel: &AtomicBool) -> Result<Loaded, FsError> {
         match thumbnail(path, edge, false, cancel) {
             Ok(Loaded::Image(mut img)) => {
                 SHELL_PDF.store(1, Ordering::Relaxed);
-                img.caption = tr!("PDF 第 1 頁", "PDF page 1").to_string();
+                img.caption = tr!("PDF 第 1 頁", "PDF page 1", "PDF 1ページ目").to_string();
                 return Ok(Loaded::Image(img));
             }
             Err(FsError::Cancelled) => return Err(FsError::Cancelled),
@@ -1848,14 +1848,14 @@ fn pdf(path: &str, edge: i32, cancel: &AtomicBool) -> Result<Loaded, FsError> {
 }
 
 fn pdf_powershell(path: &str, edge: i32, cancel: &AtomicBool) -> Result<Loaded, FsError> {
-    let exe = std::env::current_exe().map_err(|e| FsError::msg(trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}")))?;
+    let exe = std::env::current_exe().map_err(|e| FsError::msg(trf!("找不到預覽工作程式：{e}", "Can't find the preview worker: {e}", "プレビューワーカーが見つかりません：{e}")))?;
     let dir = std::env::temp_dir().join(format!(
         "FeatherFiles-preview-{}-{}-{}",
         std::process::id(),
         unsafe { GetTickCount64() },
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&dir).map_err(|e| FsError::msg(trf!("無法建立暫存資料夾：{e}", "Couldn't create the temporary folder: {e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| FsError::msg(trf!("無法建立暫存資料夾：{e}", "Couldn't create the temporary folder: {e}", "一時フォルダーを作成できませんでした：{e}")))?;
     let result = (|| {
         let png = dir.join("preview.png");
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -1886,8 +1886,8 @@ fn pdf_powershell(path: &str, edge: i32, cancel: &AtomicBool) -> Result<Loaded, 
         let out = run_child(exe.as_os_str(), &["--preview-worker".as_ref(), png_os.as_ref(), edge_str.as_ref()], &[], cancel)?;
         let (mut img, _, _, _) = parse_worker_output(out, false)?;
         img.caption = match pages {
-            Some(n) if n > 1 => trf!("PDF 第 1 頁，共 {n} 頁", "PDF page 1 of {n}"),
-            _ => tr!("PDF 第 1 頁", "PDF page 1").to_string(),
+            Some(n) if n > 1 => trf!("PDF 第 1 頁，共 {n} 頁", "PDF page 1 of {n}", "PDF 1 / {n} ページ"),
+            _ => tr!("PDF 第 1 頁", "PDF page 1", "PDF 1ページ目").to_string(),
         };
         Ok(Loaded::Image(img))
     })();
@@ -1931,7 +1931,7 @@ fn run_child(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], envs: &[(&str
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| FsError::msg(trf!("無法啟動預覽工作程式：{e}", "Couldn't start the preview worker: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| FsError::msg(trf!("無法啟動預覽工作程式：{e}", "Couldn't start the preview worker: {e}", "プレビューワーカーを起動できませんでした：{e}")))?;
     if let Ok(mut w) = WORKERS.lock() {
         w.push(child.id());
     }
@@ -1970,7 +1970,7 @@ fn run_child(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], envs: &[(&str
         if start.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(FsError::msg(tr!("預覽超過 8 秒，已停止工作程式。", "The preview took longer than 8 seconds, so the worker was stopped.")));
+            return Err(FsError::msg(tr!("預覽超過 8 秒，已停止工作程式。", "The preview took longer than 8 seconds, so the worker was stopped.", "プレビューに8秒以上かかったため、ワーカーを停止しました。")));
         }
         std::thread::sleep(Duration::from_millis(25));
     };
@@ -1984,13 +1984,13 @@ fn simplify_error(stderr: &[u8], pdf: bool) -> String {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     if first.is_empty() {
         return if pdf {
-            tr!("PDF 無法預覽；檔案可能損壞、受密碼保護，或系統 PDF 元件不可用。", "The PDF can't be previewed; the file may be damaged or password-protected, or the system PDF component isn't available.").into()
+            tr!("PDF 無法預覽；檔案可能損壞、受密碼保護，或系統 PDF 元件不可用。", "The PDF can't be previewed; the file may be damaged or password-protected, or the system PDF component isn't available.", "PDFをプレビューできません。ファイルが破損しているか、パスワードで保護されているか、システムのPDFコンポーネントが利用できない可能性があります。").into()
         } else {
-            tr!("沒有可用的預覽；檔案可能損壞，或系統缺少對應的解碼器。", "No preview available; the file may be damaged, or the system is missing a suitable decoder.").into()
+            tr!("沒有可用的預覽；檔案可能損壞，或系統缺少對應的解碼器。", "No preview available; the file may be damaged, or the system is missing a suitable decoder.", "プレビューを利用できません。ファイルが破損しているか、システムに適切なデコーダーがない可能性があります。").into()
         };
     }
     let short: String = first.chars().take(220).collect();
-    trf!("無法預覽：{short}", "Can't preview: {short}")
+    trf!("無法預覽：{short}", "Can't preview: {short}", "プレビューできません：{short}")
 }
 
 /// 解析工作程序的輸出："FFP2"、縮圖寬高、原始寬高、長度（100 奈秒）、BGRA 像素。
@@ -1998,21 +1998,21 @@ fn parse_worker_output(out: ChildOutput, video: bool) -> Result<(Image, u32, u32
     if out.code != 0 {
         let mut e = simplify_error(&out.stderr, false);
         if video && out.stderr.is_empty() {
-            e = tr!("沒有可用的影片縮圖；系統可能缺少這種影片格式的解碼器。", "No video thumbnail available; the system may be missing a decoder for this video format.").into();
+            e = tr!("沒有可用的影片縮圖；系統可能缺少這種影片格式的解碼器。", "No video thumbnail available; the system may be missing a decoder for this video format.", "動画のサムネイルを利用できません。システムにこの動画形式のデコーダーがない可能性があります。").into();
         }
         return Err(FsError::msg(e));
     }
     let b = &out.stdout;
     let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
     if b.len() < 28 || &b[0..4] != MAGIC {
-        return Err(FsError::msg(tr!("預覽輸出無效。", "The preview output is invalid.")));
+        return Err(FsError::msg(tr!("預覽輸出無效。", "The preview output is invalid.", "プレビューの出力が無効です。")));
     }
     let w = u32_at(4) as i32;
     let h = u32_at(8) as i32;
     let (ow, oh) = (u32_at(12), u32_at(16));
     let dur = u64::from_le_bytes(b[20..28].try_into().unwrap_or([0; 8]));
     if w < 1 || h < 1 || w > 2 * MAX_EDGE || h > 2 * MAX_EDGE || b.len() != 28 + (w * h * 4) as usize {
-        return Err(FsError::msg(tr!("預覽尺寸超過上限。", "The preview is larger than the size limit.")));
+        return Err(FsError::msg(tr!("預覽尺寸超過上限。", "The preview is larger than the size limit.", "プレビューがサイズ制限を超えています。")));
     }
     let pixels = b[28..].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
     Ok((Image { width: w, height: h, pixels, caption: String::new() }, ow, oh, dur))
@@ -2129,21 +2129,21 @@ pub(super) unsafe fn extract_with(path: &str, edge: i32, flags: u32) -> Result<(
     let mut obj: *mut std::ffi::c_void = std::ptr::null_mut();
     let hr = SHCreateItemFromParsingName(w.as_ptr(), std::ptr::null_mut(), &IID_ISHELLITEMIMAGEFACTORY, &mut obj);
     if hr < 0 || obj.is_null() {
-        return Err(trf!("無法開啟檔案（0x{:08X}）。", "Couldn't open the file (0x{:08X}).", hr as u32));
+        return Err(trf!("無法開啟檔案（0x{:08X}）。", "Couldn't open the file (0x{:08X}).", "ファイルを開けませんでした（0x{:08X}）。", hr as u32));
     }
     let vt = &*(*(obj as *mut ComObject<ImageFactoryVtbl>)).vtbl;
     let mut hbm: HBITMAP = 0;
     let hr = (vt.get_image)(obj, SIZE { cx: edge, cy: edge }, flags, &mut hbm);
     (vt.release)(obj);
     if hr < 0 || hbm == 0 {
-        return Err(tr!("沒有可用的縮圖：格式可能不支援、檔案損壞，或系統缺少對應的解碼器。", "No thumbnail available: the format may not be supported, the file may be damaged, or the system is missing a suitable decoder.").into());
+        return Err(tr!("沒有可用的縮圖：格式可能不支援、檔案損壞，或系統缺少對應的解碼器。", "No thumbnail available: the format may not be supported, the file may be damaged, or the system is missing a suitable decoder.", "サムネイルを利用できません。形式に対応していない、ファイルが破損している、またはシステムに適切なデコーダーがない可能性があります。").into());
     }
     let mut bm: BITMAP = std::mem::zeroed();
     GetObjectW(hbm, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as *mut std::ffi::c_void);
     let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());
     if bw < 1 || bh < 1 || bw > 2 * MAX_EDGE || bh > 2 * MAX_EDGE {
         DeleteObject(hbm);
-        return Err(tr!("縮圖尺寸無效。", "Invalid thumbnail size.").into());
+        return Err(tr!("縮圖尺寸無效。", "Invalid thumbnail size.", "サムネイルのサイズが無効です。").into());
     }
     let mut pixels = vec![0u32; (bw * bh) as usize];
     let mut bi = BITMAPINFO::top_down_32(bw, bh);
@@ -2152,7 +2152,7 @@ pub(super) unsafe fn extract_with(path: &str, edge: i32, flags: u32) -> Result<(
     ReleaseDC(0, hdc);
     DeleteObject(hbm);
     if lines == 0 {
-        return Err(tr!("無法讀取縮圖像素。", "Couldn't read the thumbnail pixels.").into());
+        return Err(tr!("無法讀取縮圖像素。", "Couldn't read the thumbnail pixels.", "サムネイルのピクセルを読み取れませんでした。").into());
     }
     Ok((bw, bh, pixels))
 }
