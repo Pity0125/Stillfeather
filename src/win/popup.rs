@@ -147,7 +147,7 @@ impl Entry {
 
 /// 子選單是空的
 pub fn empty() -> Entry {
-    Entry { enabled: false, ..Entry::new(0, tr!("（沒有項目）", "(Empty)")) }
+    Entry { enabled: false, ..Entry::new(0, tr!("（沒有項目）", "(Empty)", "（空）")) }
 }
 
 /// 選單文字的「&」：回傳（顯示的文字, 底線字母）。「&&」是一個「&」

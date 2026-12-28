@@ -158,7 +158,7 @@ impl Notes {
     pub fn from_json(text: &str) -> Result<Notes, String> {
         let root = json::parse(text)?;
         let Some(Value::Arr(items)) = root.get("Notes") else {
-            return Err(tr!("備註檔缺少 Notes 清單。", "The notes file is missing its Notes list.").into());
+            return Err(tr!("備註檔缺少 Notes 清單。", "The notes file is missing its Notes list.", "メモファイルにNotesリストがありません。").into());
         };
         let read = |item: &Value| {
             let (Some(Value::Str(path)), Some(Value::Str(text))) = (item.get("Path"), item.get("Text")) else { return None };

@@ -324,17 +324,17 @@ fn check_dir(path: &str, attrs: Option<u32>, reject_reparse: bool) -> Result<u32
         None => {
             let code = unsafe { GetLastError() };
             let text = match code {
-                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => trf!("資料夾不存在：{path}", "The folder doesn't exist: {path}"),
+                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => trf!("資料夾不存在：{path}", "The folder doesn't exist: {path}", "フォルダーが存在しません: {path}"),
                 _ => error_text(code),
             };
             return Err(FsError::Message(Msg { text, code: Some(code) }));
         }
     };
     if a & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err(FsError::msg(trf!("這不是資料夾：{path}", "This isn't a folder: {path}")));
+        return Err(FsError::msg(trf!("這不是資料夾：{path}", "This isn't a folder: {path}", "これはフォルダーではありません: {path}")));
     }
     if reject_reparse && a & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link_path(path) {
-        return Err(FsError::msg(tr!("不支援搜尋目錄連結（junction 或符號連結），請改選實際目標資料夾。", "Searching directory links (junctions or symbolic links) isn't supported; choose the actual target folder instead.")));
+        return Err(FsError::msg(tr!("不支援搜尋目錄連結（junction 或符號連結），請改選實際目標資料夾。", "Searching directory links (junctions or symbolic links) isn't supported; choose the actual target folder instead.", "ディレクトリリンク（ジャンクションやシンボリックリンク）の検索には対応していません。代わりに実際のリンク先フォルダーを選んでください。")));
     }
     Ok(a)
 }
@@ -728,7 +728,7 @@ pub fn search(
 ) -> Result<SearchSummary, FsError> {
     let category = category.filter(|c| *c != Category::All);
     if filter.is_unrestricted() && category.is_none() {
-        return Err(FsError::msg(tr!("請輸入要搜尋的檔案名稱，或先選篩選條件。", "Enter a file name to search for, or pick a filter first.")));
+        return Err(FsError::msg(tr!("請輸入要搜尋的檔案名稱，或先選篩選條件。", "Enter a file name to search for, or pick a filter first.", "検索するファイル名を入力するか、先にフィルターを選択してください。")));
     }
     let (roots, computer) = match scope {
         SearchScope::Folder(root) => {
@@ -738,7 +738,7 @@ pub fn search(
         SearchScope::Computer => {
             let roots = computer_roots();
             if roots.is_empty() {
-                return Err(FsError::msg(tr!("找不到可以搜尋的磁碟。", "Can't find any drives to search.")));
+                return Err(FsError::msg(tr!("找不到可以搜尋的磁碟。", "Can't find any drives to search.", "検索できるドライブが見つかりません。")));
             }
             (roots, true)
         }
@@ -1063,7 +1063,7 @@ pub fn reparse_in_ancestors(path: &str, leaf_may_be_missing: bool) -> Result<Opt
             Some(a) if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link_path(&p) => return Ok(Some(p)),
             Some(_) => {}
             None if leaf && leaf_may_be_missing => {}
-            None => return Err(trf!("無法讀取：{p}（{}）", "Couldn't read: {p} ({})", last_error_text())),
+            None => return Err(trf!("無法讀取：{p}（{}）", "Couldn't read: {p} ({})", "読み取れませんでした：{p}（{}）", last_error_text())),
         }
         leaf = false;
         current = paths::parent(&p);
@@ -1178,19 +1178,19 @@ pub fn folder_size(root: &str, cancel: &AtomicBool) -> Option<FolderSize> {
 pub fn reparse_in_tree(root: &str) -> Result<Option<String>, String> {
     let mut pending = vec![root.to_string()];
     while let Some(dir) = pending.pop() {
-        let Some(a) = attributes(&dir) else { return Err(trf!("無法讀取：{dir}（{}）", "Couldn't read: {dir} ({})", last_error_text())) };
+        let Some(a) = attributes(&dir) else { return Err(trf!("無法讀取：{dir}（{}）", "Couldn't read: {dir} ({})", "読み取れませんでした：{dir}（{}）", last_error_text())) };
         if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link_path(&dir) {
             return Ok(Some(dir));
         }
         let mut f = match Finder::open(&dir) {
             Ok(Some(f)) => f,
             Ok(None) => continue,
-            Err(code) => return Err(trf!("無法列舉：{dir}（{}）", "Couldn't list: {dir} ({})", error_text(code))),
+            Err(code) => return Err(trf!("無法列舉：{dir}（{}）", "Couldn't list: {dir} ({})", "一覧を取得できませんでした：{dir}（{}）", error_text(code))),
         };
         loop {
             match f.next() {
                 Next::End => break,
-                Next::Error(code) => return Err(trf!("無法列舉：{dir}（{}）", "Couldn't list: {dir} ({})", error_text(code))),
+                Next::Error(code) => return Err(trf!("無法列舉：{dir}（{}）", "Couldn't list: {dir} ({})", "一覧を取得できませんでした：{dir}（{}）", error_text(code))),
                 Next::Item => {}
             }
             if f.is_dots() {

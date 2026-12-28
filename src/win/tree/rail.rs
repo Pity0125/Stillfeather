@@ -172,7 +172,7 @@ impl App {
         settings.sidebar_collapsed = !settings.sidebar_collapsed;
         // 存不進設定檔時照樣收合，只是下次開啟回到原本的樣子
         if let Err(e) = app::write_settings(&settings) {
-            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
         }
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
         self.settings = settings;
@@ -191,7 +191,7 @@ impl App {
     /// 小箭頭的方向與名稱（提示與螢幕閱讀器）
     pub(in crate::win) fn sync_sidebar_button(&mut self) {
         crate::win::controls::set_edge_glyph(self.sidebar_btn, if self.rail() { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT });
-        set_window_text(self.sidebar_btn, if self.rail() { tr!("展開側欄", "Expand the sidebar") } else { tr!("收合側欄", "Collapse the sidebar") });
+        set_window_text(self.sidebar_btn, if self.rail() { tr!("展開側欄", "Expand the sidebar", "サイドバーを展開") } else { tr!("收合側欄", "Collapse the sidebar", "サイドバーを折りたたむ") });
         self.set_tooltip(self.sidebar_btn, TTM_UPDATETIPTEXTW);
     }
 
@@ -306,7 +306,7 @@ impl App {
             NodeKind::Info => None,
             NodeKind::Header => {
                 let expanded = send(self.tree, TVM_GETITEMSTATE, item as usize, TVIS_EXPANDED as LPARAM) as u32 & TVIS_EXPANDED != 0;
-                Some(if expanded { label } else { trf!("{label}（已收起）", "{label} (collapsed)") })
+                Some(if expanded { label } else { trf!("{label}（已收起）", "{label} (collapsed)", "{label}（折りたたみ）") })
             }
             NodeKind::Drive => {
                 let space = paths::drive_root(&node.path).and_then(|r| self.drive_space.get(&r).copied()).filter(|_| self.settings.sidebar_drive_space);

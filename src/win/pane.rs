@@ -57,21 +57,21 @@ use feather_core::typeahead;
 use feather_core::view::{self, ViewMode};
 use feather_core::workspace::{Side, TabId};
 
-/// 清單的欄位：（中文標題, 英文標題, 寬度, 對齊）。拍攝日期、尺寸、長度只在相片資料夾
+/// 清單の欄位：（中文標題, 英文標題, 日本語標題, 寬度, 對齊）。拍攝日期、尺寸、長度只在相片資料夾
 /// （或依這些欄位排序）時有寬度（見 [`MediaCols`]）；所在位置一律在最後一欄。
 /// 名稱以外的欄位可以在設定裡不顯示（`Settings::hidden_columns`）。
-const COLUMNS: [(&str, &str, i32, i32); 11] = [
-    ("名稱", "Name", 270, LVCFMT_LEFT),
-    ("大小", "Size", 90, LVCFMT_RIGHT),
-    ("類型", "Type", 90, LVCFMT_LEFT),
-    ("修改日期", "Date modified", 145, LVCFMT_LEFT),
-    ("拍攝日期", "Date taken", 0, LVCFMT_LEFT),
-    ("尺寸", "Dimensions", 0, LVCFMT_LEFT),
-    ("長度", "Length", 0, LVCFMT_RIGHT),
-    ("狀態", "Status", 0, LVCFMT_LEFT),
-    ("到期", "Due", 0, LVCFMT_LEFT),
-    ("備註", "Notes", 200, LVCFMT_LEFT),
-    ("所在位置", "Location", 260, LVCFMT_LEFT),
+const COLUMNS: [(&str, &str, &str, i32, i32); 11] = [
+    ("名稱", "Name", "名前", 270, LVCFMT_LEFT),
+    ("大小", "Size", "サイズ", 90, LVCFMT_RIGHT),
+    ("類型", "Type", "種類", 90, LVCFMT_LEFT),
+    ("修改日期", "Date modified", "更新日時", 145, LVCFMT_LEFT),
+    ("拍攝日期", "Date taken", "撮影日時", 0, LVCFMT_LEFT),
+    ("尺寸", "Dimensions", "大きさ", 0, LVCFMT_LEFT),
+    ("長度", "Length", "長さ", 0, LVCFMT_RIGHT),
+    ("狀態", "Status", "状態", 0, LVCFMT_LEFT),
+    ("到期", "Due", "期限", 0, LVCFMT_LEFT),
+    ("備註", "Notes", "メモ", 200, LVCFMT_LEFT),
+    ("所在位置", "Location", "場所", 260, LVCFMT_LEFT),
 ];
 
 /// 「所在位置」欄的文字：搜尋這個資料夾時是相對於搜尋起點的路徑（例如「下載\專案企劃」），比完整路徑短很多；
@@ -99,28 +99,28 @@ fn empty_message(tab: &app::Tab) -> Option<(String, Option<EmptyButton>)> {
         return None;
     }
     // 讀不到（存取被拒、離線…）或取消了：原因直接寫在清單上
-    if tab.status.starts_with(tr!("無法", "Couldn't")) || tab.status.starts_with(tr!("已取消", "Cancelled")) {
+    if feather_core::i18n::is_problem_status(&tab.status) {
         return Some((tab.status.clone(), None));
     }
     if (tab.has_conditions() || tab.live.is_some()) && (tab.search_mode || !tab.entries.is_empty()) {
-        return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", tab.condition_text()), Some(EmptyButton::ClearFilters)));
+        return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", "「{}」に一致するものはありません", tab.condition_text()), Some(EmptyButton::ClearFilters)));
     }
     if tab.recent {
         return Some((tab.status.clone(), None));
     }
     if tab.search_mode {
         let q = tab.query.trim();
-        return Some((if q.is_empty() { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trf!("找不到符合「{}」的項目", "Nothing matches “{}”", q) }, None));
+        return Some((if q.is_empty() { tr!("找不到符合的項目", "Nothing matches", "一致するものはありません").to_string() } else { trf!("找不到符合「{}」的項目", "Nothing matches “{}”", "「{}」に一致するものはありません", q) }, None));
     }
     if tab.entries.is_empty() {
         if tab.path == paths::NETWORK_PAGE {
-            let text = tr!("沒有找到網路上的電腦或裝置。\n請確認 Windows 的「網路探索」已經開啟。", "No computers or devices were found on your network.\nMake sure network discovery is turned on in Windows.");
+            let text = tr!("沒有找到網路上的電腦或裝置。\n請確認 Windows 的「網路探索」已經開啟。", "No computers or devices were found on your network.\nMake sure network discovery is turned on in Windows.", "ネットワーク上にコンピューターやデバイスが見つかりませんでした。\nWindowsでネットワーク探索がオンになっていることを確認してください。");
             return Some((text.to_string(), Some(EmptyButton::Sharing)));
         }
-        return Some((tr!("這個資料夾是空的", "This folder is empty").to_string(), None));
+        return Some((tr!("這個資料夾是空的", "This folder is empty", "このフォルダーは空です").to_string(), None));
     }
     // 選擇器的檔案類型藏起了全部的檔案
-    Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type").to_string(), None))
+    Some((tr!("沒有符合這個檔案類型的項目", "Nothing here matches this file type", "このファイルの種類に一致するものはありません").to_string(), None))
 }
 
 /// 重新讀取前後認得同一列的鍵（小寫）：一般是完整路徑；資源回收筒的路徑帶著每次讀取都可能改變的編號，
@@ -332,8 +332,8 @@ fn name_width(user: i32, room: i32, min: i32) -> i32 {
 }
 
 /// 欄位標題（依介面語言）
-fn column_title(c: &(&'static str, &'static str, i32, i32)) -> &'static str {
-    tr!(c.0, c.1)
+fn column_title(c: &(&'static str, &'static str, &'static str, i32, i32)) -> &'static str {
+    tr!(c.0, c.1, c.2)
 }
 
 /// 並排與內容檢視在名稱下方顯示的欄位（欄位索引同 COLUMNS）。
@@ -379,7 +379,7 @@ fn header_of(list: HWND) -> HWND {
 impl App {
     pub(super) fn create_list(&mut self, cid: u16, side: Side) -> HWND {
         let class = wide("SysListView32");
-        let name = wide(if side == Side::Left { tr!("左欄檔案清單", "Left pane file list") } else { tr!("右欄檔案清單", "Right pane file list") });
+        let name = wide(if side == Side::Left { tr!("左欄檔案清單", "Left pane file list", "左ペインのファイル一覧") } else { tr!("右欄檔案清單", "Right pane file list", "右側のペインのファイル一覧") });
         let list = unsafe {
             CreateWindowExW(
                 0,
@@ -399,7 +399,7 @@ impl App {
         let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP;
         send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex as usize, ex as LPARAM);
         for (i, c) in COLUMNS.iter().enumerate() {
-            let (width, fmt) = (&c.2, &c.3);
+            let (width, fmt) = (&c.3, &c.4);
             let mut text = wide(column_title(c));
             let col = LVCOLUMNW {
                 mask: LVCF_FMT | LVCF_WIDTH | LVCF_TEXT | LVCF_SUBITEM,
@@ -975,7 +975,7 @@ impl App {
         let pill = feather_core::status::State::ALL.iter().map(|s| measure(fonts.body_small, s.label())).max().unwrap_or(0) + self.s(2 * PILL_PAD + 12);
         let status = pill.max(header(STATUS_COL));
         let due = if any_due {
-            let samples = [feather_core::status::date_text(Ymd { y: 2028, m: 12, d: 30 }), tr!("今天", "Today").to_string(), tr!("明天", "Tomorrow").to_string(), trn!(late; "逾期 {late} 天", "{late} day overdue", "{late} days overdue")];
+            let samples = [feather_core::status::date_text(Ymd { y: 2028, m: 12, d: 30 }), tr!("今天", "Today", "今日").to_string(), tr!("明天", "Tomorrow", "明日").to_string(), trn!(late; "逾期 {late} 天", "{late} day overdue", "{late} days overdue", "{late}日超過")];
             let widest = samples.iter().map(|t| self.list_text_width(list, t)).max().unwrap_or(0) + self.s(14);
             widest.max(header(DUE_COL))
         } else {
@@ -1091,7 +1091,7 @@ impl App {
         change(&mut settings, self.ws.dual);
         // 存不進設定檔時這次執行照樣用
         if let Err(e) = app::write_settings(&settings) {
-            self.set_footer(trf!("欄寬已調整，但無法存進設定：{e}", "The column width changed, but it couldn't be saved: {e}"));
+            self.set_footer(trf!("欄寬已調整，但無法存進設定：{e}", "The column width changed, but it couldn't be saved: {e}", "列幅は変更されましたが、保存できませんでした: {e}"));
         }
         self.settings = settings;
         for side in [Side::Left, Side::Right] {
@@ -1207,11 +1207,11 @@ impl App {
         let list = self.lists[side.index()];
         let sel = self.list_selected_indices(list);
         if self.active_tab().is_some_and(|t| paths::unc_server(&t.path).is_some() && !t.search_mode) {
-            self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it."));
+            self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it.", "共有フォルダーの名前は、共有しているコンピューターで変更してください。"));
             return;
         }
         if self.active_in_network() {
-            self.show_footer(tr!("電腦和裝置的名稱要在那台裝置上修改。", "Rename a computer or device on the device itself."));
+            self.show_footer(tr!("電腦和裝置的名稱要在那台裝置上修改。", "Rename a computer or device on the device itself.", "コンピューターやデバイスの名前は、そのデバイス自体で変更してください。"));
             return;
         }
         // 選了多個：批次重新命名（尋找取代、加編號）
@@ -1221,11 +1221,11 @@ impl App {
         }
         if sel.len() != 1 {
             self.update_chrome();
-            self.show_footer(tr!("請選取一個項目再重新命名", "Select one item to rename"));
+            self.show_footer(tr!("請選取一個項目再重新命名", "Select one item to rename", "名前を変更する項目を 1 つ選択してください"));
             return;
         }
         if self.active_tab().is_some_and(|t| paths::unc_server(&t.path).is_some()) {
-            self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it."));
+            self.show_footer(tr!("共用資料夾的名稱要在分享它的那台電腦上修改。", "Rename a shared folder on the computer that shares it.", "共有フォルダーの名前は、共有しているコンピューターで変更してください。"));
             return;
         }
         unsafe {
@@ -1313,7 +1313,7 @@ impl App {
             return;
         }
         let Some(new_name) = new_name.filter(|n| paths::valid_name(n) && !paths::is_reserved_device_name(n)) else {
-            self.show_error(tr!("請輸入有效名稱，且不要在結尾使用空白或句點，也不要使用 \\ / : * ? \" < > | 等字元或 CON、NUL 等保留名稱。", "Enter a valid name. Don't end it with a space or period, and don't use characters such as \\ / : * ? \" < > | or reserved names such as CON and NUL."));
+            self.show_error(tr!("請輸入有效名稱，且不要在結尾使用空白或句點，也不要使用 \\ / : * ? \" < > | 等字元或 CON、NUL 等保留名稱。", "Enter a valid name. Don't end it with a space or period, and don't use characters such as \\ / : * ? \" < > | or reserved names such as CON and NUL.", "有効な名前を入力してください。末尾にスペースやピリオドを使わず、\\ / : * ? \" < > | などの文字や、CON、NULなどの予約名も使用しないでください。"));
             // 打好的字留著，改一改就能用
             self.edit_row(tab, old, Some(typed).filter(|t| !t.trim().is_empty()));
             return;
@@ -1331,7 +1331,7 @@ impl App {
                         self.edit_row(tab, &next, None);
                     }
                 }
-                Err(e) => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}")),
+                Err(e) => self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}", "名前を変更できませんでした：{e}")),
             }
             return;
         }
@@ -1374,7 +1374,7 @@ impl App {
                     }
                     super::app::InUse::Cancelled | super::app::InUse::Skip(_) => self.history.naming_done(old),
                     super::app::InUse::NotLocked => {
-                        self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}"));
+                        self.show_error(&trf!("無法重新命名：{e}", "Couldn't rename: {e}", "名前を変更できませんでした：{e}"));
                         self.edit_row(tab, old, Some(typed));
                     }
                 }
@@ -1859,8 +1859,8 @@ impl App {
         theme::draw_text(hdc, &text, &r, font, p.muted, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
         if let Some(button) = button {
             let label = match button {
-                EmptyButton::ClearFilters => tr!("清除篩選", "Clear filters"),
-                EmptyButton::Sharing => tr!("開啟進階共用設定", "Open sharing settings"),
+                EmptyButton::ClearFilters => tr!("清除篩選", "Clear filters", "フィルターをクリア"),
+                EmptyButton::Sharing => tr!("開啟進階共用設定", "Open sharing settings", "共有設定を開く"),
             };
             let w = theme::text_width(hdc, label, font) + self.s(36);
             let b = RECT { left: area.left + (area.width() - w) / 2, top: r.bottom + self.s(14), right: area.left + (area.width() - w) / 2 + w, bottom: r.bottom + self.s(14) + button_h };
@@ -1988,9 +1988,9 @@ impl App {
         let undo_text = self.undo_label().map(|l| format!("{l}\tCtrl+Z"));
         let mut organize: Vec<Cmd> = Vec::new();
         let (pin_text, unpin_text) = if entries.is_empty() {
-            (tr!("釘選這個資料夾到常用位置", "Pin this folder to Favorites"), tr!("從常用位置取消釘選這個資料夾", "Unpin this folder from Favorites"))
+            (tr!("釘選這個資料夾到常用位置", "Pin this folder to Favorites", "このフォルダーをお気に入りにピン留め"), tr!("從常用位置取消釘選這個資料夾", "Unpin this folder from Favorites", "このフォルダーのお気に入りへのピン留めを外す"))
         } else {
-            (tr!("釘選到常用位置", "Pin to Favorites"), tr!("從常用位置取消釘選", "Unpin from Favorites"))
+            (tr!("釘選到常用位置", "Pin to Favorites", "お気に入りにピン留め"), tr!("從常用位置取消釘選", "Unpin from Favorites", "お気に入りからピン留めを外す"))
         };
         if !unpinned.is_empty() && !device {
             organize.push(Cmd::new(id::ADD_FAVORITE, pin_text, glyph::PIN));
@@ -2003,46 +2003,46 @@ impl App {
         // 版面：Stillfeather 的命令分成「開啟／編輯／整理」三段放在上面，
         // 接著是 Windows 與已安裝程式的項目，最後是「內容」。
         let (parts, shell, hide): ([Part; 5], _, &[&str]) = if !entries.is_empty() {
-            let mut open = vec![Cmd::new(id::OPEN, tr!("開啟\tEnter", "Open\tEnter"), glyph::OPEN), Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview"), glyph::PREVIEW)];
+            let mut open = vec![Cmd::new(id::OPEN, tr!("開啟\tEnter", "Open\tEnter", "開く\tEnter"), glyph::OPEN), Cmd::new(id::QUICKLOOK, tr!("快速預覽", "Quick preview", "クイックプレビュー"), glyph::PREVIEW)];
             if !dirs.is_empty() {
-                open.push(Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB));
+                open.push(Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab", "新しいタブで開く"), glyph::OPEN_NEW_TAB));
             }
             // 只選了一個資料夾：在它裡面開 PowerShell（同檔案總管）
             if entries.len() == 1 && entries[0].is_dir && !device {
                 open.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
             if tab_search {
-                open.push(Cmd::new(id::OPEN_LOCATION, tr!("開啟所在位置", "Open file location"), glyph::FOLDER));
+                open.push(Cmd::new(id::OPEN_LOCATION, tr!("開啟所在位置", "Open file location", "ファイルの場所を開く"), glyph::FOLDER));
             }
             let mut edit = vec![
-                Cmd::new(id::CUT, tr!("剪下\tCtrl+X", "Cut\tCtrl+X"), glyph::CUT),
-                Cmd::new(id::COPY, tr!("複製\tCtrl+C", "Copy\tCtrl+C"), glyph::COPY),
-                Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V"), glyph::PASTE).enabled(can_paste),
+                Cmd::new(id::CUT, tr!("剪下\tCtrl+X", "Cut\tCtrl+X", "切り取り\tCtrl+X"), glyph::CUT),
+                Cmd::new(id::COPY, tr!("複製\tCtrl+C", "Copy\tCtrl+C", "コピー\tCtrl+C"), glyph::COPY),
+                Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V", "貼り付け\tCtrl+V"), glyph::PASTE).enabled(can_paste),
                 // 選了多個：批次重新命名（尋找取代、加編號）
                 if entries.len() > 1 {
-                    Cmd::new(id::RENAME, tr!("批次重新命名…\tF2", "Rename all…\tF2"), glyph::RENAME).enabled(!device)
+                    Cmd::new(id::RENAME, tr!("批次重新命名…\tF2", "Rename all…\tF2", "すべて名前を変更…\tF2"), glyph::RENAME).enabled(!device)
                 } else {
-                    Cmd::new(id::RENAME, tr!("重新命名\tF2", "Rename\tF2"), glyph::RENAME).enabled(entries.len() == 1)
+                    Cmd::new(id::RENAME, tr!("重新命名\tF2", "Rename\tF2", "名前の変更\tF2"), glyph::RENAME).enabled(entries.len() == 1)
                 },
-                Cmd::new(id::DELETE, tr!("刪除\tDelete", "Delete\tDelete"), glyph::DELETE),
+                Cmd::new(id::DELETE, tr!("刪除\tDelete", "Delete\tDelete", "削除\tDelete"), glyph::DELETE),
             ];
             // 選的都是資料夾：用裡面的檔名命名（放在「重新命名」下面）
             if entries.iter().all(|e| e.is_dir) && self.folders_to_name(side).is_some() {
-                edit.insert(edit.len() - 1, Cmd::new(id::NAME_FROM_FILES, tr!("用裡面的檔名命名", "Name from files inside"), glyph::RENAME));
+                edit.insert(edit.len() - 1, Cmd::new(id::NAME_FROM_FILES, tr!("用裡面的檔名命名", "Name from files inside", "中のファイル名から名前を付ける"), glyph::RENAME));
             }
             // 備註只記在 Stillfeather 裡（見 app/notes.rs）
-            let note_text = if self.any_noted(&entries) { tr!("編輯備註…", "Edit note…") } else { tr!("新增備註…", "Add note…") };
+            let note_text = if self.any_noted(&entries) { tr!("編輯備註…", "Edit note…", "メモを編集…") } else { tr!("新增備註…", "Add note…", "メモを追加…") };
             if !device {
                 organize.push(Cmd::new(id::EDIT_NOTE, note_text, glyph::NOTE));
             }
             // 建一個新資料夾、把選取的項目搬進去，接著幫資料夾取名（搜尋結果的項目不在同一個資料夾）
             if !tab_search && !device {
-                organize.push(Cmd::new(id::MOVE_TO_NEW_FOLDER, tr!("移到新資料夾…", "Move to new folder…"), glyph::NEW_FOLDER));
+                organize.push(Cmd::new(id::MOVE_TO_NEW_FOLDER, tr!("移到新資料夾…", "Move to new folder…", "新しいフォルダーへ移動…"), glyph::NEW_FOLDER));
             }
-            organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C"), glyph::LINK));
+            organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑\tCtrl+Shift+C", "Copy path\tCtrl+Shift+C", "パスのコピー\tCtrl+Shift+C"), glyph::LINK));
             let paths: Vec<String> = entries.iter().map(Entry::full_path).collect();
             let shell = Some(Source::Items(paths));
-            let last = vec![Cmd::new(id::PROPERTIES, tr!("內容\tAlt+Enter", "Properties\tAlt+Enter"), glyph::PROPERTIES)];
+            let last = vec![Cmd::new(id::PROPERTIES, tr!("內容\tAlt+Enter", "Properties\tAlt+Enter", "プロパティ\tAlt+Enter"), glyph::PROPERTIES)];
             let organize = match status {
                 Some(s) => Part::Custom(s.builder(), organize),
                 None => Part::Ours(organize),
@@ -2053,19 +2053,19 @@ impl App {
             if let Some(text) = undo_text.as_deref() {
                 view.push(Cmd::new(id::UNDO, text, glyph::UNDO));
             }
-            view.push(Cmd::new(id::REFRESH, tr!("重新整理\tF5", "Refresh\tF5"), glyph::REFRESH));
-            view.push(Cmd::new(id::SELECT_ALL, tr!("全選\tCtrl+A", "Select all\tCtrl+A"), glyph::SELECT_ALL));
+            view.push(Cmd::new(id::REFRESH, tr!("重新整理\tF5", "Refresh\tF5", "最新の情報に更新\tF5"), glyph::REFRESH));
+            view.push(Cmd::new(id::SELECT_ALL, tr!("全選\tCtrl+A", "Select all\tCtrl+A", "すべて選択\tCtrl+A"), glyph::SELECT_ALL));
             let edit = vec![
-                Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V"), glyph::PASTE).enabled(can_paste),
-                Cmd::new(id::NEW_FOLDER, tr!("新增資料夾", "New folder"), glyph::NEW_FOLDER).enabled(!tab_search),
+                Cmd::new(id::PASTE, tr!("貼上\tCtrl+V", "Paste\tCtrl+V", "貼り付け\tCtrl+V"), glyph::PASTE).enabled(can_paste),
+                Cmd::new(id::NEW_FOLDER, tr!("新增資料夾", "New folder", "新しいフォルダー"), glyph::NEW_FOLDER).enabled(!tab_search),
             ];
-            organize.push(Cmd::new(id::COPY_PATH, tr!("複製目前資料夾路徑", "Copy current folder path"), glyph::LINK));
+            organize.push(Cmd::new(id::COPY_PATH, tr!("複製目前資料夾路徑", "Copy current folder path", "現在のフォルダーのパスをコピー"), glyph::LINK));
             // 在目前的資料夾開 PowerShell（搜尋結果、首頁沒有單一的資料夾）
             if !tab_search && !folder.is_empty() && !device {
                 organize.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
             let shell = (!tab_search && !folder.is_empty()).then(|| Source::Background(folder.clone()));
-            let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)];
+            let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)];
             ([Part::Ours(view), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)], shell, BACKGROUND_HIDDEN_VERBS)
         };
         let default = (!entries.is_empty()).then_some(id::OPEN);
@@ -2145,7 +2145,7 @@ impl App {
         }
         if e.modified != 0 {
             let date = format_filetime(e.modified);
-            meta.push(if bin.is_some() { trf!("刪除於 {}", "Deleted {}", date) } else { trf!("修改於 {}", "Modified {}", date) });
+            meta.push(if bin.is_some() { trf!("刪除於 {}", "Deleted {}", "{}に削除", date) } else { trf!("修改於 {}", "Modified {}", "更新日時 {}", date) });
         }
         if tab.search_mode {
             meta.push(recyclebin::shown_dir(&e.dir).to_string());
@@ -2170,7 +2170,7 @@ impl App {
     /// 開啟選取項目的快速預覽；`hold` 表示按住預覽鍵開啟（放開就關閉），否則（右鍵選單）維持開著。
     pub(super) fn open_quicklook(&mut self, side: Side, hold: bool) {
         let Some(target) = self.quicklook_target(side) else {
-            self.set_footer(tr!("先選取一個項目，或把滑鼠停在項目上預覽", "Select an item first, or hover over an item to preview it").into());
+            self.set_footer(tr!("先選取一個項目，或把滑鼠停在項目上預覽", "Select an item first, or hover over an item to preview it", "まず項目を選択するか、項目にマウスを合わせてプレビューしてください").into());
             return;
         };
         let opts = self.preview_opts();
@@ -2732,7 +2732,7 @@ impl App {
         } else if paths::is_device_path(path) {
             self.copy_from_device(vec![path.to_string()], false);
         } else if let Err(e) = super::fileops::shell_open(self.hwnd, path) {
-            self.set_footer(trf!("無法開啟：{e}", "Couldn't open: {e}"));
+            self.set_footer(trf!("無法開啟：{e}", "Couldn't open: {e}", "開けませんでした：{e}"));
         }
     }
 }
@@ -2759,11 +2759,11 @@ impl App {
                     // 資源回收筒：時間欄是刪除時間，位置欄是原本的資料夾
                     let recycle = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.recycle.is_some());
                     let title = match LIST_SORT.get(col) {
-                        Some(&sorting::COL_MODIFIED) if recycle => tr!("刪除日期", "Date deleted"),
-                        Some(&sorting::COL_LOCATION) if recycle => tr!("原始位置", "Original location"),
+                        Some(&sorting::COL_MODIFIED) if recycle => tr!("刪除日期", "Date deleted", "削除日時"),
+                        Some(&sorting::COL_LOCATION) if recycle => tr!("原始位置", "Original location", "元の場所"),
                         _ => COLUMNS.get(col).map(column_title).unwrap_or(""),
                     };
-                    let right_align = COLUMNS.get(col).is_some_and(|c| c.3 == LVCFMT_RIGHT);
+                    let right_align = COLUMNS.get(col).is_some_and(|c| c.4 == LVCFMT_RIGHT);
                     // 名稱欄的項目往右縮排了一個圖示寬（見 marquee.rs），標題跟著對齊
                     let indent = if col == 0 { self.icons.icon_px * super::marquee::INDENT } else { 0 };
                     let mut tr = RECT { left: r.left + self.s(12) + indent, right: r.right - self.s(10), ..r };
@@ -2874,6 +2874,8 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             // 捲動、按鍵：格子換了位置，所在位置的提示收起（滑鼠再動一下才重新判斷）
             WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN => a.hide_location_tip(),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                // 這一下按下之前是不是正在改名（按下去之後改名框就套用、關掉了）
+                let renaming = send(hwnd, LVM_GETEDITCONTROL, 0, 0) != 0;
                 a.hide_location_tip();
                 a.cancel_hover();
                 a.activate(side);
@@ -2883,6 +2885,9 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                         EmptyButton::ClearFilters => a.clear_filters(),
                         EmptyButton::Sharing => a.open_sharing_settings(),
                     }
+                    return 0;
+                }
+                if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && a.blank_double_click(side, msg, wparam, lparam, renaming) {
                     return 0;
                 }
                 // 詳細資料檢視按在空白處（項目旁邊、最後一列下面）：框選、點一下取消選取、右鍵是空白處的選單（見 marquee.rs）
@@ -3052,7 +3057,7 @@ unsafe fn stop_list_animations(list: HWND) {
 
 /// 右鍵選單的「在這裡開啟 PowerShell 視窗」（和檔案總管的同名項目相同；資料夾樹的選單也用）
 pub(super) fn powershell_text() -> &'static str {
-    tr!("在這裡開啟 PowerShell 視窗", "Open PowerShell window here")
+    tr!("在這裡開啟 PowerShell 視窗", "Open PowerShell window here", "ここでPowerShellウィンドウを開く")
 }
 
 #[cfg(test)]

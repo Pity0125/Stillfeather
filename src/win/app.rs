@@ -118,6 +118,8 @@ pub const WM_APP_PIN_GROUP: u32 = WM_APP + 29;
 pub const WM_APP_FOLDER_NAME: u32 = WM_APP + 46;
 /// 背景查完設了狀態的項目（lparam：Box<Vec<filekey::Found>>）
 pub const WM_APP_TRACKED: u32 = WM_APP + 47;
+/// 清單空白處雙擊：回上一層（wparam：分頁代號，見 `App::blank_click`）
+pub const WM_APP_BLANK_UP: u32 = WM_APP + 48;
 
 /// 快速前往的來源：最近去過的（新到舊）、釘選的（路徑, 名稱）
 type QuickSources = (Vec<String>, Vec<(String, String)>);
@@ -390,18 +392,18 @@ const DELETE_BUTTON: usize = 5;
 /// 功能列小箭頭的圖示與名稱（展開時朝上、收合時朝下）
 fn toolbar_arrow(collapsed: bool) -> (char, &'static str) {
     if collapsed {
-        (glyph::SORT_DOWN, tr!("展開功能列", "Show the toolbar"))
+        (glyph::SORT_DOWN, tr!("展開功能列", "Show the toolbar", "ツールバーを表示する"))
     } else {
-        (glyph::SORT_UP, tr!("收合功能列", "Hide the toolbar"))
+        (glyph::SORT_UP, tr!("收合功能列", "Hide the toolbar", "ツールバーを非表示"))
     }
 }
 
 /// 工具列「刪除」的提示；在資源回收筒裡是永久刪除
 fn delete_tip(in_bin: bool) -> &'static str {
     if in_bin {
-        tr!("永久刪除", "Delete permanently")
+        tr!("永久刪除", "Delete permanently", "完全に削除")
     } else {
-        tr!("刪除到資源回收筒；按住 Shift 永久刪除", "Delete to Recycle Bin; hold Shift to delete permanently")
+        tr!("刪除到資源回收筒；按住 Shift 永久刪除", "Delete to Recycle Bin; hold Shift to delete permanently", "ごみ箱へ削除します。Shiftキーを押しながら操作すると完全に削除されます")
     }
 }
 
@@ -419,7 +421,7 @@ fn recycle_needs_confirm() -> bool {
 
 /// 資料夾清單的狀態文字（項目數、無法讀取的項目數）。
 pub(super) fn folder_status(count: usize, skipped: usize) -> String {
-    trn!(count; "{} 個項目", "{} item", "{} items", group_digits(count as u64)) + &if skipped > 0 { trf!("  ·  {} 個無法讀取", "  ·  {} unreadable", skipped) } else { String::new() }
+    trn!(count; "{} 個項目", "{} item", "{} items", "{} 件", group_digits(count as u64)) + &if skipped > 0 { trf!("  ·  {} 個無法讀取", "  ·  {} unreadable", "  · {}件読み取り不可", skipped) } else { String::new() }
 }
 
 /// 背景工作把結果交回 UI 執行緒。
@@ -482,8 +484,8 @@ pub fn tab_model(side: Side) -> tabs::Model {
             .tabs
             .iter()
             .map(|id| match a.tabs.get(id) {
-                Some(t) if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin").to_string(),
-                Some(t) if t.recent => tr!("最近使用", "Recent").to_string(),
+                Some(t) if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").to_string(),
+                Some(t) if t.recent => tr!("最近使用", "Recent", "最近").to_string(),
                 Some(t) => a.location_title(&t.display_path()),
                 None => String::new(),
             })
@@ -843,6 +845,8 @@ pub struct App {
     pub(super) selection_flushed: f64,
     /// 清單內建的框選開始了（圖示等檢視；見 `drag_selecting`）
     pub(super) builtin_marquee: [bool; 2],
+    /// 剛剛按在清單空白處的那一下（哪一欄、哪個分頁）：第二下也在同一處的空白才回上一層
+    pub(super) blank_click: Option<(Side, feather_core::workspace::TabId)>,
     /// 視窗失去作用時記住焦點，切回來時還原（一般視窗沒有對話方塊管理員代勞）。
     last_focus: HWND,
     /// 路徑列目前是可輸入的文字框（否則顯示麵包屑）。
@@ -1006,61 +1010,61 @@ impl App {
         self.chips = chips::create(hwnd);
         let icon = |id: u16, g: char, text: &str, surface: Surface| controls::create(hwnd, id, Kind::Icon(g), text, surface, false);
         let round = |id: u16, g: char, text: &str| controls::create(hwnd, id, Kind::Round(g), text, Surface::Page, false);
-        let sidebar_name = if self.settings.sidebar_collapsed { tr!("展開側欄", "Expand the sidebar") } else { tr!("收合側欄", "Collapse the sidebar") };
+        let sidebar_name = if self.settings.sidebar_collapsed { tr!("展開側欄", "Expand the sidebar", "サイドバーを展開") } else { tr!("收合側欄", "Collapse the sidebar", "サイドバーを折りたたむ") };
         // 側欄收合、展開：側欄右緣中間的小箭頭（位置見 relayout）
         let chevron = if self.settings.sidebar_collapsed { glyph::CHEVRON_RIGHT } else { glyph::CHEVRON_LEFT };
         self.sidebar_btn = controls::create(hwnd, id::SIDEBAR, Kind::Edge(chevron), sidebar_name, Surface::Page, false);
         // 功能列收合、展開：功能列下緣中間的小箭頭
         let (arrow, toolbar_name) = toolbar_arrow(self.settings.toolbar_collapsed);
         self.toolbar_btn = controls::create(hwnd, id::TOOLBAR, Kind::Edge(arrow), toolbar_name, Surface::Page, false);
-        self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back"), Surface::Page);
-        self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward"), Surface::Page);
-        self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up"), Surface::Page);
-        self.refresh_btn = icon(id::REFRESH, glyph::REFRESH, tr!("重新整理", "Refresh"), Surface::Page);
-        self.address = create_edit(hwnd, id::ADDRESS, tr!("資料夾路徑", "Folder path"));
-        self.query = create_edit(hwnd, id::QUERY, tr!("檔名搜尋", "File name search"));
-        let cue = wide(tr!("搜尋檔名…", "Search file names…"));
+        self.back_btn = icon(id::BACK, glyph::BACK, tr!("上一頁", "Back", "戻る"), Surface::Page);
+        self.forward_btn = icon(id::FORWARD, glyph::FORWARD, tr!("下一頁", "Forward", "進む"), Surface::Page);
+        self.up_btn = icon(id::UP, glyph::UP, tr!("上一層", "Up", "上へ"), Surface::Page);
+        self.refresh_btn = icon(id::REFRESH, glyph::REFRESH, tr!("重新整理", "Refresh", "最新の情報に更新"), Surface::Page);
+        self.address = create_edit(hwnd, id::ADDRESS, tr!("資料夾路徑", "Folder path", "フォルダーのパス"));
+        self.query = create_edit(hwnd, id::QUERY, tr!("檔名搜尋", "File name search", "ファイル名検索"));
+        let cue = wide(tr!("搜尋檔名…", "Search file names…", "ファイル名を検索…"));
         send_ptr(self.query, EM_SETCUEBANNER, 1, cue.as_ptr());
-        self.clear_btn = icon(id::CLEAR, glyph::CLOSE, tr!("清除或取消搜尋", "Clear or cancel search"), Surface::Card);
+        self.clear_btn = icon(id::CLEAR, glyph::CLOSE, tr!("清除或取消搜尋", "Clear or cancel search", "検索をクリアまたはキャンセル"), Surface::Card);
         // 不搶焦點：選好範圍後游標仍在搜尋框裡。文字是目前的範圍（sync_search_cue 跟著換）
-        self.scope_btn = controls::create(hwnd, id::SEARCH_SCOPE, Kind::Menu(glyph::FOLDER), tr!("含子資料夾", "Subfolders"), Surface::Card, false);
-        self.search_btn = round(id::SEARCH, glyph::SEARCH, tr!("搜尋檔名", "Search file names"));
+        self.scope_btn = controls::create(hwnd, id::SEARCH_SCOPE, Kind::Menu(glyph::FOLDER), tr!("含子資料夾", "Subfolders", "サブフォルダー"), Surface::Card, false);
+        self.search_btn = round(id::SEARCH, glyph::SEARCH, tr!("搜尋檔名", "Search file names", "ファイル名を検索"));
 
         // 右上角的圓形按鈕：雙欄、設定（深淺色與主題在設定裡）。不顯示側欄的圖示與名稱時，說明按鈕也放在這裡
-        self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"));
-        self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane"));
-        self.pane_btn = round(id::PREVIEW_PANE, glyph::PREVIEW_PANE, tr!("預覽窗格", "Preview pane"));
-        let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings"));
+        self.help_top = round(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help", "ヘルプ"));
+        self.dual_btn = round(id::DUAL, glyph::DUAL, tr!("切換雙欄", "Toggle dual pane", "2 ペイン表示の切り替え"));
+        self.pane_btn = round(id::PREVIEW_PANE, glyph::PREVIEW_PANE, tr!("預覽窗格", "Preview pane", "プレビューウィンドウ"));
+        let settings = round(id::SETTINGS, glyph::SETTINGS, tr!("設定", "Settings", "設定"));
         self.top_buttons = vec![self.help_top, self.pane_btn, self.dual_btn, settings];
 
         // 標題列右側：主要動作是膠囊按鈕，其餘是圓形圖示按鈕
-        let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder"), Surface::Page, false);
+        let new_folder = controls::create(hwnd, id::NEW_FOLDER, Kind::Pill(glyph::NEW_FOLDER), tr!("新增資料夾", "New folder", "新しいフォルダー"), Surface::Page, false);
         self.action_buttons = vec![new_folder];
-        self.empty_btn = controls::create(hwnd, id::EMPTY_BIN, Kind::Pill(glyph::DELETE), tr!("清空回收筒", "Empty bin"), Surface::Page, false);
+        self.empty_btn = controls::create(hwnd, id::EMPTY_BIN, Kind::Pill(glyph::DELETE), tr!("清空回收筒", "Empty bin", "ごみ箱を空にする"), Surface::Page, false);
         // 進到資源回收筒才顯示（見 layout 與 update_action_states）
         unsafe { ShowWindow(self.empty_btn, SW_HIDE) };
         for (cid, g, text) in [
-            (id::CUT, glyph::CUT, tr!("剪下", "Cut")),
-            (id::COPY, glyph::COPY, tr!("複製", "Copy")),
-            (id::PASTE, glyph::PASTE, tr!("貼上", "Paste")),
-            (id::RENAME, glyph::RENAME, tr!("重新命名", "Rename")),
+            (id::CUT, glyph::CUT, tr!("剪下", "Cut", "切り取り")),
+            (id::COPY, glyph::COPY, tr!("複製", "Copy", "コピー")),
+            (id::PASTE, glyph::PASTE, tr!("貼上", "Paste", "貼り付け")),
+            (id::RENAME, glyph::RENAME, tr!("重新命名", "Rename", "名前の変更")),
             (id::DELETE, glyph::DELETE, delete_tip(false)),
-            (id::COPY_ACROSS, glyph::COPY_ACROSS, tr!("複製到另一欄", "Copy to the other pane")),
-            (id::PROPERTIES, glyph::PROPERTIES, tr!("內容", "Properties")),
+            (id::COPY_ACROSS, glyph::COPY_ACROSS, tr!("複製到另一欄", "Copy to the other pane", "もう一方のペインにコピー")),
+            (id::PROPERTIES, glyph::PROPERTIES, tr!("內容", "Properties", "プロパティ")),
         ] {
             self.action_buttons.push(round(cid, g, text));
         }
         // 最右邊：排序與檢視（顯示隱藏項目、副檔名在「檢視 › 顯示」裡）
         self.status_view_btns = self.create_status_views();
-        self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort"), Surface::Page, false);
-        self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View"), Surface::Page, false);
+        self.sort_btn = controls::create(hwnd, id::SORT_MENU, Kind::Menu(glyph::SORT), tr!("排序", "Sort", "並べ替え"), Surface::Page, false);
+        self.view_btn = controls::create(hwnd, id::VIEW_MENU, Kind::Menu(glyph::VIEW_DETAILS), tr!("檢視", "View", "表示"), Surface::Page, false);
         // 這一列的圖示跟著「工具列圖示大小」（設定 › 檔案瀏覽）
         for b in self.action_buttons.iter().chain([&self.empty_btn, &self.sort_btn, &self.view_btn]) {
             controls::set_toolbar(*b);
         }
 
         // 側欄
-        self.help_btn = icon(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help"), Surface::Sidebar);
+        self.help_btn = icon(id::HELP, glyph::HELP_CIRCLE, tr!("使用說明", "Help", "ヘルプ"), Surface::Sidebar);
         controls::set_subtle(self.help_btn);
         self.tree = self.create_tree();
         self.lists = [self.create_list(id::LIST_LEFT, Side::Left), self.create_list(id::LIST_RIGHT, Side::Right)];
@@ -1070,38 +1074,11 @@ impl App {
         self.inspector.hwnd = super::inspector::create(hwnd);
         self.crumb_menu.popup = crumbmenu::create_popup(hwnd);
 
+        self.tooltip = super::tooltip::create(hwnd, super::tooltip::KEY_HINT);
+        // 所在位置的提示：位置由程式決定（貼在那一格下方），不是滑鼠停著就自己出現
+        self.loc_tip = super::tooltip::create(hwnd, 0);
         unsafe {
-            let class = wide("tooltips_class32");
-            self.tooltip = CreateWindowExW(
-                WS_EX_TOPMOST,
-                class.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                0,
-                0,
-                0,
-                0,
-                hwnd,
-                0,
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            );
             SendMessageW(self.tooltip, TTM_SETMAXTIPWIDTH, 0, self.s(400) as LPARAM);
-            // 所在位置的提示：位置由程式決定（貼在那一格下方），不是滑鼠停著就自己出現
-            self.loc_tip = CreateWindowExW(
-                WS_EX_TOPMOST,
-                class.as_ptr(),
-                std::ptr::null(),
-                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                0,
-                0,
-                0,
-                0,
-                hwnd,
-                0,
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
-            );
             let mut empty = [0u16; 1];
             let info = TOOLINFOW {
                 cbSize: std::mem::size_of::<TOOLINFOW>() as u32,
@@ -1141,7 +1118,7 @@ impl App {
             name = self.keymap.with_hint(title, cmd, "\t");
             set_window_text(target, &name);
         }
-        let mut text = wide(&name.replace('\t', " · "));
+        let mut text = wide(&name.replace('\t', super::tooltip::HINT_SEPARATOR));
         let info = TOOLINFOW {
             cbSize: std::mem::size_of::<TOOLINFOW>() as u32,
             uFlags: TTF_IDISHWND | TTF_SUBCLASS,
@@ -1154,6 +1131,17 @@ impl App {
             lpReserved: std::ptr::null_mut(),
         };
         send_ptr(self.tooltip, message, 0, &info);
+    }
+
+    /// 提示框的外觀（換主題、換縮放時重新套一次）：按鈕、所在位置，以及清單自帶的完整名稱提示
+    pub(super) fn style_tips(&self) {
+        super::tooltip::attach(self.tooltip, super::tooltip::KEY_HINT);
+        super::tooltip::attach(self.loc_tip, 0);
+        for list in self.lists {
+            if list != 0 {
+                super::tooltip::attach(send(list, LVM_GETTOOLTIPS, 0, 0) as HWND, 0);
+            }
+        }
     }
 
     fn apply_fonts(&self) {
@@ -1199,16 +1187,9 @@ impl App {
         }
         self.style_tree();
         unsafe {
-            for tip in [self.tooltip, self.loc_tip] {
-                if p.dark {
-                    let name = wide("DarkMode_Explorer");
-                    SetWindowTheme(tip, name.as_ptr(), std::ptr::null());
-                } else {
-                    SetWindowTheme(tip, std::ptr::null(), std::ptr::null());
-                }
-            }
             InvalidateRect(self.hwnd, std::ptr::null(), 1);
         }
+        self.style_tips();
         let mut all: Vec<HWND> = vec![
             self.address,
             self.query,
@@ -1375,13 +1356,13 @@ impl App {
         controls::set_checked(self.pane_btn, self.settings.preview_pane);
         if !self.op_busy && !self.footer_sticky {
             let where_ = if !self.ws.dual {
-                tr!("單欄", "Single pane")
+                tr!("單欄", "Single pane", "シングルペイン")
             } else if side == Side::Left {
-                tr!("左欄", "Left pane")
+                tr!("左欄", "Left pane", "左ペイン")
             } else {
-                tr!("右欄", "Right pane")
+                tr!("右欄", "Right pane", "右側のペイン")
             };
-            self.footer = trn!(self.ws.tab_count(); "{} 個分頁 · {}", "{} tab · {}", "{} tabs · {}", self.ws.tab_count(), where_);
+            self.footer = trn!(self.ws.tab_count(); "{} 個分頁 · {}", "{} tab · {}", "{} tabs · {}", "{} タブ · {}", self.ws.tab_count(), where_);
         }
         let info = self.compute_footer_info(side);
         self.set_footer_info(info);
@@ -1600,8 +1581,8 @@ impl App {
     }
 
     pub(super) fn show_error(&mut self, text: &str) {
-        self.set_footer(tr!("無法完成操作", "Couldn't complete the operation").into());
-        dialog::error(self.hwnd, tr!("無法完成操作", "Couldn't complete the operation"), text);
+        self.set_footer(tr!("無法完成操作", "Couldn't complete the operation", "操作を完了できませんでした").into());
+        dialog::error(self.hwnd, tr!("無法完成操作", "Couldn't complete the operation", "操作を完了できませんでした"), text);
     }
 
     fn restore_focus(&self) {

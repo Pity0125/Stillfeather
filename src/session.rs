@@ -86,17 +86,17 @@ impl Session {
 
     pub fn from_json(text: &str) -> Result<Session, String> {
         if text.len() as u64 > MAX_FILE_BYTES {
-            return Err(tr!("分頁記錄超過大小限制。", "The tab record is larger than the size limit.").into());
+            return Err(tr!("分頁記錄超過大小限制。", "The tab record is larger than the size limit.", "タブのレコードがサイズ制限を超えています。").into());
         }
         let root = json::parse(text)?;
         if !matches!(root, Value::Obj(_)) {
-            return Err(tr!("分頁記錄必須是 JSON 物件。", "The tab record must be a JSON object.").into());
+            return Err(tr!("分頁記錄必須是 JSON 物件。", "The tab record must be a JSON object.", "タブのレコードはJSONオブジェクトである必要があります。").into());
         }
         let mut s = Session::default();
         match root.get("Dual") {
             None | Some(Value::Null) => {}
             Some(Value::Bool(b)) => s.dual = *b,
-            Some(_) => return Err(tr!("Dual 必須是 true 或 false。", "Dual must be true or false.").into()),
+            Some(_) => return Err(tr!("Dual 必須是 true 或 false。", "Dual must be true or false.", "Dualはtrueまたはfalseである必要があります。").into()),
         }
         s.active = index(&root, "Active")?;
         for (key, slot) in [("Left", &mut s.left), ("Right", &mut s.right)] {
@@ -109,15 +109,15 @@ impl Session {
                             for item in items {
                                 match item {
                                     Value::Str(p) => slot.tabs.push(p.clone()),
-                                    _ => return Err(tr!("分頁必須是字串陣列。", "Tabs must be an array of strings.").into()),
+                                    _ => return Err(tr!("分頁必須是字串陣列。", "Tabs must be an array of strings.", "Tabsは文字列の配列である必要があります。").into()),
                                 }
                             }
                         }
-                        Some(_) => return Err(tr!("分頁必須是字串陣列。", "Tabs must be an array of strings.").into()),
+                        Some(_) => return Err(tr!("分頁必須是字串陣列。", "Tabs must be an array of strings.", "Tabsは文字列の配列である必要があります。").into()),
                     }
                     slot.selected = index(v, "Selected")?;
                 }
-                Some(_) => return Err(trf!("{key} 必須是物件。", "{key} must be an object.")),
+                Some(_) => return Err(trf!("{key} 必須是物件。", "{key} must be an object.", "{key} はオブジェクトである必要があります。")),
             }
         }
         Ok(s.sanitize())
@@ -128,7 +128,7 @@ fn index(v: &Value, key: &str) -> Result<usize, String> {
     match v.get(key) {
         None | Some(Value::Null) => Ok(0),
         Some(Value::Num(n)) if n.fract() == 0.0 && *n >= 0.0 && *n < 1e6 => Ok(*n as usize),
-        Some(_) => Err(trf!("{key} 必須是非負整數。", "{key} must be a non-negative integer.")),
+        Some(_) => Err(trf!("{key} 必須是非負整數。", "{key} must be a non-negative integer.", "{key} は負でない整数である必要があります。")),
     }
 }
 

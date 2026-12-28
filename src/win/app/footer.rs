@@ -38,36 +38,36 @@ impl App {
         if t.search_mode {
             let q = t.query.trim();
             let title = match (t.search_global, q.is_empty()) {
-                _ if t.recent => tr!("最近使用的檔案", "Recent files").into(),
-                _ if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin").into(),
-                (true, false) => trf!("在整台電腦搜尋「{}」", "Searching the whole PC for “{}”", q),
-                (false, false) => trf!("搜尋「{}」", "Search “{}”", q),
-                (true, true) => tr!("在整台電腦依篩選條件搜尋", "Searching the whole PC by filters").into(),
-                (false, true) => tr!("依篩選條件搜尋", "Search by filters").into(),
+                _ if t.recent => tr!("最近使用的檔案", "Recent files", "最近使用したファイル").into(),
+                _ if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").into(),
+                (true, false) => trf!("在整台電腦搜尋「{}」", "Searching the whole PC for “{}”", "PC全体で「{}」を検索中", q),
+                (false, false) => trf!("搜尋「{}」", "Search “{}”", "「{}」を検索", q),
+                (true, true) => tr!("在整台電腦依篩選條件搜尋", "Searching the whole PC by filters", "フィルターでPC全体を検索中").into(),
+                (false, true) => tr!("依篩選條件搜尋", "Search by filters", "フィルターで検索").into(),
             };
             // 搜尋完成、有篩選條件：「找到 86 個 · 篩選：文件、本週、> 10 MB · 清除篩選」
-            if filtered && !t.searching && !t.status.starts_with(tr!("無法", "Couldn't")) && !t.status.starts_with(tr!("已取消", "Cancelled")) {
+            if filtered && !t.searching && !feather_core::i18n::is_problem_status(&t.status) {
                 let n = t.row_count();
                 let mut parts =
-                    vec![if n == 0 { tr!("找不到符合的項目", "Nothing matches").to_string() } else { trn!(n; "找到 {} 個", "Found {}", "Found {}", group_digits(n as u64)) }];
+                    vec![if n == 0 { tr!("找不到符合的項目", "Nothing matches", "一致するものはありません").to_string() } else { trn!(n; "找到 {} 個", "Found {}", "Found {}", "{}件見つかりました", group_digits(n as u64)) }];
                 if t.truncated {
-                    parts.push(tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)").into());
+                    parts.push(tr!("結果已達上限（未完整搜尋）", "Result limit reached (search incomplete)", "結果の上限に達しました（検索は完了していません）").into());
                 }
-                parts.push(trf!("篩選：{}", "Filters: {}", t.condition_text()));
+                parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
                 return (title, parts.join(" · "), true);
             }
             return (title, t.status.clone(), false);
         }
-        if t.loading || t.restored || t.path.is_empty() || t.status.starts_with(tr!("無法", "Couldn't")) || t.status.starts_with(tr!("已取消", "Cancelled")) {
+        if t.loading || t.restored || t.path.is_empty() || feather_core::i18n::is_problem_status(&t.status) {
             return (t.status.clone(), String::new(), false);
         }
         let s = &t.summary;
         let total = s.folders + s.files;
-        let title = trn!(total; "{} 個項目", "{} item", "{} items", group_digits(total as u64));
+        let title = trn!(total; "{} 個項目", "{} item", "{} items", "{} 件", group_digits(total as u64));
         if t.path == paths::NETWORK_PAGE && !filtered {
             return (title, self.network_summary(&t.entries), false);
         }
-        let mut parts = vec![trn!(s.folders; "{} 個資料夾", "{} folder", "{} folders", group_digits(s.folders as u64)), trn!(s.files; "{} 個檔案", "{} file", "{} files", group_digits(s.files as u64))];
+        let mut parts = vec![trn!(s.folders; "{} 個資料夾", "{} folder", "{} folders", "{} 個のフォルダー", group_digits(s.folders as u64)), trn!(s.files; "{} 個檔案", "{} file", "{} files", "{} ファイル", group_digits(s.files as u64))];
         if s.files > 0 {
             parts.push(format_size(Some(s.bytes)));
         }
@@ -76,18 +76,18 @@ impl App {
             parts.push(format!("{} {}", self.location_title(&root), feather_core::format::free_space(free)));
         }
         if t.skipped > 0 {
-            parts.push(trf!("{} 個無法讀取", "{} unreadable", group_digits(t.skipped as u64)));
+            parts.push(trf!("{} 個無法讀取", "{} unreadable", "{} 件を読み取れません", group_digits(t.skipped as u64)));
         }
         if filtered {
             let n = t.row_count();
-            parts.push(trf!("篩選：{}", "Filters: {}", t.condition_text()));
-            parts.push(if n == 0 { tr!("沒有符合的項目", "Nothing matches").into() } else { trf!("顯示 {} 項", "Showing {}", group_digits(n as u64)) });
+            parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
+            parts.push(if n == 0 { tr!("沒有符合的項目", "Nothing matches", "一致するものはありません").into() } else { trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(n as u64)) });
             // 邊打邊篩時提示 Enter 會搜尋到哪裡
             if t.live.is_some() {
                 let hint = match self.search_scope() {
-                    Some(search::ScopeChoice::Here) => Some(tr!("按 Enter 搜尋這個資料夾", "Press Enter to search this folder")),
-                    Some(search::ScopeChoice::Subfolders) => Some(tr!("按 Enter 搜尋子資料夾", "Press Enter to search subfolders")),
-                    Some(search::ScopeChoice::Computer) => Some(tr!("按 Enter 搜尋整台電腦", "Press Enter to search this PC")),
+                    Some(search::ScopeChoice::Here) => Some(tr!("按 Enter 搜尋這個資料夾", "Press Enter to search this folder", "Enterキーを押してこのフォルダーを検索")),
+                    Some(search::ScopeChoice::Subfolders) => Some(tr!("按 Enter 搜尋子資料夾", "Press Enter to search subfolders", "Enterキーを押してサブフォルダーを検索")),
+                    Some(search::ScopeChoice::Computer) => Some(tr!("按 Enter 搜尋整台電腦", "Press Enter to search this PC", "Enterキーを押してこのPCを検索")),
                     None => None,
                 };
                 parts.extend(hint.map(String::from));
@@ -96,7 +96,7 @@ impl App {
         }
         if t.pick.as_ref().is_some_and(|p| !p.is_all()) {
             // 選擇器的檔案類型藏起了一些檔案
-            parts.push(trf!("顯示 {} 項", "Showing {}", group_digits(t.row_count() as u64)));
+            parts.push(trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(t.row_count() as u64)));
         }
         (title, parts.join(" · "), false)
     }
@@ -176,19 +176,19 @@ impl App {
                 }
                 // 備註欄藏起來、或視窗太窄放不下時，選取後在這裡看得到
                 if let Some(note) = &e.note {
-                    parts.push(trf!("備註：{}", "Note: {}", note));
+                    parts.push(trf!("備註：{}", "Note: {}", "メモ：{}", note));
                 }
-                return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected").to_string(), detail: parts.join(" · "), link: false };
+                return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected", "1個の項目を選択中").to_string(), detail: parts.join(" · "), link: false };
             }
         }
         let detail = self.selection_detail(side, count);
-        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64)), detail, link: false }
+        FooterInfo { title: trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", "{} 件を選択中", group_digits(count as u64)), detail, link: false }
     }
 
     /// 選了好幾個時的說明（狀態列和預覽窗格）：幾個資料夾、幾個檔案、合計大小
     pub(super) fn selection_detail(&self, side: Side, count: usize) -> String {
         if count > 5_000 {
-            return tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)").to_string();
+            return tr!("大小未計算（選取項目過多）", "Size not calculated (too many items selected)", "サイズは計算されていません（選択項目が多すぎます）").to_string();
         }
         // 直接看清單上的項目，不複製（框選時每 0.1 秒就算一次）
         let (mut bytes, mut folders, mut files) = (0u64, 0usize, 0usize);
@@ -204,7 +204,7 @@ impl App {
                 }
             }
         }
-        trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", folders, files, format_size(Some(bytes)))
+        trf!("{} 個資料夾 · {} 個檔案 · {}", "{} folders · {} files · {}", "{} 個のフォルダー · {} ファイル · {}", folders, files, format_size(Some(bytes)))
     }
 
     /// 選取一個資料夾時狀態列的大小：算好的（一分鐘內、之後沒有檔案作業改過）直接用，否則在背景算
@@ -223,7 +223,7 @@ impl App {
             self.cancel_folder_size();
             return Some(feather_core::foldersize::status_text(&r.size));
         }
-        let calculating = tr!("正在計算大小…", "Calculating size…").to_string();
+        let calculating = tr!("正在計算大小…", "Calculating size…", "サイズを計算中…").to_string();
         if self.folder_size_job.as_ref().is_some_and(|(k, c)| *k == key && !c.load(Ordering::Relaxed)) {
             return Some(calculating);
         }

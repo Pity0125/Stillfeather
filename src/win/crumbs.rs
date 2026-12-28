@@ -66,7 +66,7 @@ pub fn create(parent: HWND) -> HWND {
         drop: None,
     });
     let class = wide(CRUMBS_CLASS);
-    let name = wide(tr!("目前位置", "Current location"));
+    let name = wide(tr!("目前位置", "Current location", "現在の場所"));
     unsafe {
         let hwnd = CreateWindowExW(
             0,
@@ -410,7 +410,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         busy |= anim::running(&d.hint);
         let hv = anim::value(&d.hint);
         if hv > 0.001 {
-            let text = tr!("點一下或按 Ctrl+E 輸入路徑", "Click or press Ctrl+E to type a path");
+            let text = tr!("點一下或按 Ctrl+E 輸入路徑", "Click or press Ctrl+E to type a path", "クリックするかCtrl+Eを押してパスを入力");
             let used = l.arrows.last().map_or(0, |(_, r)| r.right);
             let tw = theme::text_width(dc, text, t.fonts.body_small);
             let hr = RECT { left: rect.right - t.s(10) - tw, right: rect.right - t.s(10), ..rect };

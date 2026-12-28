@@ -108,12 +108,12 @@ impl App {
 
     /// 選單上顯示的「復原…」文字；沒有可復原的操作時為 None。
     pub(super) fn undo_label(&self) -> Option<String> {
-        self.history.last().map(|a| trf!("復原{}", "Undo {}", a.label()))
+        self.history.last().map(|a| trf!("復原{}", "Undo {}", "{}を元に戻す", a.label()))
     }
 
     pub(super) fn undo(&mut self) {
         if self.op_busy {
-            self.set_footer(tr!("請等目前的檔案操作完成再復原", "Wait for the current file operation to finish before undoing").into());
+            self.set_footer(tr!("請等目前的檔案操作完成再復原", "Wait for the current file operation to finish before undoing", "現在のファイル操作が終わってから元に戻してください").into());
             return;
         }
         self.inspector.release_file();
@@ -121,7 +121,7 @@ impl App {
         self.notes_check_waiting();
         loop {
             let Some(action) = self.history.pop() else {
-                self.set_footer(tr!("沒有可以復原的操作", "There's nothing to undo").into());
+                self.set_footer(tr!("沒有可以復原的操作", "There's nothing to undo", "元に戻す操作がありません").into());
                 return;
             };
             match action {
@@ -139,9 +139,9 @@ impl App {
                             self.follow_renames(&[(to.clone(), from.clone())]);
                             self.refresh_after_undo(std::slice::from_ref(&from));
                             self.rename_search_rows(&[(to.clone(), from.clone())]);
-                            self.set_footer(trf!("已復原重新命名：「{}」改回「{}」", "Undid rename: “{}” is back to “{}”", paths::file_name(&to), paths::file_name(&from)));
+                            self.set_footer(trf!("已復原重新命名：「{}」改回「{}」", "Undid rename: “{}” is back to “{}”", "名前の変更を元に戻しました。「{}」が「{}」に戻りました", paths::file_name(&to), paths::file_name(&from)));
                         }
-                        Err(e) => self.show_error(&trf!("無法復原重新命名：{e}", "Couldn't undo the rename: {e}")),
+                        Err(e) => self.show_error(&trf!("無法復原重新命名：{e}", "Couldn't undo the rename: {e}", "名前の変更を元に戻せませんでした：{e}")),
                     }
                     return;
                 }
@@ -168,6 +168,7 @@ impl App {
                         self.show_error(&trf!(
                             "已改回 {} 個項目，{} 個無法改回：{}",
                             "Renamed {} items back; {} couldn't be renamed back: {}",
+                            "{} 個の項目の名前を元に戻しました。{} 個は元に戻せませんでした: {}",
                             restored.len(),
                             errors.len(),
                             e
@@ -178,7 +179,8 @@ impl App {
                             n;
                             "已復原重新命名：{n} 個項目改回原本的名稱",
                             "Undid rename: {n} item is back to its old name",
-                            "Undid rename: {n} items are back to their old names"
+                            "Undid rename: {n} items are back to their old names",
+                            "名前の変更を元に戻しました。{n} 個の項目が元の名前に戻りました"
                         ));
                     }
                     return;
@@ -207,11 +209,11 @@ impl App {
                     }
                     self.refresh_after_undo(&restored);
                     if let Some(e) = errors.first() {
-                        self.show_error(&trf!("已搬回 {} 個項目，{} 個無法搬回：{}", "Moved {} items back; {} couldn't be moved back: {}", restored.len(), errors.len(), e));
+                        self.show_error(&trf!("已搬回 {} 個項目，{} 個無法搬回：{}", "Moved {} items back; {} couldn't be moved back: {}", "{} 個の項目を戻しました。{} 個は戻せませんでした：{}", restored.len(), errors.len(), e));
                     } else if removed {
-                        self.set_footer(trn!(restored.len(); "已復原移到新資料夾：{} 個項目搬回原處，資料夾已刪除", "Undid move to a new folder: {} item is back and the folder was removed", "Undid move to a new folder: {} items are back and the folder was removed", restored.len()));
+                        self.set_footer(trn!(restored.len(); "已復原移到新資料夾：{} 個項目搬回原處，資料夾已刪除", "Undid move to a new folder: {} item is back and the folder was removed", "Undid move to a new folder: {} items are back and the folder was removed", "新しいフォルダーへの移動を元に戻しました。{} 個の項目が戻り、フォルダーは削除されました", restored.len()));
                     } else {
-                        self.set_footer(trf!("已把 {} 個項目搬回原處；「{}」裡還有其他東西，沒有刪除", "Moved {} items back; “{}” still has other things in it, so it was kept", restored.len(), paths::file_name(&folder)));
+                        self.set_footer(trf!("已把 {} 個項目搬回原處；「{}」裡還有其他東西，沒有刪除", "Moved {} items back; “{}” still has other things in it, so it was kept", "{} 個の項目を元に戻しました。「{}」にはまだ他のものが入っているため、残しました", restored.len(), paths::file_name(&folder)));
                     }
                     return;
                 }
@@ -241,9 +243,9 @@ impl App {
                         CreatedState::Changed => {
                             let name = paths::file_name(&path);
                             self.set_footer(if is_dir {
-                                trf!("「{}」裡已經有東西，沒有刪除", "“{}” has things in it now, so it wasn't deleted", name)
+                                trf!("「{}」裡已經有東西，沒有刪除", "“{}” has things in it now, so it wasn't deleted", "「{}」には現在中身があるため、削除されませんでした", name)
                             } else {
-                                trf!("「{}」的內容已經改過，沒有刪除", "“{}” has been changed, so it wasn't deleted", name)
+                                trf!("「{}」的內容已經改過，沒有刪除", "“{}” has been changed, so it wasn't deleted", "「{}」は変更されているため、削除されませんでした", name)
                             });
                         }
                         CreatedState::Untouched => self.delete_created(path, is_dir, stamp),
@@ -262,7 +264,7 @@ impl App {
                 Ok(()) => {
                     self.notes_deleted(std::slice::from_ref(&path), true);
                     self.refresh_after_undo(&[]);
-                    self.set_footer(trf!("已復原新增：「{}」已刪除", "Undid new item: “{}” was deleted", paths::file_name(&path)));
+                    self.set_footer(trf!("已復原新增：「{}」已刪除", "Undid new item: “{}” was deleted", "新規作成を元に戻しました。「{}」を削除しました", paths::file_name(&path)));
                     return;
                 }
                 Err(e) => e,
@@ -275,7 +277,7 @@ impl App {
                     return;
                 }
                 InUse::NotLocked => {
-                    self.show_error(&trf!("無法復原新增：{e}", "Couldn't undo the new item: {e}"));
+                    self.show_error(&trf!("無法復原新增：{e}", "Couldn't undo the new item: {e}", "新しい項目の作成を元に戻せませんでした：{e}"));
                     return;
                 }
             }
@@ -285,7 +287,7 @@ impl App {
     fn run_undo(&mut self, action: Action) {
         self.op_busy = true;
         self.op_pending = None;
-        self.set_footer(trf!("正在復原{}…", "Undoing {}…", action.label()));
+        self.set_footer(trf!("正在復原{}…", "Undoing {}…", "{}を元に戻しています…", action.label()));
         // 資料夾大小：先停下要移回去的項目，做完把改到的地方重算
         let (sources, changed): (Vec<String>, Vec<String>) = match &action {
             Action::Move { items, .. } => (items.iter().map(|(_, to)| to.clone()).collect(), items.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect()),

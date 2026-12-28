@@ -99,12 +99,12 @@ impl State {
         let changes = self.plan.iter().filter(|p| p.will_rename()).count();
         let problems = self.plan.iter().filter(|p| p.problem.is_some()).count();
         let mut text = if changes == 0 && problems == 0 {
-            tr!("還沒有要改的名稱：在上面輸入要尋找與取代的文字，或加上編號。", "Nothing to rename yet: type what to find and replace above, or add numbers.").to_string()
+            tr!("還沒有要改的名稱：在上面輸入要尋找與取代的文字，或加上編號。", "Nothing to rename yet: type what to find and replace above, or add numbers.", "名前を変更する対象がまだありません。上で検索と置換の文字列を入力するか、番号を追加してください。").to_string()
         } else {
-            trf!("會改名 {} 個項目。", "{} items will be renamed.", changes)
+            trf!("會改名 {} 個項目。", "{} items will be renamed.", "{} 件の名前が変更されます。", changes)
         };
         if problems > 0 {
-            text.push_str(&trf!(" {} 個有問題（標成橘色），不會改名。", " {} have problems (in orange) and won't be renamed.", problems));
+            text.push_str(&trf!(" {} 個有問題（標成橘色），不會改名。", " {} have problems (in orange) and won't be renamed.", " {}件に問題があるため（オレンジ色で表示）、名前は変更されません。", problems));
         }
         set_window_text(self.summary, &text);
         controls::set_enabled(self.ok, changes > 0);
@@ -128,9 +128,9 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     // 跟著文字大小放大；放不進螢幕的工作區時縮小（最小 100%）
     let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
     let fonts = Fonts::new(percent);
-    let heading = trf!("重新命名 {} 個項目", "Rename {} items", items.len());
+    let heading = trf!("重新命名 {} 個項目", "Rename {} items", "{} 個の項目の名前を変更", items.len());
     let (cw, ch) = (table::px(BASE_W, percent), table::px(BASE_H, percent));
-    let dlg = modal::create(owner, CLASS, tr!("重新命名", "Rename"), cw, ch, &work);
+    let dlg = modal::create(owner, CLASS, tr!("重新命名", "Rename", "名前の変更"), cw, ch, &work);
     if dlg == 0 {
         return None;
     }
@@ -166,19 +166,19 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     let field_x = x0 + k(LABEL_W);
     // 尋找、取代為
     let mut y = k(64);
-    table::label(dlg, tr!("尋找", "Find"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
-    st.find = edit(dlg, ID_FIND, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("要找的文字（留空：整個名稱換掉）", "Text to find (leave empty to replace the whole name)"));
+    table::label(dlg, tr!("尋找", "Find", "検索"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
+    st.find = edit(dlg, ID_FIND, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("要找的文字（留空：整個名稱換掉）", "Text to find (leave empty to replace the whole name)", "検索するテキスト（空欄にすると名前全体を置換します）"));
     y += k(ROW_H) + k(10);
-    table::label(dlg, tr!("取代為", "Replace with"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
-    st.replace = edit(dlg, ID_REPLACE, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("新的文字（留空：刪掉找到的文字）", "New text (leave empty to remove what's found)"));
+    table::label(dlg, tr!("取代為", "Replace with", "置換後"), RECT::new(x0, y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
+    st.replace = edit(dlg, ID_REPLACE, RECT::new(field_x, y, right - field_x, k(ROW_H)), &mut st, ES_AUTOHSCROLL, tr!("新的文字（留空：刪掉找到的文字）", "New text (leave empty to remove what's found)", "新しい文字列（空欄にすると、見つかった文字列を削除します）"));
     y += k(ROW_H) + k(10);
-    let toggle_w = k(170);
-    st.case = table::button(dlg, ID_CASE, Kind::Toggle, tr!("區分大小寫", "Match case"), RECT::new(field_x, y, toggle_w, k(30)), &st.fonts);
-    st.ext = table::button(dlg, ID_EXT, Kind::Toggle, tr!("連副檔名一起改", "Include extension"), RECT::new(field_x + toggle_w + k(12), y, k(200), k(30)), &st.fonts);
+    let toggle_w = k(tr!(170, 170, 190)); // 日文「大文字と小文字を区別する」比較長
+    st.case = table::button(dlg, ID_CASE, Kind::Toggle, tr!("區分大小寫", "Match case", "大文字と小文字を区別する"), RECT::new(field_x, y, toggle_w, k(30)), &st.fonts);
+    st.ext = table::button(dlg, ID_EXT, Kind::Toggle, tr!("連副檔名一起改", "Include extension", "拡張子も含める"), RECT::new(field_x + toggle_w + k(12), y, k(200), k(30)), &st.fonts);
     // 編號
     y += k(30) + k(18);
-    table::label(dlg, tr!("編號", "Numbers"), RECT::new(x0, y, k(LABEL_W), k(30)), st.fonts.normal, 0);
-    let seg_labels = [tr!("不加", "None"), tr!("加在前面", "Before"), tr!("加在後面", "After")];
+    table::label(dlg, tr!("編號", "Numbers", "番号"), RECT::new(x0, y, k(LABEL_W), k(30)), st.fonts.normal, 0);
+    let seg_labels = [tr!("不加", "None", "なし"), tr!("加在前面", "Before", "前に追加"), tr!("加在後面", "After", "後ろに追加")];
     let seg_w = k(104);
     for (i, text) in seg_labels.iter().enumerate() {
         st.number[i] = table::button(dlg, ID_NUM_FIRST + i as u16, Kind::Segment, text, RECT::new(field_x + i as i32 * (seg_w + k(6)), y, seg_w, k(30)), &st.fonts);
@@ -187,15 +187,15 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     y += k(30) + k(10);
     let small = k(64);
     let mut x = field_x;
-    table::label(dlg, tr!("從", "Start at"), RECT::new(x, y, k(58), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("從", "Start at", "開始"), RECT::new(x, y, k(58), k(ROW_H)), st.fonts.normal, 0);
     x += k(58);
     st.start = edit(dlg, ID_START, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_NUMBER, "");
     x += small + k(18);
-    table::label(dlg, tr!("位數", "Digits"), RECT::new(x, y, k(52), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("位數", "Digits", "桁数"), RECT::new(x, y, k(52), k(ROW_H)), st.fonts.normal, 0);
     x += k(52);
     st.digits = edit(dlg, ID_DIGITS, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_NUMBER, "");
     x += small + k(18);
-    table::label(dlg, tr!("分隔", "Separator"), RECT::new(x, y, k(70), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("分隔", "Separator", "区切り文字"), RECT::new(x, y, k(70), k(ROW_H)), st.fonts.normal, 0);
     x += k(70);
     st.sep = edit(dlg, ID_SEP, RECT::new(x, y, small, k(ROW_H)), &mut st, ES_AUTOHSCROLL, "");
     set_window_text(st.start, "1");
@@ -210,18 +210,18 @@ pub fn show(owner: HWND, items: Vec<Item>, known: HashMap<String, HashSet<String
     let note_h = k(44);
     let list_rect = RECT::new(x0, y, right - x0, (bar_top - k(14) - note_h - k(8)) - y);
     st.list_rect = list_rect;
-    let columns = [(tr!("原本的名稱", "Current name"), 36), (tr!("新名稱", "New name"), 36), (tr!("說明", "Note"), 28)];
+    let columns = [(tr!("原本的名稱", "Current name", "現在の名前"), 36), (tr!("新名稱", "New name", "新しい名前"), 36), (tr!("說明", "Note", "メモ"), 28)];
     st.list = table::list(dlg, ID_LIST, list_rect, &columns, st.fonts.normal, k(4), &mut st.thin);
     st.summary = table::label(dlg, "", RECT::new(x0, list_rect.bottom + k(8), right - x0, note_h), st.fonts.normal, ID_SUMMARY);
     // 底部：重新命名、取消
     let by = bar_top + (k(68) - k(36)) / 2;
-    let cancel = table::button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
-    st.ok = table::button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
+    let cancel = table::button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel", "キャンセル"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
+    st.ok = table::button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename", "名前の変更"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
     controls::set_primary(st.ok);
     let _ = cancel;
     table::label(
         dlg,
-        tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo all of it."),
+        tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo all of it.", "Ctrl+Zを 1 回押すと、すべて元に戻ります。"),
         RECT::new(x0, by, right - k(96) - k(10) - k(120) - k(12) - x0, k(36)),
         st.fonts.normal,
         ID_NOTE,
@@ -289,7 +289,7 @@ unsafe fn on_notify(st: &mut State, lparam: LPARAM) -> Option<LRESULT> {
             let (Some(it), Some(p)) = (st.items.get(i), st.plan.get(i)) else { return Some(0) };
             let text = match info.item.iSubItem {
                 0 => it.name.clone(),
-                1 if p.unchanged => tr!("（不變）", "(unchanged)").to_string(),
+                1 if p.unchanged => tr!("（不變）", "(unchanged)", "（変更なし）").to_string(),
                 1 => p.new_name.clone(),
                 2 => p.problem.map(|x| x.label().to_string()).unwrap_or_default(),
                 _ => String::new(),

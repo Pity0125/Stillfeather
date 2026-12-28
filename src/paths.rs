@@ -457,12 +457,12 @@ pub fn drive_name(root: &str, label: &str, kind: DriveKind) -> Option<String> {
         label.to_string()
     } else {
         match kind {
-            DriveKind::Fixed => tr!("本機磁碟", "Local Disk"),
-            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive"),
-            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive"),
-            DriveKind::Network => tr!("網路磁碟機", "Network Drive"),
-            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk"),
-            DriveKind::Device => tr!("行動裝置", "Portable Device"),
+            DriveKind::Fixed => tr!("本機磁碟", "Local Disk", "ローカル ディスク"),
+            DriveKind::Removable => tr!("USB 磁碟機", "USB Drive", "USBドライブ"),
+            DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive", "DVDドライブ"),
+            DriveKind::Network => tr!("網路磁碟機", "Network Drive", "ネットワーク ドライブ"),
+            DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk", "RAMディスク"),
+            DriveKind::Device => tr!("行動裝置", "Portable Device", "ポータブルデバイス"),
         }
         .to_string()
     };
@@ -505,6 +505,12 @@ pub const DEVICE_PREFIX: &str = "::this-pc\\";
 
 pub fn is_device_path(p: &str) -> bool {
     p.len() > DEVICE_PREFIX.len() && p.starts_with(DEVICE_PREFIX)
+}
+
+/// 裝置管理員列出的「可攜裝置」介面路徑裡，有沒有可能是手機、相機這類裝置。
+/// 插著的隨身碟、記憶卡也會登記成可攜裝置（路徑是「\\?\SWD#WPDBUSENUM#…」），它們有磁碟代號，不算。
+pub fn may_be_phone_interface(path: &str) -> bool {
+    !path.to_ascii_uppercase().contains("SWD#WPDBUSENUM#")
 }
 
 /// 裝置路徑整理：分隔符號統一、去掉「.」「..」和多餘的反斜線（不能交給 GetFullPathNameW）
@@ -580,7 +586,7 @@ pub fn is_network_listing_dir(dir: &str) -> bool {
 /// 路徑列裡代表「本機」頁的寫法（不分大小寫，結尾的反斜線不算）
 pub fn is_drives_alias(text: &str) -> bool {
     let t = text.trim().trim_end_matches('\\');
-    ["本機", "本机", "此電腦", "此电脑", "this pc", DRIVES_PAGE, "shell:mycomputerfolder", "::{20d04fe0-3aea-1069-a2d8-08002b30309d}"]
+    ["本機", "本机", "此電腦", "此电脑", "this pc", "pc", DRIVES_PAGE, "shell:mycomputerfolder", "::{20d04fe0-3aea-1069-a2d8-08002b30309d}"]
         .iter()
         .any(|a| t.eq_ignore_ascii_case(a))
 }
@@ -589,7 +595,7 @@ pub fn is_drives_alias(text: &str) -> bool {
 pub fn drives_page_title() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::Simplified => "此电脑",
-        _ => tr!("本機", "This PC"),
+        _ => tr!("本機", "This PC", "PC"),
     }
 }
 
@@ -597,14 +603,14 @@ pub fn drives_page_title() -> &'static str {
 pub fn network_page_title() -> &'static str {
     match crate::i18n::lang() {
         crate::i18n::Lang::Simplified => "网络",
-        _ => tr!("網路", "Network"),
+        _ => tr!("網路", "Network", "ネットワーク"),
     }
 }
 
 /// 分頁標題：資料夾名稱，根目錄則顯示整個根路徑。
 pub fn tab_title(path: &str) -> String {
     if path.is_empty() {
-        return tr!("新分頁", "New tab").to_string();
+        return tr!("新分頁", "New tab", "新しいタブ").to_string();
     }
     if path == DRIVES_PAGE {
         return drives_page_title().to_string();
@@ -1024,6 +1030,16 @@ mod tests {
         assert_eq!(resolve_relative(base, "\\\\?\\C:\\x"), None);
         // 沒有目前資料夾（新分頁還沒讀完）
         assert_eq!(resolve_relative("", "abc"), None);
+    }
+
+    #[test]
+    fn storage_volumes_are_not_phones() {
+        // 手機（MTP）與相機
+        assert!(may_be_phone_interface(r"\\?\usb#vid_18d1&pid_4ee1#0123#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
+        assert!(may_be_phone_interface(r"\\?\usb#vid_05ac&pid_12a8&mi_00#6&1&0&0000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
+        // 隨身碟、記憶卡的磁碟區
+        assert!(!may_be_phone_interface(r"\\?\SWD#WPDBUSENUM#_??_USBSTOR#Disk&Ven_A&Prod_B#1&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
+        assert!(!may_be_phone_interface(r"\\?\swd#wpdbusenum#{8c1a}#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
     }
 
     #[test]

@@ -24,8 +24,8 @@ fn name_ptr(name: &[u16]) -> *const u16 {
 
 fn reg_error(code: i32) -> String {
     match code as u32 {
-        5 => tr!("沒有權限修改登錄。", "You don't have permission to change the registry.").into(),
-        c => trf!("登錄錯誤（代碼 {c}）。", "Registry error (code {c})."),
+        5 => tr!("沒有權限修改登錄。", "You don't have permission to change the registry.", "レジストリを変更する権限がありません。").into(),
+        c => trf!("登錄錯誤（代碼 {c}）。", "Registry error (code {c}).", "レジストリエラー（コード {c}）。"),
     }
 }
 
@@ -417,7 +417,7 @@ pub fn picker_enabled() -> bool {
 pub fn enable_picker(dll: &str, exe: &str) -> Result<(), String> {
     if let Some(current) = picker_registered_dll() {
         if !install::is_picker_dll(&current) {
-            return Err(trf!("另一個程式已經取代了 Windows 的開啟檔案視窗（{current}），為了不影響它，沒有變更。", "Another program has already replaced the Windows Open dialog ({current}); it was left unchanged so that program keeps working."));
+            return Err(trf!("另一個程式已經取代了 Windows 的開啟檔案視窗（{current}），為了不影響它，沒有變更。", "Another program has already replaced the Windows Open dialog ({current}); it was left unchanged so that program keeps working.", "別のプログラムがすでにWindowsの「開く」ダイアログを置き換えています（{current}）。そのプログラムが動作し続けるよう、変更しませんでした。"));
         }
     }
     set_string(install::APP_KEY, install::PICKER_EXE_VALUE, exe)?;
@@ -461,10 +461,10 @@ pub fn deployed_picker_path() -> Option<String> {
 /// 把程式資料夾裡的取代元件（`src`）複製到登記的位置（內容相同就不動），回傳它的路徑。
 /// 旁邊再放一份另存新檔用的（同樣的內容、另一個檔名；放不好時另存新檔照樣用 Windows 的視窗）。
 pub fn deploy_picker(src: &str) -> Result<String, String> {
-    let dst = deployed_picker_path().ok_or(tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%."))?;
-    let dir = paths::parent(&dst).ok_or(tr!("位置無效。", "Invalid location."))?;
-    std::fs::create_dir_all(&dir).map_err(|e| trf!("無法建立 {dir}：{e}", "Couldn't create {dir}: {e}"))?;
-    let data = std::fs::read(src).map_err(|e| trf!("無法讀取 {src}：{e}", "Couldn't read {src}: {e}"))?;
+    let dst = deployed_picker_path().ok_or(tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%.", "%LOCALAPPDATA%が見つかりません。"))?;
+    let dir = paths::parent(&dst).ok_or(tr!("位置無效。", "Invalid location.", "場所が無効です。"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| trf!("無法建立 {dir}：{e}", "Couldn't create {dir}: {e}", "{dir}を作成できませんでした：{e}"))?;
+    let data = std::fs::read(src).map_err(|e| trf!("無法讀取 {src}：{e}", "Couldn't read {src}: {e}", "{src}を読み取れませんでした：{e}"))?;
     deploy_copy(&data, &dst)?;
     let _ = deploy_copy(&data, &paths::join(&dir, feather_core::picker::SAVE_DLL_NAME));
     remove_old_picker_copies(&dir);
@@ -478,9 +478,9 @@ fn deploy_copy(data: &[u8], dst: &str) -> Result<(), String> {
     }
     if std::path::Path::new(dst).exists() && std::fs::remove_file(dst).is_err() {
         let old = format!("{dst}.old-{}", unsafe { GetTickCount64() });
-        std::fs::rename(dst, &old).map_err(|e| trf!("無法更新 {dst}（正被其他程式使用）：{e}", "Couldn't update {dst} (it's being used by another program): {e}"))?;
+        std::fs::rename(dst, &old).map_err(|e| trf!("無法更新 {dst}（正被其他程式使用）：{e}", "Couldn't update {dst} (it's being used by another program): {e}", "{dst}を更新できませんでした（別のプログラムで使用中です）：{e}"))?;
     }
-    std::fs::write(dst, data).map_err(|e| trf!("無法寫入 {dst}：{e}", "Couldn't write {dst}: {e}"))
+    std::fs::write(dst, data).map_err(|e| trf!("無法寫入 {dst}：{e}", "Couldn't write {dst}: {e}", "{dst}に書き込めませんでした：{e}"))
 }
 
 /// 刪掉之前改名讓位的舊版（還在使用中的刪不掉，下次再試）

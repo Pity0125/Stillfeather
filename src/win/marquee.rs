@@ -373,6 +373,42 @@ impl App {
         rows.item_at(pt).is_none().then_some(rows)
     }
 
+    /// 「雙擊空白處返回上層」：左鍵按在清單的空白處（不在任何項目上，四種檢視都算）。第一下照常（取消
+    /// 選取、框選），第二下也在空白處就回上一層。改名中、按著 Ctrl／Shift／Alt 時不算。回傳 true 表示
+    /// 這次按下已經處理，清單不用再理。
+    pub(super) fn blank_double_click(&mut self, side: Side, msg: u32, wparam: WPARAM, lparam: LPARAM, renaming: bool) -> bool {
+        let first = self.blank_click.take();
+        if !self.settings.double_click_up || renaming || wparam as u32 & (MK_CONTROL | MK_SHIFT) != 0 || key_down(VK_MENU) {
+            return false;
+        }
+        let list = self.lists[side.index()];
+        let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+        let blank = if self.details(side) {
+            match self.rows(side) {
+                Some(rows) => rows.item_at(pt).is_none(),
+                None => send(list, LVM_GETITEMCOUNT, 0, 0) == 0,
+            }
+        } else {
+            let mut ht = LVHITTESTINFO { pt, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
+            let index = send(list, LVM_HITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM) as i32;
+            index < 0 || ht.flags & LVHT_ONITEM == 0
+        };
+        let Some(id) = self.bound[side.index()].filter(|_| blank) else { return false };
+        if msg == WM_LBUTTONDOWN {
+            self.blank_click = Some((side, id));
+            return false;
+        }
+        if first != Some((side, id)) {
+            return false;
+        }
+        // 換資料夾等清單處理完這個訊息再做
+        unsafe {
+            SetFocus(list);
+            PostMessageW(self.hwnd, super::app::WM_APP_BLANK_UP, id as WPARAM, 0);
+        }
+        true
+    }
+
     /// 清單按下左鍵（或雙擊的第二下）：按在空白處時由這裡接手（回傳 true，清單不再處理這次按下）。
     pub(super) fn marquee_press(&mut self, side: Side, wparam: WPARAM, lparam: LPARAM) -> bool {
         let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };

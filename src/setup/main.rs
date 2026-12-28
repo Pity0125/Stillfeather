@@ -41,7 +41,7 @@ fn main() {
 
 fn message(text: &str) {
     let t = ops::w(text);
-    let c = ops::w(tr!("Stillfeather 安裝程式", "Stillfeather Setup"));
+    let c = ops::w(tr!("Stillfeather 安裝程式", "Stillfeather Setup", "Stillfeatherセットアップ"));
     unsafe {
         MessageBoxW(0, t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONERROR);
     }

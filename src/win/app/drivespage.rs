@@ -10,17 +10,17 @@ use feather_core::paths::DriveKind;
 
 /// 「4 個磁碟」「4 個磁碟、1 個裝置」
 fn count_text(drives: usize, devices: usize) -> String {
-    let text = trn!(drives; "{} 個磁碟", "{} drive", "{} drives", group_digits(drives as u64));
+    let text = trn!(drives; "{} 個磁碟", "{} drive", "{} drives", "{} 台のドライブ", group_digits(drives as u64));
     if devices == 0 {
         return text;
     }
-    let extra = trn!(devices; "{} 個裝置", "{} device", "{} devices", group_digits(devices as u64));
-    format!("{text}{}{extra}", tr!("、", ", "))
+    let extra = trn!(devices; "{} 個裝置", "{} device", "{} devices", "{} 台のデバイス", group_digits(devices as u64));
+    format!("{text}{}{extra}", tr!("、", ", ", "、"))
 }
 
 /// 讀取失敗、已取消之類的狀態：要照樣顯示，不能被磁碟資訊蓋掉
 fn status_is_problem(status: &str) -> bool {
-    status.starts_with(tr!("無法", "Couldn't")) || status.starts_with(tr!("已取消", "Cancelled"))
+    feather_core::i18n::is_problem_status(status)
 }
 
 impl App {
@@ -91,7 +91,7 @@ impl App {
             // 選取視窗沒有「本機」頁：回使用者資料夾
             let target = if self.picker_mode() { fs::profile_dir() } else { paths::DRIVES_PAGE.into() };
             if id == self.active_tab_id() {
-                self.set_footer(trf!("「{}」拔掉了，改為顯示「{}」", "“{}” was unplugged, so “{}” is shown instead", paths::tab_title(&path), paths::tab_title(&target)));
+                self.set_footer(trf!("「{}」拔掉了，改為顯示「{}」", "“{}” was unplugged, so “{}” is shown instead", "「{}」が取り外されたため、代わりに「{}」を表示しています", paths::tab_title(&path), paths::tab_title(&target)));
             }
             self.navigate(id, &target, NavKind::NoHistory, vec![]);
         }

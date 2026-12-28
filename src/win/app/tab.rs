@@ -162,7 +162,7 @@ impl Tab {
             search_global: false,
             recent: false,
             recycle: None,
-            status: tr!("選擇資料夾開始瀏覽", "Select a folder to start browsing").into(),
+            status: tr!("選擇資料夾開始瀏覽", "Select a folder to start browsing", "フォルダーを選択して表示を開始").into(),
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             view: ViewState::default(),
@@ -319,7 +319,7 @@ impl Tab {
         if let Some(f) = self.mark_filter {
             parts.push(f.label().into());
         }
-        parts.join(tr!("、", ", "))
+        parts.join(tr!("、", ", ", "、"))
     }
 
     /// 移除項目（相關性分數跟著移除）

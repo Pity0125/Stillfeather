@@ -62,7 +62,7 @@ impl App {
         let recent: Vec<String> = load_recent_folders().into_iter().filter(|p| there(p)).collect();
         let pinned: Vec<(String, String)> = self.settings.favorites.iter().filter(|p| there(p)).map(|p| (p.clone(), self.favorite_label(p))).collect();
         self.quick_go = Some((recent, pinned));
-        set_cue(self.address, tr!("輸入名稱，前往最近去過或釘選的資料夾", "Type a name to go to a recent or pinned folder"));
+        set_cue(self.address, tr!("輸入名稱，前往最近去過或釘選的資料夾", "Type a name to go to a recent or pinned folder", "名前を入力して、最近使ったフォルダーやピン留めしたフォルダーへ移動"));
         set_window_text(self.address, "");
         self.address_changed();
     }

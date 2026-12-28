@@ -313,8 +313,8 @@ impl App {
         p.type_btn = controls::create(hwnd, id::PICK_TYPE, Kind::Menu(glyph::FILTER), &p.type_label(), Surface::Card, false);
         p.ok_btn = controls::create(hwnd, id::PICK_OK, Kind::Text, &p.req.ok_text(), Surface::Card, false);
         controls::set_primary(p.ok_btn);
-        p.cancel_btn = controls::create(hwnd, id::PICK_CANCEL, Kind::Text, tr!("取消", "Cancel"), Surface::Card, false);
-        p.system_btn = controls::create(hwnd, id::PICK_SYSTEM, Kind::Text, tr!("使用 Windows 視窗", "Use Windows dialog"), Surface::Page, false);
+        p.cancel_btn = controls::create(hwnd, id::PICK_CANCEL, Kind::Text, tr!("取消", "Cancel", "キャンセル"), Surface::Card, false);
+        p.system_btn = controls::create(hwnd, id::PICK_SYSTEM, Kind::Text, tr!("使用 Windows 視窗", "Use Windows dialog", "Windowsのダイアログを使う"), Surface::Page, false);
         controls::set_subtle(p.system_btn);
         let font = self.theme.fonts.ui;
         let name_edit = p.name_edit;
@@ -322,9 +322,9 @@ impl App {
         let file_name = p.req.file_name.clone();
         send(name_edit, WM_SETFONT, font as WPARAM, 1);
         let cue = wide(match p.req.mode {
-            Mode::Folders => tr!("選取資料夾，或輸入路徑", "Select a folder, or type a path"),
-            Mode::Save => tr!("輸入檔案名稱", "Type a file name"),
-            Mode::Files => tr!("選取檔案，或輸入名稱、路徑", "Select files, or type a name or path"),
+            Mode::Folders => tr!("選取資料夾，或輸入路徑", "Select a folder, or type a path", "フォルダーを選択するか、パスを入力してください"),
+            Mode::Save => tr!("輸入檔案名稱", "Type a file name", "ファイル名を入力してください"),
+            Mode::Files => tr!("選取檔案，或輸入名稱、路徑", "Select files, or type a name or path", "ファイルを選択するか、名前またはパスを入力してください"),
         });
         send_ptr(name_edit, EM_SETCUEBANNER, 1, cue.as_ptr());
         if !file_name.is_empty() {
@@ -599,14 +599,14 @@ impl App {
             return;
         }
         if !multi && full.len() > 1 {
-            dialog::Spec::new(Icon::Warning, tr!("只能選一個", "Only one item can be selected")).body(tr!("這個程式一次只接受一個檔案。", "This program accepts only one file at a time.")).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, tr!("只能選一個", "Only one item can be selected", "選択できる項目は1つだけです")).body(tr!("這個程式一次只接受一個檔案。", "This program accepts only one file at a time.", "このプログラムは一度に 1 つのファイルしか受け付けません。")).show(self.hwnd);
             return;
         }
         let missing: Vec<&String> = full.iter().filter(|f| if mode == Mode::Folders { !fs::is_dir(f) } else { !fs::is_file(f) }).collect();
         if !missing.is_empty() && (must_exist || mode == Mode::Folders) {
-            let what = if mode == Mode::Folders { tr!("資料夾", "folder") } else { tr!("檔案", "file") };
+            let what = if mode == Mode::Folders { tr!("資料夾", "folder", "フォルダー") } else { tr!("檔案", "file", "ファイル") };
             let list: Vec<String> = missing.iter().take(5).map(|f| paths::file_name(f).to_string()).collect();
-            dialog::Spec::new(Icon::Warning, &trf!("找不到{what}", "Can't find the {what}")).body(&trf!("{}\n\n請確認名稱是否正確。", "{}\n\nCheck that the name is correct.", list.join("\n"))).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, &trf!("找不到{what}", "Can't find the {what}", "{what}が見つかりません")).body(&trf!("{}\n\n請確認名稱是否正確。", "{}\n\nCheck that the name is correct.", "{}\n\n名前が正しいか確認してください。", list.join("\n"))).show(self.hwnd);
             return;
         }
         self.picker_accept(full);
@@ -662,12 +662,12 @@ impl App {
             return;
         }
         if let Some(c) = picker::invalid_name_char(&name) {
-            dialog::Spec::new(Icon::Warning, tr!("檔名不能用這個字元", "This character can't be used in file names")).body(&trf!("「{c}」不能出現在檔名裡。\n\n檔名不能包含下列字元：\\ / : * ? \" < > |", "“{c}” can't be used in a file name.\n\nFile names can't contain any of these characters: \\ / : * ? \" < > |")).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, tr!("檔名不能用這個字元", "This character can't be used in file names", "この文字はファイル名に使用できません")).body(&trf!("「{c}」不能出現在檔名裡。\n\n檔名不能包含下列字元：\\ / : * ? \" < > |", "“{c}” can't be used in a file name.\n\nFile names can't contain any of these characters: \\ / : * ? \" < > |", "「{c}」はファイル名に使用できません。\n\nファイル名には次の文字を含めることができません：\\ / : * ? \" < > |")).show(self.hwnd);
             self.picker_focus_name();
             return;
         }
         if picker::reserved_name(&name) {
-            dialog::Spec::new(Icon::Warning, tr!("這個名稱不能當檔名", "This name can't be used as a file name")).body(&trf!("「{file}」是 Windows 保留給裝置的名稱，請換一個名稱。", "“{file}” is reserved by Windows for a device. Choose a different name.")).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, tr!("這個名稱不能當檔名", "This name can't be used as a file name", "この名前はファイル名に使えません")).body(&trf!("「{file}」是 Windows 保留給裝置的名稱，請換一個名稱。", "“{file}” is reserved by Windows for a device. Choose a different name.", "「{file}」はWindowsがデバイス用に予約している名前です。別の名前を選んでください。")).show(self.hwnd);
             self.picker_focus_name();
             return;
         }
@@ -682,7 +682,7 @@ impl App {
             return;
         }
         if let Some(parent) = paths::parent(&full).filter(|d| !fs::is_dir(d)) {
-            dialog::Spec::new(Icon::Warning, tr!("找不到資料夾", "Folder not found")).body(&trf!("{parent}\n\n請確認路徑是否正確。", "{parent}\n\nCheck that the path is correct.")).show(self.hwnd);
+            dialog::Spec::new(Icon::Warning, tr!("找不到資料夾", "Folder not found", "フォルダーが見つかりません")).body(&trf!("{parent}\n\n請確認路徑是否正確。", "{parent}\n\nCheck that the path is correct.", "{parent}\n\nパスが正しいか確認してください。")).show(self.hwnd);
             self.picker_focus_name();
             return;
         }
@@ -697,17 +697,17 @@ impl App {
     }
 
     fn picker_no_device(&mut self) {
-        dialog::Spec::new(Icon::Warning, tr!("這裡需要電腦上的位置", "This needs a location on this PC"))
-            .body(tr!("程式不能直接存到手機或使用手機上的資料夾。請選電腦上的位置，之後再複製到手機。", "Programs can't save to the device or use its folders directly. Choose a location on this PC, then copy it to the device."))
+        dialog::Spec::new(Icon::Warning, tr!("這裡需要電腦上的位置", "This needs a location on this PC", "このPC上の場所を指定してください"))
+            .body(tr!("程式不能直接存到手機或使用手機上的資料夾。請選電腦上的位置，之後再複製到手機。", "Programs can't save to the device or use its folders directly. Choose a location on this PC, then copy it to the device.", "プログラムはデバイスに直接保存したり、デバイス上のフォルダーを直接使用したりできません。このPC上の場所を選択してから、デバイスにコピーしてください。"))
             .show(self.hwnd);
         self.picker_focus_name();
     }
 
     /// 在首頁打了名稱：要先進到一個資料夾，或打完整路徑
     fn picker_needs_folder(&mut self, saving: bool) {
-        let heading = if saving { tr!("這裡不能存檔，請選一個資料夾", "You can't save here. Choose a folder") } else { tr!("請先選一個資料夾", "Choose a folder first") };
+        let heading = if saving { tr!("這裡不能存檔，請選一個資料夾", "You can't save here. Choose a folder", "ここには保存できません。フォルダーを選択してください") } else { tr!("請先選一個資料夾", "Choose a folder first", "先にフォルダーを選んでください") };
         dialog::Spec::new(Icon::Warning, heading)
-            .body(tr!("首頁不是資料夾。請先進到一個資料夾再輸入名稱，或輸入完整路徑（例如 D:\\文件\\報告.txt）。", "Home isn't a folder. Open a folder before typing a name, or type a full path (for example D:\\Documents\\Report.txt)."))
+            .body(tr!("首頁不是資料夾。請先進到一個資料夾再輸入名稱，或輸入完整路徑（例如 D:\\文件\\報告.txt）。", "Home isn't a folder. Open a folder before typing a name, or type a full path (for example D:\\Documents\\Report.txt).", "ホームはフォルダーではありません。名前を入力する前にフォルダーを開くか、完全なパス（例: D:\\Documents\\Report.txt）を入力してください。"))
             .show(self.hwnd);
         self.picker_focus_name();
     }
@@ -727,11 +727,11 @@ impl App {
         if let Some(attrs) = fs::attributes(&path).filter(|a| a & FILE_ATTRIBUTE_DIRECTORY == 0) {
             let name = paths::file_name(&path).to_string();
             if no_readonly && attrs & FILE_ATTRIBUTE_READONLY != 0 {
-                dialog::Spec::new(Icon::Warning, tr!("這個檔案是唯讀的", "This file is read-only")).body(&trf!("無法取代「{name}」。請換一個名稱，或先取消檔案的唯讀屬性。", "Can't replace “{name}”. Choose a different name, or clear the file's read-only attribute first.")).show(self.hwnd);
+                dialog::Spec::new(Icon::Warning, tr!("這個檔案是唯讀的", "This file is read-only", "このファイルは読み取り専用です")).body(&trf!("無法取代「{name}」。請換一個名稱，或先取消檔案的唯讀屬性。", "Can't replace “{name}”. Choose a different name, or clear the file's read-only attribute first.", "「{name}」を置き換えられません。別の名前を選ぶか、先にファイルの読み取り専用属性を解除してください。")).show(self.hwnd);
                 self.picker_focus_name();
                 return;
             }
-            if overwrite_prompt && !dialog::confirm(self.hwnd, Icon::Warning, &trf!("「{name}」已經存在", "“{name}” already exists"), tr!("要取代它嗎？原本的內容會被新存的檔案蓋掉。", "Do you want to replace it? The new file will overwrite what's in it now."), tr!("取代", "Replace")) {
+            if overwrite_prompt && !dialog::confirm(self.hwnd, Icon::Warning, &trf!("「{name}」已經存在", "“{name}” already exists", "「{name}」は既に存在します"), tr!("要取代它嗎？原本的內容會被新存的檔案蓋掉。", "Do you want to replace it? The new file will overwrite what's in it now.", "置き換えますか？新しいファイルが現在の内容を上書きします。"), tr!("取代", "Replace", "置換")) {
                 self.picker_focus_name();
                 return;
             }
@@ -806,7 +806,7 @@ impl App {
         let host = p.req.host.clone();
         let response = Response { paths: chosen, type_index };
         if let Err(e) = app::write_atomic(&out, &response.to_text()) {
-            self.show_error(&trf!("無法把選取的項目交給程式：{e}", "Couldn't pass the selected items to the program: {e}"));
+            self.show_error(&trf!("無法把選取的項目交給程式：{e}", "Couldn't pass the selected items to the program: {e}", "選択した項目をプログラムに渡せませんでした：{e}"));
             return;
         }
         // 手機上的資料夾不記（下次不一定接著手機）
@@ -915,7 +915,7 @@ fn bundled_dll() -> Option<String> {
 
 /// 把程式資料夾裡的取代元件複製到登記的位置，回傳它的路徑
 fn deploy_dll() -> Result<String, String> {
-    let src = bundled_dll().ok_or_else(|| trf!("找不到 {}。開發版請重新執行 build.ps1；安裝版請重新安裝 Stillfeather。", "Can't find {}. For a development build, run build.ps1 again; for an installed copy, reinstall Stillfeather.", picker::DLL_NAME))?;
+    let src = bundled_dll().ok_or_else(|| trf!("找不到 {}。開發版請重新執行 build.ps1；安裝版請重新安裝 Stillfeather。", "Can't find {}. For a development build, run build.ps1 again; for an installed copy, reinstall Stillfeather.", "{}が見つかりません。開発ビルドの場合はbuild.ps1を再実行し、インストール済みの場合はStillfeatherを再インストールしてください。", picker::DLL_NAME))?;
     shellreg::deploy_picker(&src)
 }
 
@@ -961,7 +961,7 @@ impl App {
         // 先記下選擇：之後每次啟動都照這個選擇處理（沒選過時預設關閉）
         let _ = shellreg::set_picker_choice(on);
         let result = if on {
-            current_exe_path().ok_or_else(|| tr!("找不到 Stillfeather 程式的位置。", "Can't find where the Stillfeather program is.").to_string()).and_then(|exe| {
+            current_exe_path().ok_or_else(|| tr!("找不到 Stillfeather 程式的位置。", "Can't find where the Stillfeather program is.", "Stillfeatherプログラムの場所が見つかりません。").to_string()).and_then(|exe| {
                 let dll = deploy_dll()?;
                 shellreg::enable_picker(&dll, &exe)
             })
@@ -969,9 +969,9 @@ impl App {
             shellreg::disable_picker()
         };
         match result {
-            Ok(()) if on => self.set_footer(tr!("已開啟：其他程式開啟、儲存檔案與網頁上傳時會跳出 Stillfeather（已經開著的程式可能要重新開啟）", "Turned on: other programs show Stillfeather when they open or save files, and for uploads on web pages (programs that are already open may need to be restarted)").into()),
-            Ok(()) => self.set_footer(tr!("已改回 Windows 的開啟檔案與另存新檔視窗（已經開著的程式可能要重新開啟）", "Switched back to the Windows Open and Save As dialogs (programs that are already open may need to be restarted)").into()),
-            Err(e) => self.show_error(&trf!("無法變更開啟檔案視窗：{e}", "Couldn't change the file dialog: {e}")),
+            Ok(()) if on => self.set_footer(tr!("已開啟：其他程式開啟、儲存檔案與網頁上傳時會跳出 Stillfeather（已經開著的程式可能要重新開啟）", "Turned on: other programs show Stillfeather when they open or save files, and for uploads on web pages (programs that are already open may need to be restarted)", "オンになりました。他のプログラムでファイルを開くときや保存するとき、WebページにアップロードするときにStillfeatherが表示されます（すでに起動しているプログラムは再起動が必要な場合があります）").into()),
+            Ok(()) => self.set_footer(tr!("已改回 Windows 的開啟檔案與另存新檔視窗（已經開著的程式可能要重新開啟）", "Switched back to the Windows Open and Save As dialogs (programs that are already open may need to be restarted)", "Windowsの「開く」および「名前を付けて保存」ダイアログに戻しました（すでに開いているプログラムは再起動が必要な場合があります）").into()),
+            Err(e) => self.show_error(&trf!("無法變更開啟檔案視窗：{e}", "Couldn't change the file dialog: {e}", "ファイルダイアログを変更できませんでした：{e}")),
         }
     }
 }

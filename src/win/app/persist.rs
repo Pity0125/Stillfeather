@@ -6,12 +6,12 @@ pub fn settings_path() -> Result<String, String> {
     if let Ok(custom) = std::env::var("FEATHER_SETTINGS_PATH") {
         if !custom.trim().is_empty() {
             if !paths::is_fully_qualified(&custom) {
-                return Err(tr!("設定檔位置必須是完整路徑。", "The settings file location must be a full path.").into());
+                return Err(tr!("設定檔位置必須是完整路徑。", "The settings file location must be a full path.", "設定ファイルの場所はフルパスで指定してください。").into());
             }
             return Ok(custom);
         }
     }
-    let base = std::env::var("LOCALAPPDATA").map_err(|_| tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%.").to_string())?;
+    let base = std::env::var("LOCALAPPDATA").map_err(|_| tr!("找不到 %LOCALAPPDATA%。", "Can't find %LOCALAPPDATA%.", "%LOCALAPPDATA%が見つかりません。").to_string())?;
     Ok(paths::join(&feather_core::install::data_dir(&base), "settings.json"))
 }
 
@@ -37,10 +37,10 @@ pub(super) fn load_settings() -> (Settings, Option<String>) {
     // 讀不懂的設定檔先備份：之後任何一次儲存都會用預設值覆寫它，常用位置等內容就找不回來了。
     let backup = format!("{path}.bak");
     let note = match std::fs::copy(&path, &backup) {
-        Ok(_) => trf!("（原檔已備份為 {}）", " (the original file was backed up as {})", paths::file_name(&backup)),
+        Ok(_) => trf!("（原檔已備份為 {}）", " (the original file was backed up as {})", "（元のファイルは{}としてバックアップされました）", paths::file_name(&backup)),
         Err(_) => String::new(),
     };
-    (Settings::default(), Some(trf!("設定讀取失敗，使用預設值{note}：{error}", "Couldn't read the settings, so the defaults are used{note}: {error}")))
+    (Settings::default(), Some(trf!("設定讀取失敗，使用預設值{note}：{error}", "Couldn't read the settings, so the defaults are used{note}: {error}", "設定を読み取れなかったため、既定値を使用します{note}：{error}")))
 }
 
 /// 先寫入同資料夾的暫存檔並清空緩衝，再以改名取代，避免寫到一半損毀舊檔。
@@ -51,7 +51,7 @@ pub(in crate::win) fn write_atomic(path: &str, text: &str) -> Result<(), String>
 /// 同 [`write_atomic`]，寫入的是位元組（例如自訂的側欄圖示）
 pub(in crate::win) fn write_atomic_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location."))?;
+    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location.", "ファイルの場所が無効です。"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let tmp = paths::join(&dir, &format!(".feather-{}-{}.tmp", std::process::id(), unsafe { GetTickCount64() }));
     let result = (|| {
@@ -109,7 +109,7 @@ pub(super) fn save_shared<T: Clone + Default + PartialEq>(path: &str, last: &std
     };
     let mut previous = last.lock().unwrap();
     if previous.as_ref().is_some_and(|old| old != &current) && current != *next {
-        return Err(tr!("另一個視窗已更新設定。切回此視窗後請重試。", "Another window updated the settings. Switch back to this window and retry.").into());
+        return Err(tr!("另一個視窗已更新設定。切回此視窗後請重試。", "Another window updated the settings. Switch back to this window and retry.", "別のウィンドウで設定が更新されました。このウィンドウに戻って再試行してください。").into());
     }
     write_atomic(path, encoded)?;
     // 記下「重新讀回來」的樣子。記憶體裡的版本有讀回來不會一樣的欄位（資料夾檢視記錄的先後編號），
@@ -136,7 +136,7 @@ pub fn write_settings(settings: &Settings) -> Result<(), String> {
 /// 自訂的側欄圖示（在設定檔旁邊，見 feather_core::brand）
 pub(in crate::win) fn logo_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, feather_core::brand::FILE_NAME))
 }
 
@@ -151,7 +151,7 @@ pub(in crate::win) fn load_logo(s: &Settings) -> Option<feather_core::brand::Log
 
 pub(super) fn window_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, placement::FILE_NAME))
 }
 
@@ -182,14 +182,14 @@ pub(super) fn area(r: RECT) -> placement::Area {
 
 pub(super) fn session_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, feather_core::session::FILE_NAME))
 }
 
 /// 這個獨立視窗自己的分頁記錄（見 feather_core::session）
 pub(super) fn window_session_path() -> Result<String, String> {
     let main = session_path()?;
-    let dir = paths::parent(&main).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&main).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, &feather_core::session::window_file_name(std::process::id())))
 }
 
@@ -269,20 +269,20 @@ pub(super) fn on_fixed_drive(path: &str) -> bool {
 /// 每個資料夾的檢視記錄：和設定檔放在同一個資料夾（Rust 版專用，C# 版不讀）。
 pub fn folder_views_path() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, "folder-views.json"))
 }
 
 pub(super) fn load_folder_views() -> (FolderViews, Option<String>) {
     let Ok(path) = folder_views_path() else { return (FolderViews::default(), None) };
     match std::fs::metadata(&path) {
-        Ok(m) if m.len() > folderviews::MAX_FILE_BYTES => return (FolderViews::default(), Some(tr!("資料夾檢視記錄太大，已改用預設檢視。", "The folder view record is too large, so the default views are used.").into())),
+        Ok(m) if m.len() > folderviews::MAX_FILE_BYTES => return (FolderViews::default(), Some(tr!("資料夾檢視記錄太大，已改用預設檢視。", "The folder view record is too large, so the default views are used.", "フォルダー表示レコードが大きすぎるため、既定の表示を使用します。").into())),
         Err(_) => return (FolderViews::default(), None),
         Ok(_) => {}
     }
     match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| FolderViews::from_json(&t)) {
         Ok(v) => (v, None),
-        Err(e) => (FolderViews::default(), Some(trf!("資料夾檢視記錄讀取失敗，改用預設檢視：{e}", "Couldn't read the folder view record, so the default views are used: {e}"))),
+        Err(e) => (FolderViews::default(), Some(trf!("資料夾檢視記錄讀取失敗，改用預設檢視：{e}", "Couldn't read the folder view record, so the default views are used: {e}", "フォルダー表示の記録を読み取れなかったため、既定の表示を使用します：{e}"))),
     }
 }
 

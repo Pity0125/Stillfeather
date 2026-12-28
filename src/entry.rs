@@ -62,15 +62,15 @@ impl Entry {
     /// 類型欄：「連結」、「資料夾」、「PNG 檔案」、「檔案」。
     pub fn type_label(&self) -> String {
         if self.is_link {
-            tr!("連結", "Link").to_string()
+            tr!("連結", "Link", "リンク").to_string()
         } else if self.is_dir {
-            tr!("資料夾", "Folder").to_string()
+            tr!("資料夾", "Folder", "フォルダー").to_string()
         } else {
             let ext = self.extension();
             if ext.is_empty() {
-                tr!("檔案", "File").to_string()
+                tr!("檔案", "File", "ファイル").to_string()
             } else {
-                trf!("{} 檔案", "{} File", ext.to_uppercase())
+                trf!("{} 檔案", "{} File", "{} ファイル", ext.to_uppercase())
             }
         }
     }

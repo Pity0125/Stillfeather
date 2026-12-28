@@ -41,13 +41,13 @@ pub fn is_archive_ext(ext: &str) -> bool {
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
-            Category::All => tr!("全部", "All"),
-            Category::Folder => tr!("資料夾", "Folders"),
-            Category::Image => tr!("圖片", "Images"),
-            Category::Document => tr!("文件", "Documents"),
-            Category::Media => tr!("影音", "Media"),
-            Category::Archive => tr!("壓縮檔", "Archives"),
-            Category::Other => tr!("其他", "Other"),
+            Category::All => tr!("全部", "All", "すべて"),
+            Category::Folder => tr!("資料夾", "Folders", "フォルダー"),
+            Category::Image => tr!("圖片", "Images", "画像"),
+            Category::Document => tr!("文件", "Documents", "ドキュメント"),
+            Category::Media => tr!("影音", "Media", "メディア"),
+            Category::Archive => tr!("壓縮檔", "Archives", "アーカイブ"),
+            Category::Other => tr!("其他", "Other", "その他"),
         }
     }
 

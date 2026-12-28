@@ -110,7 +110,7 @@ pub(super) fn button(parent: HWND, id: u16, kind: Kind, text: &str, r: RECT, fon
 pub(super) fn list(parent: HWND, id: u16, r: RECT, columns: &[(&str, i32)], font: HFONT, pad: i32, thin: &mut Thin) -> HWND {
     let t = app::theme();
     let class = wide("SysListView32");
-    let name = wide(tr!("改名前後的對照", "Names before and after"));
+    let name = wide(tr!("改名前後的對照", "Names before and after", "変更前と変更後の名前"));
     // Windows 捲軸放在看得到的範圍外面（裁掉），右邊改畫細線
     let (native, _) = scrollbar::native_size(t.dpi);
     let list = unsafe {

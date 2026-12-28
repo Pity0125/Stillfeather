@@ -61,18 +61,18 @@ pub enum Answer {
 fn label(l: &Locker) -> String {
     let mut text = l.name.clone();
     if l.count > 1 {
-        text += &trf!("（{} 個）", " ({})", l.count);
+        text += &trf!("（{} 個）", " ({})", "（{}）", l.count);
     }
     let note = match l.kind {
-        _ if l.ours => Some(tr!("Stillfeather 自己", "Stillfeather itself")),
-        Kind::Service => Some(tr!("Windows 服務，不能從這裡結束", "Windows service; can't be closed here")),
-        Kind::Explorer => Some(tr!("Windows 檔案總管，不能從這裡結束", "File Explorer; can't be closed here")),
-        Kind::Critical => Some(tr!("系統程序，不能結束", "system process; can't be closed")),
-        Kind::Console => Some(tr!("命令列視窗", "console window")),
+        _ if l.ours => Some(tr!("Stillfeather 自己", "Stillfeather itself", "Stillfeather自体")),
+        Kind::Service => Some(tr!("Windows 服務，不能從這裡結束", "Windows service; can't be closed here", "Windowsサービスのため、ここでは終了できません")),
+        Kind::Explorer => Some(tr!("Windows 檔案總管，不能從這裡結束", "File Explorer; can't be closed here", "エクスプローラー。ここでは閉じられません")),
+        Kind::Critical => Some(tr!("系統程序，不能結束", "system process; can't be closed", "システムプロセスのため終了できません")),
+        Kind::Console => Some(tr!("命令列視窗", "console window", "コンソールウィンドウ")),
         Kind::App | Kind::Other => None,
     };
     if let Some(n) = note {
-        text += &trf!(" · {}", " · {}", n);
+        text += &trf!(" · {}", " · {}", " · {}", n);
     }
     text
 }
@@ -80,9 +80,9 @@ fn label(l: &Locker) -> String {
 /// 顯示對話方塊。第二個值是這次勾選的程式名稱（下一次再問時傳回 `ticked`）。
 pub fn ask(owner: HWND, a: &Ask) -> (Answer, Vec<String>) {
     let heading = if a.files.len() == 1 && !a.partial {
-        trf!("「{}」正在被其他程式使用", "“{}” is open in another program", paths::file_name(&a.files[0]))
+        trf!("「{}」正在被其他程式使用", "“{}” is open in another program", "「{}」は別のプログラムで開かれています", paths::file_name(&a.files[0]))
     } else {
-        trf!("{} 個檔案正在被其他程式使用", "{} files are open in another program", if a.partial { format!("{}+", a.files.len()) } else { a.files.len().to_string() })
+        trf!("{} 個檔案正在被其他程式使用", "{} files are open in another program", "{} 個のファイルが別のプログラムで開かれています", if a.partial { format!("{}+", a.files.len()) } else { a.files.len().to_string() })
     };
     let shown: Vec<&Locker> = a.lockers.iter().take(LIST).collect();
     let endable = shown.iter().filter(|l| l.can_end()).count();
@@ -92,31 +92,31 @@ pub fn ask(owner: HWND, a: &Ask) -> (Answer, Vec<String>) {
         .map(|l| Field::Check { label: label(l), checked: l.can_end() && (endable == 1 || a.ticked.contains(&l.name)), enabled: l.can_end() })
         .collect();
     let names: Vec<&str> = a.files.iter().take(3).map(|f| paths::file_name(f)).collect();
-    let more = if a.files.len() > 3 { trf!(" 等 {} 個", " and {} more", a.files.len() - 3) } else { String::new() };
-    let mut footnote = trf!("被佔用的檔案：{}{more}", "Files in use: {}{more}", names.join(tr!("、", ", ")));
+    let more = if a.files.len() > 3 { trf!(" 等 {} 個", " and {} more", " ほか{}件", a.files.len() - 3) } else { String::new() };
+    let mut footnote = trf!("被佔用的檔案：{}{more}", "Files in use: {}{more}", "使用中のファイル: {}{more}", names.join(tr!("、", ", ", "、")));
     if a.lockers.len() > LIST {
-        footnote += &trf!("\n還有 {} 個程式沒有列出。", "\n{} more programs aren't listed.", a.lockers.len() - LIST);
+        footnote += &trf!("\n還有 {} 個程式沒有列出。", "\n{} more programs aren't listed.", "\n他に{}個のプログラムが表示されていません。", a.lockers.len() - LIST);
     }
-    let mut body = tr!("勾選要結束的程式，或在程式裡關閉檔案後按「重試」。", "Tick the programs to close, or close the files in them and then choose Try again.").to_string();
+    let mut body = tr!("勾選要結束的程式，或在程式裡關閉檔案後按「重試」。", "Tick the programs to close, or close the files in them and then choose Try again.", "閉じるプログラムにチェックを入れるか、プログラムでファイルを閉じてから「再試行」を選んでください。").to_string();
     if let Some(note) = &a.skip {
         body += note;
     }
     let mut buttons = Vec::new();
     let single = (a.lockers.len() == 1).then(|| &a.lockers[0]);
     if let Some(l) = single.filter(|l| l.window != 0) {
-        buttons.push(Button::normal(SWITCH, &trf!("切換到「{}」", "Switch to “{}”", l.name)));
+        buttons.push(Button::normal(SWITCH, &trf!("切換到「{}」", "Switch to “{}”", "「{}」に切り替える", l.name)));
     }
     if endable > 0 {
-        buttons.push(Button::normal(END, tr!("結束勾選的程式", "Close ticked programs")));
+        buttons.push(Button::normal(END, tr!("結束勾選的程式", "Close ticked programs", "チェックしたプログラムを終了")));
     }
     if a.skip.is_some() {
-        buttons.push(Button::normal(SKIP, tr!("略過", "Skip")));
+        buttons.push(Button::normal(SKIP, tr!("略過", "Skip", "スキップ")));
     }
     if a.skip_all {
-        buttons.push(Button::normal(SKIP_ALL, tr!("全部略過", "Skip all")));
+        buttons.push(Button::normal(SKIP_ALL, tr!("全部略過", "Skip all", "すべてスキップ")));
     }
-    buttons.push(Button::primary(RETRY, tr!("重試", "Try again")));
-    buttons.push(Button::normal(CANCEL, tr!("取消", "Cancel")));
+    buttons.push(Button::primary(RETRY, tr!("重試", "Try again", "再試行")));
+    buttons.push(Button::normal(CANCEL, tr!("取消", "Cancel", "キャンセル")));
     let mut spec = dialog::Spec::new(Icon::Warning, &heading).body(&body).fields(fields).footnote(&footnote).buttons(buttons, CANCEL).focus(RETRY).width(480);
     if a.foreign_owner {
         spec = spec.keep_owner_enabled();
@@ -137,9 +137,9 @@ pub fn ask(owner: HWND, a: &Ask) -> (Answer, Vec<String>) {
             let list: Vec<&str> = checked.iter().map(|l| l.name.as_str()).collect();
             let ok = dialog::confirm_danger(
                 owner,
-                &trf!("要結束「{}」嗎？", "Close “{}”?", list.join(tr!("」「", "”, “"))),
-                tr!("會請程式自己關閉，就像登出時一樣。還沒儲存的內容，程式可能會先問你要不要儲存；不回應的程式不會被強制結束。", "Each program is asked to close, as when you sign out. A program may ask whether to save unsaved work first; programs that don't respond aren't forced to close."),
-                tr!("結束程式", "Close programs"),
+                &trf!("要結束「{}」嗎？", "Close “{}”?", "「{}」を終了しますか？", list.join(tr!("」「", "”, “", "」、「"))),
+                tr!("會請程式自己關閉，就像登出時一樣。還沒儲存的內容，程式可能會先問你要不要儲存；不回應的程式不會被強制結束。", "Each program is asked to close, as when you sign out. A program may ask whether to save unsaved work first; programs that don't respond aren't forced to close.", "サインアウト時と同様に、各プログラムに終了が求められます。未保存の作業がある場合、プログラムが保存するかどうかを確認することがあります。応答しないプログラムは強制終了されません。"),
+                tr!("結束程式", "Close programs", "プログラムを終了"),
             );
             if !ok {
                 return (Answer::Again, ticked);
@@ -269,9 +269,9 @@ pub fn run_helper(arg: &str) -> i32 {
         let found = buttons(&items);
         let skip_note = found.skip.map(|_| {
             if found.all.is_some() {
-                tr!("「略過」跳過這個檔案，「全部略過」跳過所有被佔用的檔案，其他照常。", " Skip leaves this file alone; Skip all leaves every file in use alone; the rest are handled.").to_string()
+                tr!("「略過」跳過這個檔案，「全部略過」跳過所有被佔用的檔案，其他照常。", " Skip leaves this file alone; Skip all leaves every file in use alone; the rest are handled.", "「スキップ」を選ぶとこのファイルはそのままに、「すべてスキップ」を選ぶと使用中のすべてのファイルはそのままにして、残りを処理します。").to_string()
             } else {
-                tr!("按「略過」就不處理這個檔案，其他照常。", " Skip leaves this file alone and handles the rest.").to_string()
+                tr!("按「略過」就不處理這個檔案，其他照常。", " Skip leaves this file alone and handles the rest.", "「スキップ」を選ぶと、このファイルはそのままにして、残りを処理します。").to_string()
             }
         });
         let a = Ask { files: &files, partial, lockers: &lockers, skip: skip_note, skip_all: found.skip.is_some() && found.all.is_some(), ticked: &ticked, foreign_owner: true };

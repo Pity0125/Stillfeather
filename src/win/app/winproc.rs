@@ -325,8 +325,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_APP_FEEDBACK => {
             if let Some(result) = crate::win::settings_dialog::take_feedback_result() {
                 a.set_footer(match result {
-                    Ok(()) => tr!("意見回報已送出，謝謝你的回報！", "Your feedback was sent. Thanks!").to_string(),
-                    Err(e) => trf!("{e} 內容還留在 設定 › 意見回報，可以再送一次或改到 GitHub 回報。", "{e} It's still in Settings › Feedback, so you can send it again or report it on GitHub."),
+                    Ok(()) => tr!("意見回報已送出，謝謝你的回報！", "Your feedback was sent. Thanks!", "フィードバックを送信しました。ありがとうございます！").to_string(),
+                    Err(e) => trf!("{e} 內容還留在 設定 › 意見回報，可以再送一次或改到 GitHub 回報。", "{e} It's still in Settings › Feedback, so you can send it again or report it on GitHub.", "{e} 内容は「設定 › フィードバック」に残っているので、もう一度送信するか、GitHubで報告できます。"),
                 });
             }
             return 0;
@@ -341,6 +341,12 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         }
         WM_APP_TREE_RESET => {
             a.reset_tree_node(lparam as HTREEITEM);
+            return 0;
+        }
+        WM_APP_BLANK_UP => {
+            if a.active_tab_id() == wparam as u64 {
+                a.go_up();
+            }
             return 0;
         }
         WM_APP_SELECTION => {
@@ -501,7 +507,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_CLOSE => {
             crate::win::crashlog::crumb("主視窗：WM_CLOSE");
             if a.op_busy {
-                dialog::info(hwnd, tr!("檔案作業還在進行", "A file operation is still running"), tr!("請等它完成，或在 Windows 的進度視窗按取消後再關閉 Stillfeather。", "Wait for it to finish, or click Cancel in the Windows progress window, then close Stillfeather."));
+                dialog::info(hwnd, tr!("檔案作業還在進行", "A file operation is still running", "ファイル操作がまだ実行中です"), tr!("請等它完成，或在 Windows 的進度視窗按取消後再關閉 Stillfeather。", "Wait for it to finish, or click Cancel in the Windows progress window, then close Stillfeather.", "完了するのを待つか、Windowsの進行状況ウィンドウで「キャンセル」をクリックしてから、Stillfeatherを閉じてください。"));
                 return 0;
             }
             if a.picker_mode() {
@@ -509,7 +515,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 return 0;
             }
             // 其他程式的右鍵命令還在跑（例如它自己的壓縮視窗）：關掉會一起中斷
-            if a.shell_command_running() && !dialog::confirm(hwnd, dialog::Icon::Warning, tr!("其他程式的命令還在執行", "A command from another app is still running"), tr!("現在關閉 Stillfeather 可能會中斷它。", "Closing Stillfeather now may interrupt it."), tr!("仍要關閉", "Close anyway")) {
+            if a.shell_command_running() && !dialog::confirm(hwnd, dialog::Icon::Warning, tr!("其他程式的命令還在執行", "A command from another app is still running", "別のアプリからのコマンドがまだ実行中です"), tr!("現在關閉 Stillfeather 可能會中斷它。", "Closing Stillfeather now may interrupt it.", "今Stillfeatherを閉じると、処理が中断される場合があります。"), tr!("仍要關閉", "Close anyway", "それでも閉じる")) {
                 return 0;
             }
             a.hide_preview();

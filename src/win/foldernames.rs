@@ -164,15 +164,15 @@ impl State {
         let changes = self.plan.iter().filter(|p| p.will_rename()).count();
         let problems = self.plan.iter().filter(|p| p.problem.is_some()).count();
         let text = if self.waiting > 0 {
-            trf!("正在讀資料夾裡的名稱…（{}／{}）", "Reading the folders… ({} of {})", total - self.waiting, total)
+            trf!("正在讀資料夾裡的名稱…（{}／{}）", "Reading the folders… ({} of {})", "フォルダー内の名前を読み取っています…（{}/{}）", total - self.waiting, total)
         } else {
-            let mut text = trn!(changes; "會改名 {} 個資料夾。", "{} folder will be renamed.", "{} folders will be renamed.", changes);
+            let mut text = trn!(changes; "會改名 {} 個資料夾。", "{} folder will be renamed.", "{} folders will be renamed.", "{}個のフォルダーの名前が変更されます。", changes);
             let kept = total - changes - problems;
             if kept > 0 {
-                text.push_str(&trf!(" {} 個不會改（淡色）。", " Not renaming {} (dimmed).", kept));
+                text.push_str(&trf!(" {} 個不會改（淡色）。", " Not renaming {} (dimmed).", " {}件は変更されません（淡色）。", kept));
             }
             if problems > 0 {
-                text.push_str(&trf!(" {} 個有問題（標成橘色），不會改名。", " {} have problems (in orange) and won't be renamed.", problems));
+                text.push_str(&trf!(" {} 個有問題（標成橘色），不會改名。", " {} have problems (in orange) and won't be renamed.", " {}件に問題があるため（オレンジ色で表示）、名前は変更されません。", problems));
             }
             text
         };
@@ -243,29 +243,29 @@ impl State {
         };
         let text = match column {
             0 => r.name.clone(),
-            1 if r.nested => tr!("上層也在這次要改的裡面", "Its parent is also being renamed").to_string(),
+            1 if r.nested => tr!("上層也在這次要改的裡面", "Its parent is also being renamed", "親フォルダーも今回の変更対象です").to_string(),
             1 => match p.problem {
-                Some(problem) => trf!("{}（{}）", "{} ({})", p.new_name, problem.label()),
+                Some(problem) => trf!("{}（{}）", "{} ({})", "{}（{}）", p.new_name, problem.label()),
                 None if p.will_rename() => p.new_name.clone(),
                 None => match (&r.typed, &r.auto) {
-                    (None, None) => tr!("讀取中…", "Reading…").to_string(),
-                    (None, Some(Err(Why::Unreadable))) => tr!("讀不到", "Can't read").to_string(),
-                    (None, Some(Err(Why::Empty | Why::NoCommon))) => tr!("找不到共同名稱", "No common name").to_string(),
-                    _ => tr!("名稱已經一樣", "Already named that").to_string(),
+                    (None, None) => tr!("讀取中…", "Reading…", "読み込んでいます…").to_string(),
+                    (None, Some(Err(Why::Unreadable))) => tr!("讀不到", "Can't read", "読み取れません").to_string(),
+                    (None, Some(Err(Why::Empty | Why::NoCommon))) => tr!("找不到共同名稱", "No common name", "共通の名前がありません").to_string(),
+                    _ => tr!("名稱已經一樣", "Already named that", "名前はすでに同じです").to_string(),
                 },
             },
             _ => match &r.contents {
                 // 時間到了一個都還沒讀到的不是空的
-                Some(Some(c)) if c.names.is_empty() && !c.more => tr!("（空的）", "(empty)").to_string(),
+                Some(Some(c)) if c.names.is_empty() && !c.more => tr!("（空的）", "(empty)", "（空）").to_string(),
                 Some(Some(c)) if c.names.is_empty() => String::new(),
                 Some(Some(c)) => {
                     let head: Vec<&str> = c.names.iter().take(2).map(String::as_str).collect();
                     let n = c.names.len();
                     let count = match (c.are_dirs, c.more) {
-                        (false, false) => trf!("（共 {} 個）", " ({} in total)", n),
-                        (false, true) => trf!("（超過 {} 個）", " (more than {})", n),
-                        (true, false) => trf!("（子資料夾共 {} 個）", " (subfolders, {} in total)", n),
-                        (true, true) => trf!("（子資料夾超過 {} 個）", " (subfolders, more than {})", n),
+                        (false, false) => trf!("（共 {} 個）", " ({} in total)", "（全{}件）", n),
+                        (false, true) => trf!("（超過 {} 個）", " (more than {})", "（{}件超）", n),
+                        (true, false) => trf!("（子資料夾共 {} 個）", " (subfolders, {} in total)", "（サブフォルダー、全{}件）", n),
+                        (true, true) => trf!("（子資料夾超過 {} 個）", " (subfolders, more than {})", "（サブフォルダー、{}件超）", n),
                     };
                     self.fitted(&head, &count)
                 }
@@ -280,7 +280,7 @@ impl State {
         let max = send(self.list, LVM_GETCOLUMNWIDTH, 2, 0) as i32 - table::px(16, self.percent);
         unsafe {
             let dc = GetDC(self.list);
-            let text = foldername::fit_listing(names, tr!("、", ", "), count, max, |s| theme::text_width(dc, s, self.fonts.normal));
+            let text = foldername::fit_listing(names, tr!("、", ", ", "、"), count, max, |s| theme::text_width(dc, s, self.fonts.normal));
             ReleaseDC(self.list, dc);
             text
         }
@@ -374,7 +374,7 @@ pub fn show(owner: HWND, folders: Vec<String>) -> Option<Vec<(String, String)>> 
     let percent = modal::layout_percent(t.text_size, &work, t.dpi, BASE_W, BASE_H);
     let k = |v: i32| table::px(v, percent);
     let (cw, ch) = (k(BASE_W), k(BASE_H));
-    let dlg = modal::create(owner, CLASS, tr!("用裡面的檔名命名", "Name from files inside"), cw, ch, &work);
+    let dlg = modal::create(owner, CLASS, tr!("用裡面的檔名命名", "Name from files inside", "中のファイル名から名前を付ける"), cw, ch, &work);
     if dlg == 0 {
         return None;
     }
@@ -391,7 +391,7 @@ pub fn show(owner: HWND, folders: Vec<String>) -> Option<Vec<(String, String)>> 
         editing: None,
         percent,
         fonts: Fonts::new(percent),
-        heading: trf!("用裡面的檔名命名 {} 個資料夾", "Name {} folders from the files inside", count),
+        heading: trf!("用裡面的檔名命名 {} 個資料夾", "Name {} folders from the files inside", "中のファイル名から{}個のフォルダーに名前を付ける", count),
         list: 0,
         list_rect: RECT::default(),
         thin: Thin::new(),
@@ -410,19 +410,19 @@ pub fn show(owner: HWND, folders: Vec<String>) -> Option<Vec<(String, String)>> 
     let top = k(64);
     let list_rect = RECT::new(x0, top, right - x0, edit_y - k(12) - top);
     st.list_rect = list_rect;
-    let columns = [(tr!("原本的名稱", "Current name"), 27), (tr!("新名稱", "New name"), 31), (tr!("裡面的檔案", "Files inside"), 42)];
+    let columns = [(tr!("原本的名稱", "Current name", "現在の名前"), 27), (tr!("新名稱", "New name", "新しい名前"), 31), (tr!("裡面的檔案", "Files inside", "中のファイル"), 42)];
     st.list = table::list(dlg, ID_LIST, list_rect, &columns, st.fonts.normal, k(4), &mut st.thin);
-    table::label(dlg, tr!("新名稱", "New name"), RECT::new(x0, edit_y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
+    table::label(dlg, tr!("新名稱", "New name", "新しい名前"), RECT::new(x0, edit_y, k(LABEL_W), k(ROW_H)), st.fonts.normal, 0);
     let frame = RECT::new(x0 + k(LABEL_W), edit_y, right - x0 - k(LABEL_W), k(ROW_H));
-    st.name_edit = table::edit(dlg, ID_NAME, frame, k(8), st.fonts.normal, ES_AUTOHSCROLL, tr!("選上面的一列，在這裡改（按 Enter 收下）", "Select a row above and edit it here (Enter to accept)"));
+    st.name_edit = table::edit(dlg, ID_NAME, frame, k(8), st.fonts.normal, ES_AUTOHSCROLL, tr!("選上面的一列，在這裡改（按 Enter 收下）", "Select a row above and edit it here (Enter to accept)", "上の行を選ぶと、ここで編集できます（Enterで確定）"));
     st.frames.push((frame, st.name_edit));
     st.summary = table::label(dlg, "", RECT::new(x0, edit_y + k(ROW_H) + k(6), right - x0, summary_h), st.fonts.normal, ID_SUMMARY);
     // 底部：重新命名、取消
     let by = bar_top + (k(68) - k(36)) / 2;
-    table::button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
-    st.ok = table::button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
+    table::button(dlg, IDCANCEL as u16, Kind::Text, tr!("取消", "Cancel", "キャンセル"), RECT::new(right - k(96), by, k(96), k(36)), &st.fonts);
+    st.ok = table::button(dlg, IDOK as u16, Kind::Text, tr!("重新命名", "Rename", "名前の変更"), RECT::new(right - k(96) - k(10) - k(120), by, k(120), k(36)), &st.fonts);
     controls::set_primary(st.ok);
-    table::label(dlg, tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo all of it."), RECT::new(x0, by, right - k(96) - k(10) - k(120) - k(12) - x0, k(36)), st.fonts.normal, ID_NOTE);
+    table::label(dlg, tr!("按一次 Ctrl+Z 就全部改回來。", "Press Ctrl+Z once to undo all of it.", "Ctrl+Zを 1 回押すと、すべて元に戻ります。"), RECT::new(x0, by, right - k(96) - k(10) - k(120) - k(12) - x0, k(36)), st.fonts.normal, ID_NOTE);
 
     let cancel = Arc::new(AtomicBool::new(false));
     let raw = Box::into_raw(st);

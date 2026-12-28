@@ -94,7 +94,7 @@ impl App {
             return;
         }
         if runline::is_protocol(text) {
-            self.set_footer(tr!("Shift+Enter 只開啟檔案或資料夾所在的位置；網址請按 Enter", "Shift+Enter only shows where a file or folder is; press Enter for web addresses").into());
+            self.set_footer(tr!("Shift+Enter 只開啟檔案或資料夾所在的位置；網址請按 Enter", "Shift+Enter only shows where a file or folder is; press Enter for web addresses", "Shift+Enterではファイルやフォルダーの場所を表示するだけです。Webアドレスの場合はEnterキーを押してください").into());
             return;
         }
         let Ok(mut full) = full_path_in(text, Some(&here)) else {
@@ -124,7 +124,7 @@ impl App {
     fn run_program(&mut self, file: &str, args: &str, dir: Option<String>) {
         let shown = if args.is_empty() { file.to_string() } else { format!("{file} {args}") };
         match fileops::run(self.hwnd, file, args, dir.as_deref(), std::ptr::null_mut()) {
-            Ok(()) => self.set_footer(trf!("已執行「{shown}」", "Ran “{shown}”")),
+            Ok(()) => self.set_footer(trf!("已執行「{shown}」", "Ran “{shown}”", "「{shown}」を実行しました")),
             Err(e) => self.show_error(&e),
         }
     }
@@ -139,7 +139,8 @@ impl App {
         if hr < 0 || pidl.is_null() {
             self.show_error(&trf!(
                 "找不到「{name}」這個位置。請確認名稱是否正確，例如 shell:startup、shell:downloads。",
-                "Couldn't find the location “{name}”. Make sure the name is right, for example shell:startup or shell:downloads."
+                "Couldn't find the location “{name}”. Make sure the name is right, for example shell:startup or shell:downloads.",
+                "場所「{name}」が見つかりませんでした。名前が正しいか確認してください。例：shell:startup、shell:downloads。"
             ));
             return;
         }
@@ -157,7 +158,7 @@ impl App {
                 let id = self.active_tab_id();
                 self.navigate(id, &p, NavKind::Normal, vec![]);
             }
-            (None, Ok(())) => self.set_footer(trf!("已開啟「{name}」", "Opened “{name}”")),
+            (None, Ok(())) => self.set_footer(trf!("已開啟「{name}」", "Opened “{name}”", "「{name}」を開きました")),
             (None, Err(e)) => self.show_error(&e),
         }
     }
@@ -183,7 +184,7 @@ impl App {
             Ok(p) => p,
             Err(e) => {
                 if let Some(t) = self.tabs.get_mut(&tab_id) {
-                    t.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
+                    t.status = trf!("無法完成：{e}", "Couldn't complete: {e}", "完了できませんでした：{e}");
                 }
                 self.update_chrome();
                 return;
@@ -204,7 +205,7 @@ impl App {
         if tab.path.is_empty() {
             tab.requested = path.clone();
         }
-        tab.status = if path == paths::NETWORK_PAGE { tr!("正在尋找網路上的電腦和裝置…", "Looking for computers and devices…") } else { tr!("正在讀取資料夾…", "Reading folder…") }.into();
+        tab.status = if path == paths::NETWORK_PAGE { tr!("正在尋找網路上的電腦和裝置…", "Looking for computers and devices…", "コンピューターとデバイスを探しています…") } else { tr!("正在讀取資料夾…", "Reading folder…", "フォルダーを読み取っています…") }.into();
         // 換到另一個資料夾：用那個資料夾記住的排序；重新讀取同一個資料夾時保持分頁目前的排序
         let same = !tab.path.is_empty() && paths::same_path(&tab.path, &path);
         let (sort_col, desc) = tab.preset_sort.take().unwrap_or_else(|| if same { tab.folder_sort() } else { remembered });
@@ -231,7 +232,7 @@ impl App {
                     crate::win::crashlog::crumb("網路位置：要求登入");
                     result = match fs::connect_interactive(owner, &remote) {
                         Ok(()) => read(),
-                        Err(1223) => Err(FsError::msg(trf!("需要登入才能開啟 {remote}（已取消）。", "Signing in is required to open {remote} (cancelled)."))),
+                        Err(1223) => Err(FsError::msg(trf!("需要登入才能開啟 {remote}（已取消）。", "Signing in is required to open {remote} (cancelled).", "{remote} を開くにはサインインが必要です（キャンセルされました）。"))),
                         Err(code) => Err(FsError::win32(code)),
                     };
                 }
@@ -388,14 +389,14 @@ impl App {
             }
             Err(FsError::Cancelled) => {
                 tab.pending_sort = None;
-                tab.status = tr!("已取消讀取", "Cancelled reading").into();
+                tab.status = tr!("已取消讀取", "Cancelled reading", "読み取りをキャンセルしました").into();
                 tab.pending_select.clear();
                 tab.pending_history = None;
                 tab.pending_rename = false;
             }
             Err(FsError::Message(e)) => {
                 tab.pending_sort = None;
-                tab.status = trf!("無法完成：{e}", "Couldn't complete: {e}");
+                tab.status = trf!("無法完成：{e}", "Couldn't complete: {e}", "完了できませんでした：{e}");
                 tab.pending_select.clear();
                 tab.pending_history = None;
                 tab.pending_rename = false;

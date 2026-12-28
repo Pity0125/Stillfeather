@@ -83,7 +83,7 @@ impl App {
         settings.toolbar_collapsed = !settings.toolbar_collapsed;
         // 存不進設定檔時照樣收合，只是下次開啟回到原本的樣子
         if let Err(e) = write_settings(&settings) {
-            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
         }
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
         self.settings = settings;
@@ -193,7 +193,7 @@ impl App {
 
         // ---- 側欄卡片（全高）
         let rail = self.rail();
-        let sidebar_w = if rail { s(rail_width(self.settings.rail_icon_size)) } else { s(self.settings.sidebar_width).min((w - s(640)).max(s(SIDEBAR_MIN))) };
+        let sidebar_w = if rail { s(rail_width(self.settings.rail_icon_size)) } else { s(self.settings.sidebar_width + self.sidebar_extra()).min((w - s(640)).max(s(SIDEBAR_MIN))) };
         l.sidebar = RECT { left: m, top: m, right: m + sidebar_w, bottom: h - m };
         // 不顯示圖示與名稱時標頭沒有高度：資料夾樹往上補滿，說明按鈕改放在右上角。
         // 顯示時標頭的高度看圖示的大小與位置（放大、往下移時變高，資料夾樹跟著往下）
@@ -445,10 +445,17 @@ impl App {
         None
     }
 
+    /// 日文側欄的名稱比較長（最近使用したファイル、ローカル ディスク）：文字放大時側欄跟著加寬（150% 多 40px），
+    /// 才不會切掉。其他語言和 100% 是 0
+    fn sidebar_extra(&self) -> i32 {
+        let ja = feather_core::i18n::lang() == feather_core::i18n::Lang::Japanese;
+        if ja { (self.settings.text_size as i32 - 100).max(0) * 4 / 5 } else { 0 }
+    }
+
     pub(super) fn drag_to(&mut self, x: i32) {
         match self.drag {
             Some(Drag::Sidebar) => {
-                let w = ((x - self.layout.sidebar.left) * 96 / self.theme.dpi as i32).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                let w = ((x - self.layout.sidebar.left) * 96 / self.theme.dpi as i32 - self.sidebar_extra()).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
                 if w != self.settings.sidebar_width {
                     self.settings.sidebar_width = w;
                     self.relayout_while_dragging();
@@ -507,7 +514,7 @@ impl App {
             }
             invalidate(self.hwnd);
             if let Err(e) = write_settings(&self.settings) {
-                self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+                self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
             }
         }
     }

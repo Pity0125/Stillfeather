@@ -87,7 +87,7 @@ impl<'a> Zip<'a> {
 
     /// 直接讀檔案：只讀中央目錄和之後用到的項目
     pub fn open_file(file: File) -> Result<Zip<'static>, String> {
-        let len = file.metadata().map_err(|e| trf!("無法讀取：{e}", "Couldn't read: {e}"))?.len();
+        let len = file.metadata().map_err(|e| trf!("無法讀取：{e}", "Couldn't read: {e}", "読み取れませんでした：{e}"))?.len();
         Zip::from_source(Source::File(Mutex::new(file), len))
     }
 
@@ -98,39 +98,39 @@ impl<'a> Zip<'a> {
         }
         // 中央目錄結尾記錄在檔案最後（後面可能有最多 65535 位元組的註解）
         let tail_len = len.min(22 + 65535);
-        let tail = source.read_at(len - tail_len, tail_len as usize).ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found)."))?;
+        let tail = source.read_at(len - tail_len, tail_len as usize).ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found).", "ZIPファイルではありません（セントラルディレクトリが見つかりません）。"))?;
         let e = (0..=tail.len().saturating_sub(22))
             .rev()
             .find(|&i| u32_at(&tail, i) == Some(EOCD))
-            .ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found)."))?;
-        let count = u16_at(&tail, e + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-        let cd_offset = u32_at(&tail, e + 16).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?;
+            .ok_or(tr!("不是 ZIP 格式（找不到中央目錄）。", "Not a ZIP file (no central directory found).", "ZIPファイルではありません（セントラルディレクトリが見つかりません）。"))?;
+        let count = u16_at(&tail, e + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+        let cd_offset = u32_at(&tail, e + 16).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))?;
         if count == 0xFFFF || cd_offset == 0xFFFF_FFFF {
-            return Err(tr!("不支援 ZIP64 格式的大型檔案。", "Large ZIP64 files aren't supported.").into());
+            return Err(tr!("不支援 ZIP64 格式的大型檔案。", "Large ZIP64 files aren't supported.", "大きなZIP64ファイルには対応していません。").into());
         }
         // 中央目錄在結尾記錄之前；從它的開頭讀到檔尾
         let cd_offset = u64::from(cd_offset);
         let directory = if count == 0 {
             Cow::Borrowed(&[][..])
         } else {
-            len.checked_sub(cd_offset).and_then(|n| source.read_at(cd_offset, n as usize)).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?
+            len.checked_sub(cd_offset).and_then(|n| source.read_at(cd_offset, n as usize)).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))?
         };
         let data: &[u8] = &directory;
         let mut entries = Vec::with_capacity(count.min(10_000));
         let mut p = 0usize;
         for _ in 0..count.min(100_000) {
             if u32_at(data, p) != Some(CENTRAL) {
-                return Err(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.").into());
+                return Err(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。").into());
             }
-            let flags = u16_at(data, p + 8).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?;
-            let method = u16_at(data, p + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?;
-            let compressed = u32_at(data, p + 20).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let size = u32_at(data, p + 24).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let name_len = u16_at(data, p + 28).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let extra_len = u16_at(data, p + 30).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let comment_len = u16_at(data, p + 32).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let offset = u32_at(data, p + 42).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))? as usize;
-            let name = data.get(p + 46..p + 46 + name_len).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged."))?;
+            let flags = u16_at(data, p + 8).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))?;
+            let method = u16_at(data, p + 10).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))?;
+            let compressed = u32_at(data, p + 20).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let size = u32_at(data, p + 24).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let name_len = u16_at(data, p + 28).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let extra_len = u16_at(data, p + 30).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let comment_len = u16_at(data, p + 32).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let offset = u32_at(data, p + 42).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))? as usize;
+            let name = data.get(p + 46..p + 46 + name_len).ok_or(tr!("ZIP 中央目錄損壞。", "The ZIP central directory is damaged.", "ZIPのセントラルディレクトリが破損しています。"))?;
             entries.push(Entry { name: String::from_utf8_lossy(name).replace('\\', "/"), method, flags, compressed, size, offset });
             p += 46 + name_len + extra_len + comment_len;
         }
@@ -155,13 +155,13 @@ impl<'a> Zip<'a> {
     pub fn read(&self, name: &str, limit: usize) -> Result<Vec<u8>, String> {
         let e = self.entry(name)?;
         if e.size > limit {
-            return Err(tr!("文件內容過大。", "The document is too large.").into());
+            return Err(tr!("文件內容過大。", "The document is too large.", "ドキュメントが大きすぎます。").into());
         }
         let raw = self.raw(e, e.compressed)?;
         match e.method {
             0 => Ok(raw.into_owned()),
             8 => inflate::inflate_with_hint(&raw, limit, e.size),
-            m => Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).")),
+            m => Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).", "サポートされていない圧縮方式です（{m}）。")),
         }
     }
 
@@ -179,23 +179,23 @@ impl<'a> Zip<'a> {
             // 沒壓縮的只讀要的那一段
             0 => (self.raw(e, e.compressed.min(max))?.into_owned(), e.compressed <= max),
             8 => inflate::inflate_prefix(&self.raw(e, e.compressed)?, max, e.size)?,
-            m => return Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).")),
+            m => return Err(trf!("不支援的壓縮方式（{m}）。", "Unsupported compression method ({m}).", "サポートされていない圧縮方式です（{m}）。")),
         };
         Ok((to_text(bytes), complete))
     }
 
     /// 依名稱找可以讀的項目
     fn entry(&self, name: &str) -> Result<&Entry, String> {
-        let e = self.find(name).ok_or_else(|| trf!("文件裡缺少 {name}。", "{name} is missing from the document."))?;
+        let e = self.find(name).ok_or_else(|| trf!("文件裡缺少 {name}。", "{name} is missing from the document.", "{name} がドキュメントにありません。"))?;
         if e.flags & 1 != 0 {
-            return Err(tr!("文件已加密。", "The document is encrypted.").into());
+            return Err(tr!("文件已加密。", "The document is encrypted.", "ドキュメントは暗号化されています。").into());
         }
         Ok(e)
     }
 
     /// 項目原始（壓縮過的）資料的前 `len` 位元組
     fn raw(&self, e: &Entry, len: usize) -> Result<Cow<'a, [u8]>, String> {
-        let damaged = || -> String { tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged.").into() };
+        let damaged = || -> String { tr!("ZIP 檔案資料損壞。", "The ZIP file data is damaged.", "ZIPファイルのデータが破損しています。").into() };
         let header = self.source.read_at(e.offset as u64, 30).ok_or_else(damaged)?;
         if u32_at(&header, 0) != Some(LOCAL) {
             return Err(damaged());

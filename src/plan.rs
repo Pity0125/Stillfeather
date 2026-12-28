@@ -17,10 +17,10 @@ pub enum OpKind {
 impl OpKind {
     pub fn verb(self) -> &'static str {
         match self {
-            OpKind::Copy => tr!("複製", "copy"),
-            OpKind::Move => tr!("移動", "move"),
-            OpKind::Delete => tr!("刪除", "delete"),
-            OpKind::DeletePermanently => tr!("永久刪除", "permanently delete"),
+            OpKind::Copy => tr!("複製", "copy", "コピー"),
+            OpKind::Move => tr!("移動", "move", "移動"),
+            OpKind::Delete => tr!("刪除", "delete", "削除"),
+            OpKind::DeletePermanently => tr!("永久刪除", "permanently delete", "完全に削除"),
         }
     }
 
@@ -51,16 +51,16 @@ pub type PlanItem = Result<Planned, Rejected>;
 pub fn normalize(path: &str) -> Result<String, String> {
     let p = paths::normalize_separators(path.trim());
     if p.is_empty() {
-        return Err(tr!("路徑為空白。", "The path is blank.").into());
+        return Err(tr!("路徑為空白。", "The path is blank.", "パスが空です。").into());
     }
     if paths::is_extended(&p) {
-        return Err(tr!("目前的 Windows Shell 操作不支援裝置或延伸路徑格式。", "Windows Shell operations don't support device or extended path formats.").into());
+        return Err(tr!("目前的 Windows Shell 操作不支援裝置或延伸路徑格式。", "Windows Shell operations don't support device or extended path formats.", "Windows Shellの操作では、デバイスパスや拡張パス形式はサポートされていません。").into());
     }
     if !paths::is_fully_qualified(&p) {
-        return Err(tr!("請使用完整磁碟或 UNC 路徑。", "Use a full drive or UNC path.").into());
+        return Err(tr!("請使用完整磁碟或 UNC 路徑。", "Use a full drive or UNC path.", "ドライブ全体のパスまたはUNCパスを指定してください。").into());
     }
     if !paths::components_valid(&p) {
-        return Err(tr!("路徑含有 Windows Shell 不支援或會自動正規化的名稱。", "The path contains a name that Windows Shell doesn't support or would normalize.").into());
+        return Err(tr!("路徑含有 Windows Shell 不支援或會自動正規化的名稱。", "The path contains a name that Windows Shell doesn't support or would normalize.", "パスに、Windows Shellがサポートしていない名前、または正規化される名前が含まれています。").into());
     }
     Ok(paths::trim_end_sep(&p).to_string())
 }
@@ -81,8 +81,8 @@ pub fn plan(kind: OpKind, sources: &[String], destination: Option<&str>, protect
     let dest = match kind {
         OpKind::Delete | OpKind::DeletePermanently => None,
         _ => {
-            let d = destination.ok_or(tr!("缺少目的地資料夾。", "No destination folder."))?;
-            Some(normalize(d).map_err(|e| trf!("目的地無法使用：{e}", "The destination can't be used: {e}"))?)
+            let d = destination.ok_or(tr!("缺少目的地資料夾。", "No destination folder.", "移動先フォルダーがありません。"))?;
+            Some(normalize(d).map_err(|e| trf!("目的地無法使用：{e}", "The destination can't be used: {e}", "宛先は使用できません: {e}"))?)
         }
     };
     // 全選上萬個項目時兩兩比對要好幾十秒：先把「有哪些來源」「每個位置底下有幾個來源」整理成查詢表
@@ -96,7 +96,7 @@ pub fn plan(kind: OpKind, sources: &[String], destination: Option<&str>, protect
     let mut seen: HashSet<&str> = HashSet::new();
     let mut out = Vec::with_capacity(sources.len());
     for (index, raw) in sources.iter().enumerate() {
-        let label = if raw.trim().is_empty() { tr!("（空白路徑）", "(blank path)").to_string() } else { raw.clone() };
+        let label = if raw.trim().is_empty() { tr!("（空白路徑）", "(blank path)", "（空のパス）").to_string() } else { raw.clone() };
         let reject = |reason: &str| Err(Rejected { label: label.clone(), reason: reason.to_string() });
         let source = match normalize(raw) {
             Ok(s) => s,
@@ -107,19 +107,19 @@ pub fn plan(kind: OpKind, sources: &[String], destination: Option<&str>, protect
         };
         let key = keys[index].as_deref().unwrap_or_default();
         if !seen.insert(key) {
-            out.push(reject(tr!("同一個來源重複出現，已略過重複項目。", "The same source appears more than once; the duplicates were skipped.")));
+            out.push(reject(tr!("同一個來源重複出現，已略過重複項目。", "The same source appears more than once; the duplicates were skipped.", "同じソースが複数回現れたため、重複はスキップされました。")));
             continue;
         }
         if paths::is_root(&source) {
-            out.push(reject(tr!("不能把整個磁碟或網路共用根目錄當作操作來源。", "A whole drive or network share root can't be used as a source.")));
+            out.push(reject(tr!("不能把整個磁碟或網路共用根目錄當作操作來源。", "A whole drive or network share root can't be used as a source.", "ドライブ全体やネットワーク共有のルートは、操作元として使用できません。")));
             continue;
         }
         if protected.iter().any(|p| !p.is_empty() && paths::same_path(p, &source)) {
-            out.push(reject(tr!("目前版本不允許直接操作整個系統或使用者設定檔根目錄。", "This version doesn't work directly on the system or user profile root folders.")));
+            out.push(reject(tr!("目前版本不允許直接操作整個系統或使用者設定檔根目錄。", "This version doesn't work directly on the system or user profile root folders.", "このバージョンでは、システムやユーザープロファイルのルートフォルダーを直接操作できません。")));
             continue;
         }
         if self_and_ancestors(key).skip(1).any(|a| all.contains(a)) {
-            out.push(reject(tr!("來源也位於另一個已選來源內，為避免重複處理已略過。", "This source is inside another selected source, so it was skipped to avoid handling it twice.")));
+            out.push(reject(tr!("來源也位於另一個已選來源內，為避免重複處理已略過。", "This source is inside another selected source, so it was skipped to avoid handling it twice.", "この項目は選択した別の項目の中にあるため、二重に処理しないようスキップしました。")));
             continue;
         }
         let Some(dest) = dest.as_deref() else {
@@ -134,18 +134,18 @@ pub fn plan(kind: OpKind, sources: &[String], destination: Option<&str>, protect
             continue;
         }
         if same {
-            out.push(reject(tr!("來源與目的地相同，不需要移動。", "The source and destination are the same, so there's nothing to move.")));
+            out.push(reject(tr!("來源與目的地相同，不需要移動。", "The source and destination are the same, so there's nothing to move.", "ソースと宛先が同じため、移動するものがありません。")));
             continue;
         }
         if paths::is_same_or_descendant(&source, &target) {
-            out.push(reject(tr!("不能將來源複製或移動至自身或其子目錄。", "Can't copy or move a folder into itself or one of its subfolders.")));
+            out.push(reject(tr!("不能將來源複製或移動至自身或其子目錄。", "Can't copy or move a folder into itself or one of its subfolders.", "フォルダーをそれ自体やそのサブフォルダーの中にコピーまたは移動することはできません。")));
             continue;
         }
         // 目的項目底下有別的來源（自己就在裡面時不算自己）
         let target_key = paths::fold_case(&target);
         let own = usize::from(self_and_ancestors(key).any(|a| a == target_key));
         if inside.get(target_key.as_str()).copied().unwrap_or(0) > own {
-            out.push(reject(tr!("目的項目會覆蓋或包含另一個已選來源，已拒絕此操作。", "The destination item would overwrite or contain another selected source, so this operation was refused.")));
+            out.push(reject(tr!("目的項目會覆蓋或包含另一個已選來源，已拒絕此操作。", "The destination item would overwrite or contain another selected source, so this operation was refused.", "宛先の項目が、選択した別のソースを上書きするか含むことになるため、この操作は拒否されました。")));
             continue;
         }
         out.push(Ok(Planned { source, target: Some(target), rename_on_collision: false }));

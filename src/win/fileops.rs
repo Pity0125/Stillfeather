@@ -97,22 +97,22 @@ fn pasted_in(dest: &str, before: Vec<(String, plan::Stamp)>, from: &mut [plan::P
 
 fn shell_error(code: i32) -> String {
     let text = match code {
-        0x71 => tr!("來源與目的地是同一個檔案。", "The source and destination are the same file."),
-        0x72 | 0x7A => tr!("來源與目的地數量不相符。", "The number of sources and destinations doesn't match."),
-        0x73 => tr!("來源與目的地不在同一個資料夾。", "The source and destination aren't in the same folder."),
-        0x74 => tr!("不能對根目錄執行這個操作。", "This operation can't be done on a root folder."),
-        0x75 => tr!("操作已取消。", "The operation was cancelled."),
-        0x76 | 0x7D => tr!("目的地位於來源資料夾之內。", "The destination is inside the source folder."),
-        0x78 => tr!("無法存取來源，可能沒有權限。", "Can't access the source; you may not have permission."),
-        0x79 => tr!("路徑過深。", "The path is too deep."),
-        0x7C => tr!("來源或目的地路徑無效。", "The source or destination path is invalid."),
-        0x7E => tr!("目的地是檔案而不是資料夾。", "The destination is a file, not a folder."),
-        0x80 => tr!("目的地已有同名資料夾。", "A folder with the same name already exists at the destination."),
-        0x81 => tr!("檔名或路徑過長。", "The file name or path is too long."),
-        0x82..=0x84 => tr!("目的地是唯讀的光碟媒體。", "The destination is read-only disc media."),
-        0x85 => tr!("檔案大小超過目的地檔案系統的上限。", "The file is larger than the destination file system allows."),
-        0x86..=0x88 => tr!("來源是唯讀的光碟媒體。", "The source is read-only disc media."),
-        0x10000 => tr!("目的地發生錯誤。", "An error occurred at the destination."),
+        0x71 => tr!("來源與目的地是同一個檔案。", "The source and destination are the same file.", "ソースと宛先が同じファイルです。"),
+        0x72 | 0x7A => tr!("來源與目的地數量不相符。", "The number of sources and destinations doesn't match.", "ソースと宛先の数が一致しません。"),
+        0x73 => tr!("來源與目的地不在同一個資料夾。", "The source and destination aren't in the same folder.", "ソースと宛先が同じフォルダー内にありません。"),
+        0x74 => tr!("不能對根目錄執行這個操作。", "This operation can't be done on a root folder.", "ルートフォルダーではこの操作はできません。"),
+        0x75 => tr!("操作已取消。", "The operation was cancelled.", "操作がキャンセルされました。"),
+        0x76 | 0x7D => tr!("目的地位於來源資料夾之內。", "The destination is inside the source folder.", "宛先はソースフォルダーの中にあります。"),
+        0x78 => tr!("無法存取來源，可能沒有權限。", "Can't access the source; you may not have permission.", "操作元にアクセスできません。権限がない可能性があります。"),
+        0x79 => tr!("路徑過深。", "The path is too deep.", "パスが深すぎます。"),
+        0x7C => tr!("來源或目的地路徑無效。", "The source or destination path is invalid.", "ソースまたは宛先のパスが無効です。"),
+        0x7E => tr!("目的地是檔案而不是資料夾。", "The destination is a file, not a folder.", "宛先はフォルダーではなくファイルです。"),
+        0x80 => tr!("目的地已有同名資料夾。", "A folder with the same name already exists at the destination.", "コピー先に同じ名前のフォルダーがすでに存在します。"),
+        0x81 => tr!("檔名或路徑過長。", "The file name or path is too long.", "ファイル名またはパスが長すぎます。"),
+        0x82..=0x84 => tr!("目的地是唯讀的光碟媒體。", "The destination is read-only disc media.", "宛先は読み取り専用のディスクメディアです。"),
+        0x85 => tr!("檔案大小超過目的地檔案系統的上限。", "The file is larger than the destination file system allows.", "ファイルが宛先のファイルシステムで許可されるサイズを超えています。"),
+        0x86..=0x88 => tr!("來源是唯讀的光碟媒體。", "The source is read-only disc media.", "ソースは読み取り専用のディスクメディアです。"),
+        0x10000 => tr!("目的地發生錯誤。", "An error occurred at the destination.", "コピー先でエラーが発生しました。"),
         _ => "",
     };
     if !text.is_empty() {
@@ -121,7 +121,7 @@ fn shell_error(code: i32) -> String {
     if (1..0x70).contains(&code) {
         return error_text(code as u32);
     }
-    trf!("Windows Shell 錯誤 0x{code:X}", "Windows Shell error 0x{code:X}")
+    trf!("Windows Shell 錯誤 0x{code:X}", "Windows Shell error 0x{code:X}", "Windows Shellエラー0x{code:X}")
 }
 
 fn multi_sz(items: &[&str]) -> Vec<u16> {
@@ -180,13 +180,13 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
     };
     if let Some(dest) = destination {
         if !fs::is_dir(dest) {
-            return OpReport::rejected(kind, sources.len(), tr!("目的地無法使用：目的地必須是已存在的資料夾。", "The destination can't be used: it must be an existing folder.").into());
+            return OpReport::rejected(kind, sources.len(), tr!("目的地無法使用：目的地必須是已存在的資料夾。", "The destination can't be used: it must be an existing folder.", "宛先は使用できません。既存のフォルダーである必要があります。").into());
         }
         match fs::reparse_in_ancestors(dest, false) {
             Ok(Some(p)) => {
-                return OpReport::rejected(kind, sources.len(), trf!("目的地無法使用：此版本不處理連結（junction、符號連結）或透過連結的路徑：{p}", "The destination can't be used: this version doesn't handle links (junctions, symbolic links) or paths through them: {p}"))
+                return OpReport::rejected(kind, sources.len(), trf!("目的地無法使用：此版本不處理連結（junction、符號連結）或透過連結的路徑：{p}", "The destination can't be used: this version doesn't handle links (junctions, symbolic links) or paths through them: {p}", "宛先は使用できません。このバージョンではリンク（ジャンクション、シンボリックリンク）や、リンクを経由するパスは処理できません: {p}"))
             }
-            Err(e) => return OpReport::rejected(kind, sources.len(), trf!("目的地無法使用：{e}", "The destination can't be used: {e}")),
+            Err(e) => return OpReport::rejected(kind, sources.len(), trf!("目的地無法使用：{e}", "The destination can't be used: {e}", "宛先は使用できません: {e}")),
             Ok(None) => {}
         }
     }
@@ -198,13 +198,13 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
         match item {
             Err(r) => {
                 skipped += 1;
-                errors.push(trf!("{}：{}", "{}: {}", r.label, r.reason));
+                errors.push(trf!("{}：{}", "{}: {}", "{}：{}", r.label, r.reason));
             }
             Ok(p) => match check(kind, &p) {
                 Ok(()) => accepted.push(p),
                 Err(e) => {
                     skipped += 1;
-                    errors.push(trf!("{}：{}", "{}: {}", p.source, e));
+                    errors.push(trf!("{}：{}", "{}: {}", "{}：{}", p.source, e));
                 }
             },
         }
@@ -221,7 +221,7 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
         let (aborted, rc) = shell_operation(kind, &srcs, destination, rename, owner);
         if aborted {
             errors.push(trf!(
-                "Windows 已取消或中止{}；可能已有部分內容完成，未自動復原。後續項目未執行。", "Windows cancelled or stopped the {}; some of it may already be done and wasn't undone automatically. The remaining items weren't processed.",
+                "Windows 已取消或中止{}；可能已有部分內容完成，未自動復原。後續項目未執行。", "Windows cancelled or stopped the {}; some of it may already be done and wasn't undone automatically. The remaining items weren't processed.", "Windowsが {} をキャンセルまたは停止しました。一部がすでに完了している場合があり、自動では元に戻されませんでした。残りの項目は処理されていません。",
                 kind.verb()
             ));
             let remaining = accepted.len() - completed;
@@ -229,7 +229,7 @@ fn execute(kind: OpKind, sources: &[String], destination: Option<&str>, owner: H
         }
         if rc != 0 {
             skipped += batch.len();
-            errors.push(trn!(batch.len(); "{} 個項目：{} 可能已有部分內容完成，未自動復原。", "{} item: {} Some of it may already be done and wasn't undone automatically.", "{} items: {} Some of it may already be done and wasn't undone automatically.", batch.len(), shell_error(rc)));
+            errors.push(trn!(batch.len(); "{} 個項目：{} 可能已有部分內容完成，未自動復原。", "{} item: {} Some of it may already be done and wasn't undone automatically.", "{} items: {} Some of it may already be done and wasn't undone automatically.", "{} 件：{} 一部は既に完了している可能性があり、自動的には元に戻されませんでした。", batch.len(), shell_error(rc)));
         } else {
             completed += batch.len();
         }
@@ -263,7 +263,7 @@ fn exists(path: &str) -> bool {
 
 fn ensure_parent(path: &str) -> Result<(), String> {
     match paths::parent(path) {
-        Some(dir) if !fs::is_dir(&dir) => std::fs::create_dir_all(paths::to_long_path(&dir)).map_err(|e| trf!("無法建立原本的資料夾：{e}", "Couldn't create the original folder: {e}")),
+        Some(dir) if !fs::is_dir(&dir) => std::fs::create_dir_all(paths::to_long_path(&dir)).map_err(|e| trf!("無法建立原本的資料夾：{e}", "Couldn't create the original folder: {e}", "元のフォルダーを作成できませんでした：{e}")),
         _ => Ok(()),
     }
 }
@@ -279,10 +279,10 @@ fn move_back(from: &str, to: &str, owner: HWND) -> Result<(), String> {
     if code != ERROR_NOT_SAME_DEVICE {
         return Err(error_text(code));
     }
-    let Some(dir) = paths::parent(to) else { return Err(tr!("找不到原本的資料夾。", "Can't find the original folder.").into()) };
+    let Some(dir) = paths::parent(to) else { return Err(tr!("找不到原本的資料夾。", "Can't find the original folder.", "元のフォルダーが見つかりません。").into()) };
     let (aborted, rc) = shell_operation(OpKind::Move, &[from], Some(&dir), false, owner);
     if aborted {
-        Err(tr!("已取消。", "Cancelled.").into())
+        Err(tr!("已取消。", "Cancelled.", "キャンセルしました。").into())
     } else if rc != 0 {
         Err(shell_error(rc))
     } else {
@@ -295,9 +295,9 @@ fn undo_moves(items: &[(String, String)], owner: HWND) -> OpReport {
     for (original, moved) in items {
         let name = paths::file_name(original);
         let result = if !exists(moved) {
-            Err(tr!("找不到移動後的項目，可能已被移動、重新命名或刪除。", "Can't find the moved item; it may have been moved, renamed or deleted.").to_string())
+            Err(tr!("找不到移動後的項目，可能已被移動、重新命名或刪除。", "Can't find the moved item; it may have been moved, renamed or deleted.", "移動した項目が見つかりません。移動、名前の変更、または削除された可能性があります。").to_string())
         } else if exists(original) {
-            Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.").to_string())
+            Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.", "元の場所に同じ名前の項目がすでに存在するため、上書きされませんでした。").to_string())
         } else {
             ensure_parent(original).and_then(|()| move_back(moved, original, owner))
         };
@@ -305,7 +305,7 @@ fn undo_moves(items: &[(String, String)], owner: HWND) -> OpReport {
             Ok(()) => report.completed += 1,
             Err(e) => {
                 report.skipped += 1;
-                report.errors.push(trf!("{name}：{e}", "{name}: {e}"));
+                report.errors.push(trf!("{name}：{e}", "{name}: {e}", "{name}：{e}"));
             }
         }
     }
@@ -354,22 +354,22 @@ fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
             let root_len = paths::root_len(original);
             let root = original.get(..root_len).unwrap_or("");
             if root.is_empty() {
-                return Err(tr!("路徑無效。", "Invalid path.").into());
+                return Err(tr!("路徑無效。", "Invalid path.", "パスが無効です。").into());
             }
             if root.starts_with(r"\") && !root.starts_with(r"\?") {
-                return Err(tr!("網路位置刪除的項目不會進資源回收筒，無法復原。", "Items deleted from network locations don't go to the Recycle Bin, so this can't be undone.").into());
+                return Err(tr!("網路位置刪除的項目不會進資源回收筒，無法復原。", "Items deleted from network locations don't go to the Recycle Bin, so this can't be undone.", "ネットワーク上の場所から削除した項目はごみ箱に入らないため、元に戻すことはできません。").into());
             }
             if exists(original) {
-                return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.").into());
+                return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.", "元の場所に同じ名前の項目がすでに存在するため、上書きされませんでした。").into());
             }
             let records = bins.entry(root.to_lowercase()).or_insert_with(|| scan_bin(root));
             let same = records.entry(bin_key(original)).or_default();
             let infos: Vec<RecycleInfo> = same.iter().map(|r| r.2.clone()).collect();
             let Some(i) = undo::pick_restore(&infos, original, since, until) else {
-                return Err(tr!("在資源回收筒找不到，可能已永久刪除或資源回收筒已清空。", "It's not in the Recycle Bin; it may have been permanently deleted or the Recycle Bin was emptied.").into());
+                return Err(tr!("在資源回收筒找不到，可能已永久刪除或資源回收筒已清空。", "It's not in the Recycle Bin; it may have been permanently deleted or the Recycle Bin was emptied.", "ごみ箱にありません。完全に削除されたか、ごみ箱が空にされた可能性があります。").into());
             };
             let (dir, info_name, _) = same.remove(i);
-            let data_name = undo::data_name_for(&info_name).ok_or(tr!("資源回收筒的紀錄格式不符。", "The Recycle Bin record has an unexpected format."))?;
+            let data_name = undo::data_name_for(&info_name).ok_or(tr!("資源回收筒的紀錄格式不符。", "The Recycle Bin record has an unexpected format.", "ごみ箱のレコードが予期しない形式です。"))?;
             let data = dir.join(&data_name).to_string_lossy().into_owned();
             put_back(&data, &dir.join(&info_name).to_string_lossy(), original)?;
             touched.push(dir.to_string_lossy().into_owned());
@@ -382,7 +382,7 @@ fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
             Ok(()) => report.completed += 1,
             Err(e) => {
                 report.skipped += 1;
-                report.errors.push(trf!("{name}：{e}", "{name}: {e}"));
+                report.errors.push(trf!("{name}：{e}", "{name}: {e}", "{name}：{e}"));
             }
         }
     }
@@ -393,7 +393,7 @@ fn undo_recycle(items: &[String], since: u64, until: u64) -> OpReport {
 /// 把資源回收筒裡的一個項目放回原位置（不覆蓋同名項目），並刪掉它的紀錄
 fn put_back(data: &str, info: &str, original: &str) -> Result<(), String> {
     if exists(original) {
-        return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.").into());
+        return Err(tr!("原位置已有同名項目，沒有覆蓋。", "An item with the same name is already at the original location; it wasn't overwritten.", "元の場所に同じ名前の項目がすでに存在するため、上書きされませんでした。").into());
     }
     ensure_parent(original)?;
     rename(data, original)?;
@@ -431,7 +431,7 @@ pub fn start_restore(items: Vec<BinItem>) {
                 }
                 Err(e) => {
                     report.skipped += 1;
-                    report.errors.push(trf!("{}：{e}", "{}: {e}", paths::file_name(&item.original).to_string()));
+                    report.errors.push(trf!("{}：{e}", "{}: {e}", "{}：{e}", paths::file_name(&item.original).to_string()));
                 }
             }
         }
@@ -468,7 +468,7 @@ fn purge(items: &[BinItem], owner: HWND) -> OpReport {
             accepted.push(item);
         } else {
             report.skipped += 1;
-            report.errors.push(trf!("{}：{}", "{}: {}", name(item), tr!("資源回收筒裡找不到這個項目", "This item is no longer in the Recycle Bin")));
+            report.errors.push(trf!("{}：{}", "{}: {}", "{}：{}", name(item), tr!("資源回收筒裡找不到這個項目", "This item is no longer in the Recycle Bin", "この項目はごみ箱にありません")));
         }
     }
     if accepted.is_empty() {
@@ -487,8 +487,8 @@ fn purge(items: &[BinItem], owner: HWND) -> OpReport {
         } else {
             report.skipped += 1;
             if !aborted {
-                let why = if rc != 0 { shell_error(rc) } else { tr!("沒有刪除", "Not deleted").to_string() };
-                report.errors.push(trf!("{}：{}", "{}: {}", name(item), why));
+                let why = if rc != 0 { shell_error(rc) } else { tr!("沒有刪除", "Not deleted", "削除されませんでした").to_string() };
+                report.errors.push(trf!("{}：{}", "{}: {}", "{}：{}", name(item), why));
             }
         }
     }
@@ -520,18 +520,18 @@ pub fn start_empty(owner: HWND) {
 /// 需要讀檔案系統的檢查（移植自 C#）。
 fn check(kind: OpKind, p: &Planned) -> Result<(), String> {
     let Some(attrs) = fs::attributes(&p.source) else {
-        return Err(trf!("找不到或無法讀取來源（{}）", "Can't find or read the source ({})", last_error_text()));
+        return Err(trf!("找不到或無法讀取來源（{}）", "Can't find or read the source ({})", "操作元が見つからないか、読み取れません（{}）", last_error_text()));
     };
     if kind.is_delete() {
         return Ok(());
     }
     if let Some(link) = fs::reparse_in_ancestors(&p.source, false)? {
-        return Err(trf!("此版本不處理連結（junction、符號連結）或透過連結的路徑：{link}", "This version doesn't handle links (junctions, symbolic links) or paths through them: {link}"));
+        return Err(trf!("此版本不處理連結（junction、符號連結）或透過連結的路徑：{link}", "This version doesn't handle links (junctions, symbolic links) or paths through them: {link}", "このバージョンではリンク（ジャンクション、シンボリックリンク）や、リンクを経由するパスは処理できません：{link}"));
     }
     let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
     if is_dir {
         if let Some(link) = fs::reparse_in_tree(&p.source)? {
-            return Err(trf!("資料夾內含連結（junction、符號連結），未開始操作：{link}", "The folder contains links (junctions, symbolic links), so the operation wasn't started: {link}"));
+            return Err(trf!("資料夾內含連結（junction、符號連結），未開始操作：{link}", "The folder contains links (junctions, symbolic links), so the operation wasn't started: {link}", "フォルダーにリンク（ジャンクション、シンボリックリンク）が含まれているため、操作は開始されませんでした: {link}"));
         }
     }
     if let Some(target) = &p.target {
@@ -539,16 +539,16 @@ fn check(kind: OpKind, p: &Planned) -> Result<(), String> {
             return Ok(());
         }
         if let Some(link) = fs::reparse_in_ancestors(target, true)? {
-            return Err(trf!("此版本不處理連結（junction、符號連結）或透過連結的路徑：{link}", "This version doesn't handle links (junctions, symbolic links) or paths through them: {link}"));
+            return Err(trf!("此版本不處理連結（junction、符號連結）或透過連結的路徑：{link}", "This version doesn't handle links (junctions, symbolic links) or paths through them: {link}", "このバージョンではリンク（ジャンクション、シンボリックリンク）や、リンクを経由するパスは処理できません：{link}"));
         }
         if let Some(ta) = fs::attributes(target) {
             let target_dir = ta & FILE_ATTRIBUTE_DIRECTORY != 0;
             if target_dir != is_dir {
-                return Err(tr!("目的地已有不同類型的同名項目，已略過。", "An item of a different type with the same name is already at the destination; skipped.").into());
+                return Err(tr!("目的地已有不同類型的同名項目，已略過。", "An item of a different type with the same name is already at the destination; skipped.", "コピー先に同じ名前の異なる種類の項目がすでにあるため、スキップしました。").into());
             }
             if target_dir {
                 if let Some(link) = fs::reparse_in_tree(target)? {
-                    return Err(trf!("目的資料夾內含連結（junction、符號連結），未開始操作：{link}", "The destination folder contains links (junctions, symbolic links), so the operation wasn't started: {link}"));
+                    return Err(trf!("目的資料夾內含連結（junction、符號連結），未開始操作：{link}", "The destination folder contains links (junctions, symbolic links), so the operation wasn't started: {link}", "宛先フォルダーにリンク（ジャンクション、シンボリックリンク）が含まれているため、操作は開始されませんでした: {link}"));
                 }
             }
         }
@@ -558,7 +558,7 @@ fn check(kind: OpKind, p: &Planned) -> Result<(), String> {
 
 /// 在指定資料夾建立「新增資料夾」，名稱重複時加上 (2)、(3)…
 pub fn create_new_folder(dir: &str) -> Result<String, String> {
-    create_folder_named(dir, tr!("新增資料夾", "New folder"))
+    create_folder_named(dir, tr!("新增資料夾", "New folder", "新しいフォルダー"))
 }
 
 /// 在指定資料夾建立名為 `base` 的資料夾，名稱重複時加上 (2)、(3)…
@@ -578,7 +578,7 @@ pub fn create_folder_named(dir: &str, base: &str) -> Result<String, String> {
             return Err(error_text(code));
         }
     }
-    Err(tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.").into())
+    Err(tr!("無法決定新資料夾名稱。", "Couldn't pick a name for the new folder.", "新しいフォルダーの名前を決定できませんでした。").into())
 }
 
 /// 資料夾裡什麼都沒有（讀不到時當成有東西）
@@ -606,7 +606,7 @@ pub fn rename(from: &str, to: &str) -> Result<(), String> {
     } else {
         let code = unsafe { GetLastError() };
         Err(if code == ERROR_ALREADY_EXISTS || code == ERROR_ALREADY_EXISTS_FILE {
-            tr!("相同名稱已存在。", "An item with that name already exists.").to_string()
+            tr!("相同名稱已存在。", "An item with that name already exists.", "その名前の項目はすでに存在します。").to_string()
         } else {
             error_text(code)
         })
@@ -686,12 +686,13 @@ pub fn run(owner: HWND, file: &str, args: &str, dir: Option<&str>, pidl: *mut st
         1223 => return Ok(()),
         2 | 3 => trf!(
             "找不到「{file}」。請確認名稱是否正確，再試一次。路徑列可以輸入資料夾、檔案、程式或指令（例如 cmd、notepad）。",
-            "Couldn't find “{file}”. Make sure the name is right and try again. The path bar accepts folders, files, programs and commands (such as cmd or notepad)."
+            "Couldn't find “{file}”. Make sure the name is right and try again. The path bar accepts folders, files, programs and commands (such as cmd or notepad).",
+            "「{file}」が見つかりませんでした。名前が正しいか確認して、もう一度お試しください。パスバーには、フォルダー、ファイル、プログラム、コマンド（cmdやnotepadなど）を入力できます。"
         ),
-        5 => trf!("無法執行「{file}」：拒絕存取。", "Couldn't run “{file}”: access denied."),
+        5 => trf!("無法執行「{file}」：拒絕存取。", "Couldn't run “{file}”: access denied.", "「{file}」を実行できませんでした：アクセスが拒否されました。"),
         // ERROR_NO_ASSOCIATION
-        1155 => trf!("沒有可以開啟「{file}」的應用程式。", "No app is set up to open “{file}”."),
-        _ => trf!("無法執行「{file}」：{}", "Couldn't run “{file}”: {}", error_text(code)),
+        1155 => trf!("沒有可以開啟「{file}」的應用程式。", "No app is set up to open “{file}”.", "「{file}」を開くアプリが設定されていません。"),
+        _ => trf!("無法執行「{file}」：{}", "Couldn't run “{file}”: {}", "「{file}」を実行できませんでした：{}", error_text(code)),
     })
 }
 
@@ -713,9 +714,9 @@ pub fn shell_open(owner: HWND, path: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(match rc {
-            2 | 3 => tr!("找不到檔案。", "File not found.").to_string(),
-            5 => tr!("拒絕存取。", "Access denied.").to_string(),
-            31 => tr!("沒有可開啟這種檔案的應用程式。", "No app is associated with this type of file.").to_string(),
+            2 | 3 => tr!("找不到檔案。", "File not found.", "ファイルが見つかりません。").to_string(),
+            5 => tr!("拒絕存取。", "Access denied.", "アクセスが拒否されました。").to_string(),
+            31 => tr!("沒有可開啟這種檔案的應用程式。", "No app is associated with this type of file.", "この種類のファイルに関連付けられたアプリがありません。").to_string(),
             _ => last_error_text(),
         })
     }
@@ -751,7 +752,7 @@ pub fn open_powershell(owner: HWND, folder: &str) -> Result<(), String> {
         return Ok(());
     }
     let e = last_error_text();
-    Err(trf!("無法開啟 PowerShell：{e}", "Couldn't open PowerShell: {e}"))
+    Err(trf!("無法開啟 PowerShell：{e}", "Couldn't open PowerShell: {e}", "PowerShellを開けませんでした：{e}"))
 }
 
 /// 好幾個項目合在一起的「內容」對話方塊（檔案總管多選時的那一個）：屬性勾選套用到全部。

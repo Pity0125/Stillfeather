@@ -66,11 +66,11 @@ pub enum Problem {
 impl Problem {
     pub fn label(self) -> &'static str {
         match self {
-            Problem::Empty => tr!("名稱是空的", "Name is empty"),
-            Problem::Invalid => tr!("有不能用的字元，或結尾是空白、句點", "Has characters that can't be used, or ends with a space or period"),
-            Problem::Reserved => tr!("CON、NUL 等是保留的名稱", "CON, NUL and similar names are reserved"),
-            Problem::Duplicate => tr!("和這批裡另一個新名稱重複", "Same as another new name in this batch"),
-            Problem::Exists => tr!("資料夾裡已經有這個名稱", "Another item in the folder already has this name"),
+            Problem::Empty => tr!("名稱是空的", "Name is empty", "名前が空です"),
+            Problem::Invalid => tr!("有不能用的字元，或結尾是空白、句點", "Has characters that can't be used, or ends with a space or period", "使用できない文字が含まれているか、末尾がスペースまたはピリオドです"),
+            Problem::Reserved => tr!("CON、NUL 等是保留的名稱", "CON, NUL and similar names are reserved", "CON、NULなどは予約された名前です"),
+            Problem::Duplicate => tr!("和這批裡另一個新名稱重複", "Same as another new name in this batch", "この一括処理内の別の新しい名前と同じです"),
+            Problem::Exists => tr!("資料夾裡已經有這個名稱", "Another item in the folder already has this name", "フォルダー内の別の項目がすでにこの名前を使用しています"),
         }
     }
 }

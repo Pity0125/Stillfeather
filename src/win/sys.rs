@@ -827,6 +827,8 @@ pub const WM_PAINT: u32 = 0x000F;
 pub const WM_NCCALCSIZE: u32 = 0x0083;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_NCPAINT: u32 = 0x0085;
+pub const WM_PRINTCLIENT: u32 = 0x0318;
 pub const WM_SETTINGCHANGE: u32 = 0x001A;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const WM_MOUSEACTIVATE: u32 = 0x0021;
@@ -1524,6 +1526,7 @@ pub const TTM_SETMAXTIPWIDTH: u32 = WM_USER + 24;
 pub const TTM_POP: u32 = WM_USER + 28;
 pub const TTM_ADDTOOLW: u32 = WM_USER + 50;
 pub const TTM_UPDATETIPTEXTW: u32 = WM_USER + 57;
+pub const TTM_SETMARGIN: u32 = WM_USER + 26;
 
 pub const DBT_DEVICEARRIVAL: usize = 0x8000;
 /// OpenProcess：只用來等它結束
@@ -2031,13 +2034,13 @@ pub unsafe fn load_comctl() -> Result<(), String> {
     let name: Vec<u16> = "comctl32.dll\0".encode_utf16().collect();
     let module = LoadLibraryW(name.as_ptr());
     if module == 0 {
-        return Err(tr!("無法載入 comctl32.dll", "Couldn't load comctl32.dll").into());
+        return Err(tr!("無法載入 comctl32.dll", "Couldn't load comctl32.dll", "comctl32.dllを読み込めませんでした").into());
     }
     macro_rules! load {
         ($name:expr, $ord:expr) => {{
             let p = proc_address(module, $name, $ord);
             if p.is_null() {
-                return Err(trf!("comctl32.dll 缺少 {}", "comctl32.dll is missing {}", $name));
+                return Err(trf!("comctl32.dll 缺少 {}", "comctl32.dll is missing {}", "comctl32.dllに{}がありません", $name));
             }
             std::mem::transmute::<*const c_void, _>(p)
         }};

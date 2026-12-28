@@ -1,9 +1,6 @@
-Status and due dates, naming folders from their files, and better previews:
-• Right-click › Status marks files and folders In progress, Waiting, Not started or Done, with due dates; sort by them or show only what's not done or overdue
-• Right-click › Name from files inside renames folders after the files in them, with a table to check first when you pick several
-• Move to new folder fills in a name taken from the files you're moving
-• The preview pane uses Windows' own previewers, so PDF, Word, Excel and PowerPoint keep their layout; Ctrl+wheel zooms, and CSV shows as a table
-• Middle-click a folder to open it in a new tab and switch to it (hold Shift to open it in the background)
-• Icons show the same overlays as File Explorer, and encrypted files get a lock
-• Renaming a folder keeps its sidebar pins and remembered view
-• Fixed Ctrl+Z undoing only part of a batch rename, other tabs still showing old names after a rename, and missing arrows on shortcuts in icon views
+Japanese interface and double-click to go up:
+• Japanese is now available as an interface language (translated by giorno3247): Settings › Text & language › Language
+• Double-click empty space in the file list to go up a level; untick “Double-click empty space” in Settings › Shortcuts if you don't want it
+• Space ×2 is no longer a default shortcut for Up one level (Alt+↑ still works)
+• Tooltips on buttons, the path bar and cut-off names now follow your theme
+• Starting up and switching back to the window use fewer resources

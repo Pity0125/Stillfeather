@@ -25,6 +25,9 @@ pub const TIMER_REDRAW: usize = 17;
 const REDRAW_MS: u32 = 60;
 /// 同時最多幾個工作執行緒
 const WORKERS: usize = 2;
+/// 查標記平常只用一個工作執行緒（查一個檔案很快）；同一個查了這麼久還沒回來（覆蓋圖示處理程式卡住、
+/// 離線的網路位置）才再開第二個，讓其他的不必等它
+const MARK_STUCK: std::time::Duration = std::time::Duration::from_secs(1);
 /// 取不到圖示的記錄太多時整個清掉（之後再遇到會重試一次）
 const FAILED_MAX: usize = 20_000;
 /// 同時最多排隊幾個標記查詢（超過的下次重畫時再排）
@@ -72,6 +75,8 @@ struct Queue {
     items: VecDeque<Job>,
     started: usize,
     busy: usize,
+    /// 最近一個工作開始的時間
+    since: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -94,12 +99,15 @@ pub struct FileIcons {
     marks_shared: Arc<Shared>,
 }
 
-/// 排進佇列；需要時再開一個工作執行緒（每一組最多 [`WORKERS`] 個）
+/// 排進佇列；需要時再開一個工作執行緒（每一組最多 [`WORKERS`] 個；查標記的見 [`MARK_STUCK`]）
 fn push(shared: &Arc<Shared>, owner: HWND, job: Job) {
     let Ok(mut q) = shared.queue.lock() else { return };
+    let mark = matches!(job, Job::Mark(_));
     q.items.push_back(job);
     let idle = q.started - q.busy;
-    if q.started < WORKERS && q.items.len() > idle {
+    let stuck = q.busy > 0 && q.since.is_some_and(|t| t.elapsed() >= MARK_STUCK);
+    let wanted = !mark || q.started == 0 || stuck;
+    if wanted && q.started < WORKERS && q.items.len() > idle {
         q.started += 1;
         let worker = shared.clone();
         std::thread::spawn(move || worker_thread(worker, owner));
@@ -224,6 +232,7 @@ fn worker_thread(shared: Arc<Shared>, owner: HWND) {
                 // 最後要求的先做：捲動後新出現的列優先
                 if let Some(job) = q.items.pop_back() {
                     q.busy += 1;
+                    q.since = Some(std::time::Instant::now());
                     break job;
                 }
                 let Ok(g) = shared.ready.wait(q) else { return };

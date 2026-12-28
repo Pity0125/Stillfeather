@@ -109,7 +109,7 @@ pub fn register(hinst: HINSTANCE) {
 
 pub fn create_popup(owner: HWND) -> HWND {
     let class = wide(MENU_CLASS);
-    let name = wide(tr!("子資料夾", "Subfolders"));
+    let name = wide(tr!("子資料夾", "Subfolders", "サブフォルダー"));
     unsafe {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -216,7 +216,7 @@ pub fn on_loaded(state: &mut State, token: u64, result: Result<MenuFolders, FsEr
             start(state);
             return;
         }
-        Err(FsError::Message(e)) => Content::Failed(trf!("無法讀取：{e}", "Couldn't read: {e}")),
+        Err(FsError::Message(e)) => Content::Failed(trf!("無法讀取：{e}", "Couldn't read: {e}", "読み取れませんでした：{e}")),
     };
     unsafe {
         KillTimer(state.popup, SHOW_TIMER);
@@ -244,11 +244,11 @@ fn names(m: &Menu) -> &[String] {
 /// 最下面的說明列（讀取中、沒有子資料夾、讀取失敗、只列出一部分）
 fn note(m: &Menu) -> Option<String> {
     match &m.content {
-        Content::Loading => Some(tr!("讀取中…", "Loading…").into()),
+        Content::Loading => Some(tr!("讀取中…", "Loading…", "読み込んでいます…").into()),
         Content::Failed(e) => Some(e.clone()),
-        Content::Folders { names, .. } if names.is_empty() => Some(tr!("沒有子資料夾", "No subfolders").into()),
+        Content::Folders { names, .. } if names.is_empty() => Some(tr!("沒有子資料夾", "No subfolders", "サブフォルダーを含めない").into()),
         Content::Folders { truncated: true, .. } => {
-            Some(trf!("僅列出前 {} 個資料夾", "Only the first {} folders are listed", feather_core::format::group_digits(fs::MENU_MAX_FOLDERS as u64)))
+            Some(trf!("僅列出前 {} 個資料夾", "Only the first {} folders are listed", "最初の {} 個のフォルダーだけが表示されています", feather_core::format::group_digits(fs::MENU_MAX_FOLDERS as u64)))
         }
         Content::Folders { .. } => None,
     }

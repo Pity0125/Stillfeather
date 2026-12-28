@@ -15,17 +15,17 @@ impl App {
         let close = RECT::new(r.right - s(10) - s(28), r.top + s(6), s(28), s(28));
         theme::draw_text(dc, &glyph::CLOSE.to_string(), &close, f.icon_small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         let title = RECT { left: r.left + pad, top: r.top + s(12), right: close.left - s(8), bottom: r.top + s(12) + f.body_height };
-        theme::draw_text(dc, tr!("三個小技巧", "Three quick tips"), &title, f.body_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        theme::draw_text(dc, tr!("三個小技巧", "Three quick tips", "3 つのヒント"), &title, f.body_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         // 編輯路徑照目前的快速鍵（可以自訂；沒有快速鍵時寫「路徑列」）
-        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.display_label()).unwrap_or_else(|| tr!("路徑列", "Path bar").to_string());
+        let edit_key = self.keymap.combos(feather_core::keymap::Cmd::EditPath).first().map(|c| c.display_label()).unwrap_or_else(|| tr!("路徑列", "Path bar", "パスバー").to_string());
         let preview_tip = match self.preview_combo() {
-            Some(c) => (c.display_label(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open")),
-            None => (tr!("懸停", "Hover").to_string(), tr!("滑鼠停在檔案上就預覽", "Rest the pointer on a file to preview it")),
+            Some(c) => (c.display_label(), tr!("按住預覽檔案，輕點留著", "Hold to preview; tap to keep it open", "押したままプレビュー、タップして開いたままにする")),
+            None => (tr!("懸停", "Hover", "ホバー").to_string(), tr!("滑鼠停在檔案上就預覽", "Rest the pointer on a file to preview it", "ファイルにポインターを合わせるとプレビューできます")),
         };
         let tips = [
             preview_tip,
-            (edit_key, tr!("輸入路徑或指令", "Type a path or a command")),
-            (tr!("中鍵", "Middle-click").to_string(), tr!("在新分頁開啟資料夾", "Open a folder in a new tab")),
+            (edit_key, tr!("輸入路徑或指令", "Type a path or a command", "パスまたはコマンドを入力してください")),
+            (tr!("中鍵", "Middle-click", "中クリック").to_string(), tr!("在新分頁開啟資料夾", "Open a folder in a new tab", "フォルダーを新しいタブで開く")),
         ];
         let gap = s(20);
         let col_w = ((r.width() - pad * 2 - gap * 2) / 3).max(1);
@@ -123,9 +123,9 @@ impl App {
         self.settings = s;
         let (body, hidden) = feather_core::whatsnew::popup_text(&releases, feather_core::i18n::lang(), WHATS_NEW_ITEMS);
         let foot = if hidden > 0 {
-            trn!(hidden; "還有 {hidden} 項，按「看所有新功能」查看。", "{hidden} more item: see All new features.", "{hidden} more items: see All new features.")
+            trn!(hidden; "還有 {hidden} 項，按「看所有新功能」查看。", "{hidden} more item: see All new features.", "{hidden} more items: see All new features.", "あと {hidden} 件：すべての新機能をご覧ください。")
         } else {
-            tr!("之後也可以在說明（F1）的「新功能」再看一次。", "You can see this again under What's new in Help (F1).").to_string()
+            tr!("之後也可以在說明（F1）的「新功能」再看一次。", "You can see this again under What's new in Help (F1).", "ヘルプ（F1）の「新機能」で、後からもう一度確認できます。").to_string()
         };
         self.hide_preview();
         crate::win::crashlog::crumb("更新後：介紹新功能");
@@ -133,10 +133,10 @@ impl App {
         unsafe {
             SetForegroundWindow(self.hwnd);
         }
-        let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}"))
+        let choice = dialog::Spec::new(Icon::Info, &trf!("已更新到 {current}", "Updated to {current}", "{current} に更新しました"))
             .body(&body)
             .footnote(&foot)
-            .buttons(vec![dialog::Button::primary(1, tr!("好", "OK")), dialog::Button::normal(2, tr!("看所有新功能", "All new features"))], 1)
+            .buttons(vec![dialog::Button::primary(1, tr!("好", "OK", "OK")), dialog::Button::normal(2, tr!("看所有新功能", "All new features", "すべての新機能"))], 1)
             .width(520)
             .show(self.hwnd);
         if choice == 2 {

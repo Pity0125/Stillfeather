@@ -118,7 +118,7 @@ fn launch(transfer: Transfer) -> Result<(), String> {
     let mut reply = String::new();
     std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut reply).map_err(|e| e.to_string())?;
     if reply.trim() == "ready" { Ok(()) } else {
-        Err(tr!("新視窗未能載入分頁。", "The new window could not load the tab.").into())
+        Err(tr!("新視窗未能載入分頁。", "The new window could not load the tab.", "新しいウィンドウでタブを読み込めませんでした。").into())
     }
 }
 
@@ -158,7 +158,7 @@ impl App {
         if self.detaching.contains(&id) { return }
         let Some(transfer) = self.transfer_of(id, pt.x, pt.y) else { return };
         if !send_merge(peer, &transfer) {
-            self.show_error(tr!("無法把分頁移到另一個視窗。", "Couldn't move the tab to the other window."));
+            self.show_error(tr!("無法把分頁移到另一個視窗。", "Couldn't move the tab to the other window.", "タブを別のウィンドウに移動できませんでした。"));
             return;
         }
         crate::win::crashlog::crumb("分頁：移到另一個視窗");

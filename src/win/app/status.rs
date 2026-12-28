@@ -22,9 +22,9 @@ impl StatusMenu {
         Box::new(move || {
             let mut items: Vec<menu::Item> = State::ALL.iter().zip(id::STATUS_FIRST..).map(|(state, id)| menu::Item::radio(id, state.label(), self.checked == Some(*state))).collect();
             items.push(menu::Item::Separator);
-            items.push(menu::Item::Command { id: id::STATUS_DUE, text: tr!("到期日…", "Due date…"), glyph: None, mark: menu::Mark::None, on: false, enabled: true });
-            items.push(menu::Item::Command { id: id::STATUS_CLEAR, text: tr!("清除狀態", "Clear status"), glyph: None, mark: menu::Mark::None, on: false, enabled: self.any });
-            vec![menu::submenu(tr!("狀態", "Status"), glyph::STATUS, &items)]
+            items.push(menu::Item::Command { id: id::STATUS_DUE, text: tr!("到期日…", "Due date…", "期限日…"), glyph: None, mark: menu::Mark::None, on: false, enabled: true });
+            items.push(menu::Item::Command { id: id::STATUS_CLEAR, text: tr!("清除狀態", "Clear status", "状態をクリア"), glyph: None, mark: menu::Mark::None, on: false, enabled: self.any });
+            vec![menu::submenu(tr!("狀態", "Status", "状態"), glyph::STATUS, &items)]
         })
     }
 }
@@ -54,7 +54,7 @@ impl App {
             id::STATUS_DUE => self.edit_due_date(&entries, &items),
             id::STATUS_CLEAR => {
                 let clear = |s: &mut Statuses| items.iter().fold(false, |changed, p| s.set(p, None) | changed);
-                self.save_status(&items, clear, tr!("已清除狀態", "Status cleared").into());
+                self.save_status(&items, clear, tr!("已清除狀態", "Status cleared", "状態をクリアしました").into());
             }
             _ => {
                 let Some(state) = State::ALL.get(usize::from(cmd.wrapping_sub(id::STATUS_FIRST))).copied() else { return };
@@ -65,7 +65,7 @@ impl App {
                     })
                 };
                 let label = state.label();
-                self.save_status(&items, write, trf!("已設為{label}", "Status set to {label}"));
+                self.save_status(&items, write, trf!("已設為{label}", "Status set to {label}", "状態を「{label}」に設定しました"));
             }
         }
     }
@@ -78,7 +78,7 @@ impl App {
                 // 記下檔案識別碼：之後在別的程式改名、搬走也找得到
                 self.track_statuses(items.to_vec());
             }
-            Err(e) => self.show_error(&trf!("無法儲存狀態：{e}", "Couldn't save the status: {e}")),
+            Err(e) => self.show_error(&trf!("無法儲存狀態：{e}", "Couldn't save the status: {e}", "状態を保存できませんでした：{e}")),
         }
     }
 
@@ -87,19 +87,19 @@ impl App {
         let dues: Vec<Option<Ymd>> = items.iter().map(|p| self.note_store.statuses.get(p).and_then(Mark::due)).collect();
         let same = dues.windows(2).all(|w| w[0] == w[1]);
         let what = match entries {
-            [e] => trf!("「{}」", "“{}”", e.name),
-            _ => trf!("{} 個項目", "{} items", entries.len()),
+            [e] => trf!("「{}」", "“{}”", "「{}」", e.name),
+            _ => trf!("{} 個項目", "{} items", "{}個の項目", entries.len()),
         };
         let note = if same {
-            tr!("只記在 Stillfeather，不改檔名和內容。取消勾選表示沒有到期日。", "Kept only in Stillfeather; the file isn't changed. Clear the box for no due date.")
+            tr!("只記在 Stillfeather，不改檔名和內容。取消勾選表示沒有到期日。", "Kept only in Stillfeather; the file isn't changed. Clear the box for no due date.", "Stillfeather内にだけ記録し、ファイルの名前や内容は変更しません。チェックを外すと期限日なしになります。")
         } else {
-            tr!("選取的項目到期日不一樣：按確定會全部換成同一天；沒有勾就按確定等於不改。", "The selected items have different due dates. OK sets them all to the same day; OK with the box cleared changes nothing.")
+            tr!("選取的項目到期日不一樣：按確定會全部換成同一天；沒有勾就按確定等於不改。", "The selected items have different due dates. OK sets them all to the same day; OK with the box cleared changes nothing.", "選択した項目の期限日が異なります。OKを押すとすべて同じ日になります。チェックを外したままOKを押すと変更されません。")
         };
         let body = format!("{what}\n{note}");
-        let (button, fields) = dialog::Spec::new(dialog::Icon::Info, tr!("到期日", "Due date"))
+        let (button, fields) = dialog::Spec::new(dialog::Icon::Info, tr!("到期日", "Due date", "期限日"))
             .body(&body)
-            .fields(vec![dialog::Field::Date { label: tr!("到期日", "Due date").into(), value: dues.first().copied().flatten().filter(|_| same), optional: true }])
-            .buttons(vec![dialog::Button::primary(1, tr!("確定", "OK")), dialog::Button::normal(2, tr!("取消", "Cancel"))], 2)
+            .fields(vec![dialog::Field::Date { label: tr!("到期日", "Due date", "期限日").into(), value: dues.first().copied().flatten().filter(|_| same), optional: true }])
+            .buttons(vec![dialog::Button::primary(1, tr!("確定", "OK", "OK")), dialog::Button::normal(2, tr!("取消", "Cancel", "キャンセル"))], 2)
             .show_form(self.hwnd);
         let Some(dialog::FieldValue::Date(due)) = fields.into_iter().next() else { return };
         if button != 1 || (!same && due.is_none()) {
@@ -119,9 +119,9 @@ impl App {
         let done = match due {
             Some(d) => {
                 let date = status::date_text(d);
-                trf!("到期日已設為 {date}", "Due date set to {date}")
+                trf!("到期日已設為 {date}", "Due date set to {date}", "期限日を{date}に設定しました")
             }
-            None => tr!("已拿掉到期日", "Due date removed").into(),
+            None => tr!("已拿掉到期日", "Due date removed", "期限日を削除しました").into(),
         };
         self.save_status(items, write, done);
     }

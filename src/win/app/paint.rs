@@ -158,9 +158,13 @@ impl App {
                 if anim::running(&self.footer_fx) {
                     anim::request_rects(self.hwnd, vec![ft]);
                 }
-                let right_w = (ft.width() / 3).min(s(360));
+                let mut right_w = (ft.width() / 3).min(s(360));
                 // 右邊的檢視按鈕（「本機」頁上收起來）
                 let right_edge = if l.status_views.width() > 0 && !self.shows_drives(self.active_side()) { l.status_views.left - s(8) } else { ft.right - s(12) };
+                // 日文的操作結果常常比較長：放不下時往左多用一點（最多狀態列的三分之二），左邊的細節讓位
+                if self.footer_sticky && feather_core::i18n::lang() == feather_core::i18n::Lang::Japanese {
+                    right_w = theme::text_width(dc, &self.footer, f.body_bold).clamp(right_w, (ft.width() * 2 / 3).max(right_w));
+                }
                 let rr = RECT { left: right_edge - right_w, right: right_edge, ..ft };
                 // 右邊只是分頁數這類短字時，空出來的寬度讓給左邊（有操作結果、進度、更新提示時維持固定寬度，左邊才不會跳動）
                 let idle = !self.op_busy && !self.footer_sticky && self.whats_new.is_none();
@@ -171,7 +175,7 @@ impl App {
                 let t1 = RECT { left: x, right: x + main_w, ..ft };
                 theme::draw_text(dc, &info.title, &t1, f.body_bold, anim::mix(p.background, p.ink, fv), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 // 有篩選條件時細節後面接「清除篩選」（重點色，可以按），細節太長時先省略細節
-                let link_text = tr!("清除篩選", "Clear filters");
+                let link_text = tr!("清除篩選", "Clear filters", "フィルターをクリア");
                 let link_w = if info.link { theme::text_width(dc, link_text, f.body) } else { 0 };
                 let link_room = if info.link { link_w + s(24) } else { 0 };
                 let mut end = t1.right;
@@ -194,8 +198,8 @@ impl App {
                 // 更新後第一次開啟：「已更新到 0.2.0 · 看看新功能」取代分頁數（操作結果、進度照常優先）
                 match self.whats_new.as_deref().filter(|_| !self.op_busy && !self.footer_sticky) {
                     Some(version) => {
-                        let lead = trf!("已更新到 {}", "Updated to {}", version);
-                        let link = tr!("看看新功能", "See what's new");
+                        let lead = trf!("已更新到 {}", "Updated to {}", "{} に更新しました", version);
+                        let link = tr!("看看新功能", "See what's new", "新機能を見る");
                         let lw = theme::text_width(dc, link, f.body);
                         let lr = RECT { left: rr.right - lw, ..rr };
                         let sep = RECT { left: lr.left - s(24), right: lr.left, ..rr };

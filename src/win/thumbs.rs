@@ -352,7 +352,7 @@ struct WorkerChild {
 
 impl WorkerChild {
     fn start() -> std::io::Result<WorkerChild> {
-        let (process, stdin, stdout) = WorkerProcess::start(thumbs::WORKER_ARG, tr!("無法連接縮圖工作程序", "Can't connect to the thumbnail worker"))?;
+        let (process, stdin, stdout) = WorkerProcess::start(thumbs::WORKER_ARG, tr!("無法連接縮圖工作程序", "Can't connect to the thumbnail worker", "サムネイルワーカーに接続できません"))?;
         let (tx, frames) = mpsc::channel();
         std::thread::spawn(move || read_frames(stdout, tx));
         Ok(WorkerChild { _process: process, stdin, frames })

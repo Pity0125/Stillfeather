@@ -341,7 +341,7 @@ impl Inspector {
             // 改用內建的預覽
             self.native = Native::Off;
             self.notice = (code == previewhandler::DOWNLOADED)
-                .then(|| tr!("網路下載的檔案只做簡易預覽（和檔案總管一樣）。要看原本版面：右鍵 › 內容 › 解除封鎖，或在設定裡開啟。", "Downloaded files get the simple preview, as in File Explorer. For the real layout: right-click › Properties › Unblock, or turn it on in Settings."));
+                .then(|| tr!("網路下載的檔案只做簡易預覽（和檔案總管一樣）。要看原本版面：右鍵 › 內容 › 解除封鎖，或在設定裡開啟。", "Downloaded files get the simple preview, as in File Explorer. For the real layout: right-click › Properties › Unblock, or turn it on in Settings.", "ダウンロードしたファイルは、エクスプローラーと同じく簡易プレビューになります。元のレイアウトで表示するには、右クリック › プロパティ で「許可する」にチェックを入れるか、設定でオンにしてください。"));
             if let Some(target) = self.native_target.take() {
                 preview::load_into(&mut self.state, target, self.edge);
             }
@@ -462,7 +462,7 @@ pub fn register(hinst: HINSTANCE) {
 
 pub fn create(owner: HWND) -> HWND {
     let class = wide(CLASS);
-    let name = wide(tr!("預覽窗格", "Preview pane"));
+    let name = wide(tr!("預覽窗格", "Preview pane", "プレビューウィンドウ"));
     unsafe {
         CreateWindowExW(
             0,
@@ -617,7 +617,7 @@ fn paint(i: &mut Inspector, hwnd: HWND, dc: HDC) {
     match view {
         View::Empty => {
             *body = RECT::default();
-            placeholder(dc, &inner, glyph::PREVIEW_PANE, "", tr!("選取一個項目即可預覽", "Select an item to preview it"));
+            placeholder(dc, &inner, glyph::PREVIEW_PANE, "", tr!("選取一個項目即可預覽", "Select an item to preview it", "項目を選択するとプレビューできます"));
         }
         View::Summary { mark, title, detail } => {
             *body = RECT::default();
@@ -722,7 +722,7 @@ fn item(dc: HDC, inner: &RECT, name: &str, rows: &[Row], state: &mut preview::St
     if native != Native::Off {
         // 顯示好的元件蓋在上面
         if native == Native::Loading {
-            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            theme::draw_text(dc, tr!("正在載入預覽…", "Loading preview…", "プレビューを読み込んでいます…"), body, f.ui, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     } else if matches!(shape, Shape::Empty) {
         // 要載入的內容還沒開始時先空著

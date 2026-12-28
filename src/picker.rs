@@ -207,9 +207,9 @@ impl Request {
         let first = lines.next();
         if header_version(first, REQUEST_HEADER, PROTOCOL).is_none() {
             return Err(if first.is_some_and(|l| l.trim_start_matches('\u{feff}').starts_with(REQUEST_HEADER)) {
-                tr!("選擇器請求的格式比這一版 Stillfeather 新（請更新 Stillfeather）。", "The picker request is in a newer format than this version of Stillfeather (please update Stillfeather).").into()
+                tr!("選擇器請求的格式比這一版 Stillfeather 新（請更新 Stillfeather）。", "The picker request is in a newer format than this version of Stillfeather (please update Stillfeather).", "ピッカーの要求は、このバージョンのStillfeatherより新しい形式です（Stillfeatherを更新してください）。").into()
             } else {
-                tr!("不是 Stillfeather 的選擇器請求。", "This isn't a Stillfeather picker request.").into()
+                tr!("不是 Stillfeather 的選擇器請求。", "This isn't a Stillfeather picker request.", "これはStillfeatherのピッカー要求ではありません。").into()
             });
         }
         let mut r = Request::default();
@@ -252,7 +252,7 @@ impl Request {
             }
         }
         if r.out.is_empty() {
-            return Err(tr!("選擇器請求缺少結果檔的位置。", "The picker request is missing the result file location.").into());
+            return Err(tr!("選擇器請求缺少結果檔的位置。", "The picker request is missing the result file location.", "ピッカーの要求に結果ファイルの場所がありません。").into());
         }
         Ok(r)
     }
@@ -270,13 +270,13 @@ impl Request {
         if !self.title.trim().is_empty() {
             self.title.trim().to_string()
         } else if self.mode == Mode::Folders {
-            tr!("選擇資料夾", "Select Folder").into()
+            tr!("選擇資料夾", "Select Folder", "フォルダーの選択").into()
         } else if self.mode == Mode::Save {
-            tr!("另存新檔", "Save As").into()
+            tr!("另存新檔", "Save As", "名前を付けて保存").into()
         } else if self.multi {
-            tr!("選擇檔案", "Select Files").into()
+            tr!("選擇檔案", "Select Files", "ファイルの選択").into()
         } else {
-            tr!("開啟", "Open").into()
+            tr!("開啟", "Open", "開く").into()
         }
     }
 
@@ -286,11 +286,11 @@ impl Request {
         if !label.trim().is_empty() {
             label.trim().to_string()
         } else if self.mode == Mode::Folders {
-            tr!("選擇資料夾", "Select Folder").into()
+            tr!("選擇資料夾", "Select Folder", "フォルダーの選択").into()
         } else if self.mode == Mode::Save {
-            tr!("存檔", "Save").into()
+            tr!("存檔", "Save", "保存").into()
         } else {
-            tr!("開啟", "Open").into()
+            tr!("開啟", "Open", "開く").into()
         }
     }
 
@@ -301,9 +301,9 @@ impl Request {
         if !label.is_empty() {
             label.to_string()
         } else if self.mode == Mode::Folders {
-            tr!("資料夾", "Folder").into()
+            tr!("資料夾", "Folder", "フォルダー").into()
         } else {
-            tr!("檔案名稱", "File name").into()
+            tr!("檔案名稱", "File name", "ファイル名").into()
         }
     }
 

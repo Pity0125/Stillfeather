@@ -49,7 +49,7 @@ pub fn is_inside(path: &str, dir: &str) -> bool {
 /// 資料夾右鍵選單的動詞名稱與文字
 pub const VERB: &str = "Stillfeather";
 pub fn verb_text() -> &'static str {
-    tr!("以 Stillfeather 開啟", "Open with Stillfeather")
+    tr!("以 Stillfeather 開啟", "Open with Stillfeather", "Stillfeatherで開く")
 }
 /// 「本機」：Win+E 開啟的位置
 pub const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
@@ -318,26 +318,26 @@ pub fn with_app_folder(picked: &str) -> String {
 pub fn normalize_install_dir(input: &str, protected: &[&str]) -> Result<String, String> {
     let p = input.trim().trim_matches('"').trim();
     if p.is_empty() {
-        return Err(tr!("請輸入安裝位置。", "Enter an install location.").into());
+        return Err(tr!("請輸入安裝位置。", "Enter an install location.", "インストール先を入力してください。").into());
     }
     if !paths::is_fully_qualified(p) {
-        return Err(tr!("安裝位置必須是完整路徑，例如 C:\\Users\\你的名字\\AppData\\Local\\Programs\\Stillfeather。", "The install location must be a full path, for example C:\\Users\\YourName\\AppData\\Local\\Programs\\Stillfeather.").into());
+        return Err(tr!("安裝位置必須是完整路徑，例如 C:\\Users\\你的名字\\AppData\\Local\\Programs\\Stillfeather。", "The install location must be a full path, for example C:\\Users\\YourName\\AppData\\Local\\Programs\\Stillfeather.", "インストール先はフルパスで指定してください。例: C:\\Users\\YourName\\AppData\\Local\\Programs\\Stillfeather。").into());
     }
     if p.chars().enumerate().any(|(i, c)| matches!(c, '<' | '>' | '"' | '|' | '?' | '*') || (c == ':' && i != 1) || (c as u32) < 32) {
-        return Err(tr!("安裝位置含有不能用在資料夾名稱的字元（< > : \" | ? *）。", "The install location contains characters that can't be used in folder names (< > : \" | ? *).").into());
+        return Err(tr!("安裝位置含有不能用在資料夾名稱的字元（< > : \" | ? *）。", "The install location contains characters that can't be used in folder names (< > : \" | ? *).", "インストール先に、フォルダー名に使えない文字（< > : \" | ? *）が含まれています。").into());
     }
     let p = paths::trim_end_sep(&paths::normalize_separators(p)).to_string();
     if paths::is_root(&p) {
-        return Err(tr!("請選擇一個資料夾，不要直接安裝到磁碟根目錄。", "Choose a folder. Don't install directly to the root of a drive.").into());
+        return Err(tr!("請選擇一個資料夾，不要直接安裝到磁碟根目錄。", "Choose a folder. Don't install directly to the root of a drive.", "フォルダーを選んでください。ドライブのルートに直接インストールしないでください。").into());
     }
     if p.split('\\').any(|part| part.ends_with('.') || part.ends_with(' ')) {
-        return Err(tr!("資料夾名稱不能以句點或空白結尾。", "Folder names can't end with a period or a space.").into());
+        return Err(tr!("資料夾名稱不能以句點或空白結尾。", "Folder names can't end with a period or a space.", "フォルダー名の末尾にピリオドやスペースは使えません。").into());
     }
     let lower = p.to_lowercase();
     for dir in protected.iter().filter(|d| !d.trim().is_empty()) {
         let d = paths::trim_end_sep(&paths::normalize_separators(dir)).to_lowercase();
         if lower == d || lower.starts_with(&format!("{d}\\")) {
-            return Err(trf!("不能安裝到系統資料夾（{dir}）。", "Can't install to a system folder ({dir})."));
+            return Err(trf!("不能安裝到系統資料夾（{dir}）。", "Can't install to a system folder ({dir}).", "システムフォルダー（{dir}）にはインストールできません。"));
         }
     }
     Ok(p)
@@ -434,7 +434,7 @@ pub fn parse_setup_args(args: &[String]) -> Result<SetupArgs, String> {
             "/s" | "/silent" | "/verysilent" | "/quiet" | "/q" | "--silent" | "--quiet" => a.silent = true,
             "--dir" | "/dir" => {
                 i += 1;
-                a.dir = Some(args.get(i).ok_or(tr!("--dir 後面需要安裝位置。", "--dir must be followed by an install location."))?.clone());
+                a.dir = Some(args.get(i).ok_or(tr!("--dir 後面需要安裝位置。", "--dir must be followed by an install location.", "--dirの後にはインストール先を指定する必要があります。"))?.clone());
             }
             "--default-explorer" => a.default_fm = Some(true),
             "--no-default-explorer" => a.default_fm = Some(false),
@@ -449,7 +449,7 @@ pub fn parse_setup_args(args: &[String]) -> Result<SetupArgs, String> {
             "--uninstall" | "/uninstall" => a.mode = SetupMode::Uninstall,
             "--elevated" => a.elevated = true,
             "--update" => a.update = true,
-            _ => return Err(trf!("不認得的參數：{raw}", "Unknown option: {raw}")),
+            _ => return Err(trf!("不認得的參數：{raw}", "Unknown option: {raw}", "不明なオプション：{raw}")),
         }
         i += 1;
     }

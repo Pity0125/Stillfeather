@@ -30,13 +30,14 @@ pub struct Preset {
     pub id: &'static str,
     pub name_zh: &'static str,
     pub name_en: &'static str,
+    pub name_ja: &'static str,
     pub light: Colors,
     pub dark: Colors,
 }
 
 impl Preset {
     pub fn name(&self) -> &'static str {
-        crate::tr!(self.name_zh, self.name_en)
+        crate::tr!(self.name_zh, self.name_en, self.name_ja)
     }
 
     pub fn colors(&self, dark: bool) -> &Colors {
@@ -56,6 +57,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "clay",
         name_zh: "陶土",
         name_en: "Clay",
+        name_ja: "クレイ",
         light: Colors { background: (248, 246, 242), surface: (255, 255, 255), sidebar: (240, 237, 232), ink: (46, 43, 41), accent: (210, 118, 86) },
         dark: Colors { background: (18, 18, 18), surface: (30, 30, 30), sidebar: (25, 25, 25), ink: (236, 234, 231), accent: (232, 150, 118) },
     },
@@ -63,6 +65,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "sage",
         name_zh: "鼠尾草",
         name_en: "Sage",
+        name_ja: "セージ",
         light: Colors { background: (244, 246, 241), surface: (255, 255, 255), sidebar: (232, 237, 229), ink: (37, 44, 38), accent: (70, 128, 86) },
         dark: Colors { background: (16, 20, 17), surface: (27, 32, 28), sidebar: (21, 26, 22), ink: (229, 236, 230), accent: (132, 190, 146) },
     },
@@ -70,6 +73,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "harbor",
         name_zh: "海港",
         name_en: "Harbor",
+        name_ja: "ハーバー",
         light: Colors { background: (243, 246, 249), surface: (255, 255, 255), sidebar: (231, 237, 244), ink: (31, 40, 52), accent: (44, 110, 190) },
         dark: Colors { background: (14, 18, 24), surface: (24, 30, 39), sidebar: (19, 24, 32), ink: (227, 234, 243), accent: (112, 166, 234) },
     },
@@ -77,6 +81,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "lavender",
         name_zh: "薰衣草",
         name_en: "Lavender",
+        name_ja: "ラベンダー",
         light: Colors { background: (246, 244, 250), surface: (255, 255, 255), sidebar: (236, 232, 245), ink: (42, 36, 54), accent: (118, 88, 190) },
         dark: Colors { background: (19, 17, 25), surface: (30, 27, 40), sidebar: (24, 22, 32), ink: (236, 232, 244), accent: (174, 150, 236) },
     },
@@ -84,6 +89,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "rose",
         name_zh: "玫瑰",
         name_en: "Rose",
+        name_ja: "ローズ",
         light: Colors { background: (250, 244, 245), surface: (255, 255, 255), sidebar: (244, 233, 236), ink: (52, 37, 42), accent: (186, 72, 104) },
         dark: Colors { background: (23, 16, 18), surface: (36, 26, 29), sidebar: (29, 21, 24), ink: (244, 232, 235), accent: (236, 132, 160) },
     },
@@ -91,6 +97,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "amber",
         name_zh: "琥珀",
         name_en: "Amber",
+        name_ja: "アンバー",
         light: Colors { background: (249, 247, 239), surface: (255, 255, 255), sidebar: (242, 237, 224), ink: (46, 41, 30), accent: (160, 112, 20) },
         dark: Colors { background: (20, 18, 14), surface: (32, 29, 23), sidebar: (26, 24, 19), ink: (241, 236, 224), accent: (226, 178, 84) },
     },
@@ -98,6 +105,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "teal",
         name_zh: "湖水綠",
         name_en: "Teal",
+        name_ja: "ティール",
         light: Colors { background: (241, 247, 246), surface: (255, 255, 255), sidebar: (228, 239, 238), ink: (28, 44, 44), accent: (18, 128, 128) },
         dark: Colors { background: (13, 20, 21), surface: (22, 33, 34), sidebar: (17, 26, 27), ink: (225, 238, 237), accent: (86, 196, 192) },
     },
@@ -105,6 +113,7 @@ pub const PRESETS: [Preset; 8] = [
         id: "graphite",
         name_zh: "石墨",
         name_en: "Graphite",
+        name_ja: "グラファイト",
         light: Colors { background: (244, 244, 245), surface: (255, 255, 255), sidebar: (233, 234, 236), ink: (30, 31, 34), accent: (74, 88, 112) },
         dark: Colors { background: (13, 13, 14), surface: (25, 25, 27), sidebar: (19, 19, 21), ink: (232, 233, 236), accent: (156, 170, 196) },
     },
@@ -160,7 +169,7 @@ mod tests {
     fn presets_are_unique_and_named() {
         assert!((6..=8).contains(&PRESETS.len()));
         for (i, p) in PRESETS.iter().enumerate() {
-            assert!(!p.name_zh.is_empty() && !p.name_en.is_empty());
+            assert!(!p.name_zh.is_empty() && !p.name_en.is_empty() && !p.name_ja.is_empty());
             assert!(PRESETS[i + 1..].iter().all(|q| q.id != p.id && q.name_zh != p.name_zh), "{}", p.id);
             assert_eq!(index_of(p.id), i);
         }

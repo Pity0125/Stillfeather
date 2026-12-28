@@ -316,7 +316,10 @@ pub(crate) mod tests {
                 let (args, end) = split_args(&b, i + m.chars().count());
                 let kind: &'static str = &m[..m.len() - 2];
                 let first = if kind == "trn" { args.first().and_then(|a| a.split_once(';').map(|x| x.1.to_string())).unwrap_or_default() } else { args.first().cloned().unwrap_or_default() };
-                let rest = if kind == "tr" { &[][..] } else { args.get(if kind == "trf" { 2 } else { 3 }..).unwrap_or(&[]) };
+                // 樣板は繁體・英文・日本語（日本語は省略可）：日本語の樣板があればその次からが參數
+                let templates = if kind == "trf" { 2 } else { 3 };
+                let has_ja = args.get(templates).is_some_and(|a| string_literal(a.trim()).is_some());
+                let rest = if kind == "tr" { &[][..] } else { args.get(templates + usize::from(has_ja)..).unwrap_or(&[]) };
                 let literal_arg = rest.iter().any(|a| {
                     let v = a.trim();
                     let v = match v.split_once('=') {
@@ -530,7 +533,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_scanner_finds_strings() {
-        let src = "let a = tr!(\"開啟\", \"Open\"); // tr!(\"註解\", \"x\")\nlet b = trf!(\"找不到 {}\", \"Can't find {}\", \"常值\");\nlet c = trn!(n; \"{} 個\", \"{} item\", \"{} items\", n); let d = str!(\"x\");\nlet e = tr!(\"一\\\n   二\", \"x\");";
+        let src = "let a = tr!(\"開啟\", \"Open\"); // tr!(\"註解\", \"x\")\nlet b = trf!(\"找不到 {}\", \"Can't find {}\", \"{} が見つかりません\", \"常值\");\nlet c = trn!(n; \"{} 個\", \"{} item\", \"{} items\", n); let d = str!(\"x\");\nlet e = tr!(\"一\\\n   二\", \"x\");";
         let found = scan_macros(src);
         assert_eq!(found, [("tr", "開啟".to_string(), false), ("trf", "找不到 {}".to_string(), true), ("trn", "{} 個".to_string(), false), ("tr", "一二".to_string(), false)]);
     }

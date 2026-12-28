@@ -47,10 +47,10 @@ impl State {
     /// 畫面上的名稱
     pub fn label(self) -> &'static str {
         match self {
-            State::Doing => tr!("進行中", "In progress"),
-            State::Waiting => tr!("等待中", "Waiting"),
-            State::Todo => tr!("未開始", "Not started"),
-            State::Done => tr!("完成", "Done"),
+            State::Doing => tr!("進行中", "In progress", "進行中"),
+            State::Waiting => tr!("等待中", "Waiting", "待機中"),
+            State::Todo => tr!("未開始", "Not started", "未開始"),
+            State::Done => tr!("完成", "Done", "完了"),
         }
     }
 }
@@ -118,8 +118,8 @@ impl Filter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Filter::Open => tr!("未完成", "Not done"),
-            Filter::Overdue => tr!("逾期", "Overdue"),
+            Filter::Open => tr!("未完成", "Not done", "未完了"),
+            Filter::Overdue => tr!("逾期", "Overdue", "期限切れ"),
             Filter::Is(state) => state.label(),
         }
     }
@@ -154,11 +154,11 @@ pub fn date_text(d: Ymd) -> String {
 pub fn due_text(mark: Mark, today: Ymd) -> String {
     let Some(due) = mark.due() else { return String::new() };
     if let Some(late) = mark.overdue(today) {
-        return trn!(late; "逾期 {late} 天", "{late} day overdue", "{late} days overdue");
+        return trn!(late; "逾期 {late} 天", "{late} day overdue", "{late} days overdue", "{late}日超過");
     }
     match due.days() - today.days() {
-        0 if mark.state() != State::Done => tr!("今天", "Today").to_string(),
-        1 if mark.state() != State::Done => tr!("明天", "Tomorrow").to_string(),
+        0 if mark.state() != State::Done => tr!("今天", "Today", "今日").to_string(),
+        1 if mark.state() != State::Done => tr!("明天", "Tomorrow", "明日").to_string(),
         _ => date_text(due),
     }
 }
@@ -171,15 +171,15 @@ pub fn summary(mark: Mark, today: Ymd) -> String {
         due_text(mark, today)
     } else {
         match due.days() - today.days() {
-            0 if mark.state() != State::Done => tr!("今天到期", "due today").to_string(),
-            1 if mark.state() != State::Done => tr!("明天到期", "due tomorrow").to_string(),
+            0 if mark.state() != State::Done => tr!("今天到期", "due today", "今日が期限").to_string(),
+            1 if mark.state() != State::Done => tr!("明天到期", "due tomorrow", "明日が期限").to_string(),
             _ => {
                 let date = date_text(due);
-                trf!("{date} 到期", "due {date}")
+                trf!("{date} 到期", "due {date}", "期限 {date}")
             }
         }
     };
-    let dot = tr!("・", " · ");
+    let dot = tr!("・", " · ", "・");
     format!("{state}{dot}{when}")
 }
 
@@ -189,7 +189,7 @@ pub fn summary_with_date(mark: Mark, today: Ymd) -> String {
     match mark.due() {
         Some(due) if !text.contains(&date_text(due)) => {
             let date = date_text(due);
-            trf!("{text}（{date}）", "{text} ({date})")
+            trf!("{text}（{date}）", "{text} ({date})", "{text}（{date}）")
         }
         _ => text,
     }
@@ -359,7 +359,7 @@ impl Statuses {
     pub fn from_json(text: &str) -> Result<Statuses, String> {
         let root = json::parse(text)?;
         let Some(Value::Arr(items)) = root.get("Statuses") else {
-            return Err(tr!("狀態檔缺少 Statuses 清單。", "The status file is missing its Statuses list.").into());
+            return Err(tr!("狀態檔缺少 Statuses 清單。", "The status file is missing its Statuses list.", "状態ファイルにStatusesリストがありません。").into());
         };
         let read = |item: &Value| {
             let (Some(Value::Str(path)), Some(Value::Str(state))) = (item.get("Path"), item.get("State")) else { return None };

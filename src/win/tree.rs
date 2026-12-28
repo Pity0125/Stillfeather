@@ -91,7 +91,7 @@ fn arrow_key(path: &str) -> String {
 impl App {
     pub(super) fn create_tree(&mut self) -> HWND {
         let class = wide("SysTreeView32");
-        let name = wide(tr!("資料夾樹狀導覽", "Folder tree"));
+        let name = wide(tr!("資料夾樹狀導覽", "Folder tree", "フォルダーツリー"));
         let tree = unsafe {
             CreateWindowExW(
                 0,
@@ -277,9 +277,9 @@ impl App {
         for section in self.settings.sidebar_sections() {
             let header = match section {
                 Section::Favorites => {
-                    let fav = self.insert_header(tr!("常用位置", "Favorites"), FAVORITES_KEY.into());
+                    let fav = self.insert_header(tr!("常用位置", "Favorites", "お気に入り"), FAVORITES_KEY.into());
                     // 最近使用的檔案：Windows 自己的最近清單（任何程式開過的檔案），放在常用位置的最前面
-                    self.insert_node(fav, tr!("最近使用的檔案", "Recent files"), folder, false, false, Node { path: RECENT_KEY.into(), kind: NodeKind::Recent, loaded: true, token: 0 });
+                    self.insert_node(fav, tr!("最近使用的檔案", "Recent files", "最近使用したファイル"), folder, false, false, Node { path: RECENT_KEY.into(), kind: NodeKind::Recent, loaded: true, token: 0 });
                     // 使用者、桌面、文件…也是一般的釘選（第一次開啟時加進設定檔，見 default_pin_paths），可以拖曳、取消釘選
                     for p in favorites.iter().filter(|p| in_group(p).is_none()) {
                         let label = self.favorite_label(p);
@@ -287,7 +287,7 @@ impl App {
                     }
                     // 資源回收筒放在常用位置的最後面（當作選取視窗時不給選裡面的東西）
                     if !self.picker_mode() {
-                        self.insert_node(fav, tr!("資源回收筒", "Recycle Bin"), folder, false, false, Node { path: RECYCLE_KEY.into(), kind: NodeKind::Recycle, loaded: true, token: 0 });
+                        self.insert_node(fav, tr!("資源回收筒", "Recycle Bin", "ごみ箱"), folder, false, false, Node { path: RECYCLE_KEY.into(), kind: NodeKind::Recycle, loaded: true, token: 0 });
                     }
                     fav
                 }
@@ -302,12 +302,12 @@ impl App {
                     }
                     if !any && open {
                         // 空的標籤：提示怎麼放資料夾進來（拖放到這一行也算放進這個標籤）
-                        self.info_node(node, tr!("把資料夾拖到這裡", "Drag folders here"));
+                        self.info_node(node, tr!("把資料夾拖到這裡", "Drag folders here", "フォルダーをここにドラッグ"));
                     }
                     node
                 }
                 Section::Drives => {
-                    let drives = self.insert_header(tr!("磁碟", "Drives"), DRIVES_KEY.into());
+                    let drives = self.insert_header(tr!("磁碟", "Drives", "ドライブ"), DRIVES_KEY.into());
                     self.fill_drives(drives);
                     drives
                 }
@@ -776,7 +776,7 @@ impl App {
         node.loaded = true;
         node.token = token;
         let path = node.path.clone();
-        self.info_node(item, tr!("讀取中…", "Loading…"));
+        self.info_node(item, tr!("讀取中…", "Loading…", "読み込んでいます…"));
         std::thread::spawn(move || {
             let cancel = AtomicBool::new(false);
             let result = fs::child_folders(&path, show_hidden, &cancel);
@@ -803,7 +803,7 @@ impl App {
             Ok(listing) => {
                 if listing.folders.is_empty() && network {
                     // 電腦可能晚一點才找到（見 sync_tree_folder）：留著提示，收合再展開會重找
-                    self.info_node(item, tr!("沒有找到電腦", "No computers found"));
+                    self.info_node(item, tr!("沒有找到電腦", "No computers found", "コンピューターが見つかりません"));
                 } else if listing.folders.is_empty() {
                     self.set_has_children(item, false);
                 }
@@ -811,11 +811,11 @@ impl App {
                     self.insert_node(item, &f.name, folder, !f.is_link, false, Node { path: f.path, kind: NodeKind::Folder, loaded: false, token: 0 });
                 }
                 if listing.truncated {
-                    self.info_node(item, &trf!("僅顯示前 {} 個資料夾", "Only the first {} folders are shown", feather_core::format::group_digits(fs::TREE_MAX_CHILDREN as u64)));
+                    self.info_node(item, &trf!("僅顯示前 {} 個資料夾", "Only the first {} folders are shown", "最初の {} 個のフォルダーだけが表示されています", feather_core::format::group_digits(fs::TREE_MAX_CHILDREN as u64)));
                 }
             }
             Err(FsError::Cancelled) => {}
-            Err(FsError::Message(e)) => self.info_node(item, &trf!("無法讀取：{e}", "Couldn't read: {e}")),
+            Err(FsError::Message(e)) => self.info_node(item, &trf!("無法讀取：{e}", "Couldn't read: {e}", "読み取れませんでした：{e}")),
         }
         self.resync_sidebar_selection();
     }
@@ -880,7 +880,7 @@ impl App {
                 }
             }
             if network && new.is_empty() {
-                self.info_node(item, tr!("沒有找到電腦", "No computers found"));
+                self.info_node(item, tr!("沒有找到電腦", "No computers found", "コンピューターが見つかりません"));
             } else {
                 self.set_has_children(item, !new.is_empty());
             }
@@ -979,7 +979,7 @@ impl App {
             if pin_here || (group && drop_target) || drag_here {
                 // 拖曳資料夾到這裡：標題變成重點色並提示放開即可放進來
                 theme::round_rect(hdc, &pill, self.s(12), Some(theme::blend(p.accent, p.sidebar, 0.14)), Some(p.accent));
-                let hint = if pin_here || (drag_here && !group) { tr!("放開即可釘選到常用位置", "Release to pin to Favorites").to_string() } else { trf!("放開即可放進「{label}」", "Release to add to “{label}”") };
+                let hint = if pin_here || (drag_here && !group) { tr!("放開即可釘選到常用位置", "Release to pin to Favorites", "離すとお気に入りにピン留め").to_string() } else { trf!("放開即可放進「{label}」", "Release to add to “{label}”", "離すと「{label}」に追加") };
                 theme::draw_text(hdc, &hint, &tr, f.body_small_bold, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 return;
             }
@@ -1058,7 +1058,7 @@ impl App {
         let font = if selected { f.body_bold } else { f.body };
         if merge {
             // 右邊寫放開會怎樣；側欄窄到放不下名稱時只靠外框
-            let hint = tr!("＋組成標籤", "+ New section");
+            let hint = tr!("＋組成標籤", "+ New section", "+ 新しいセクション");
             let w = theme::text_width(hdc, hint, f.body_small_bold) + self.s(1);
             if text.width() > w + self.s(48) {
                 theme::draw_text(hdc, hint, &RECT { left: text.right - w, ..text }, f.body_small_bold, p.accent, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -1201,15 +1201,15 @@ impl App {
         self.hide_preview();
         let sections = self.settings.sidebar_sections();
         let pos = section.and_then(|s| sections.iter().position(|x| *x == s));
-        let mut items = vec![(ADD, tr!("新增標籤…", "New section…"), true)];
+        let mut items = vec![(ADD, tr!("新增標籤…", "New section…", "新しいセクション…"), true)];
         if let Some(Section::Group(_)) = section {
-            items.push((RENAME, tr!("重新命名標籤…", "Rename section…"), true));
-            items.push((REMOVE, tr!("刪除標籤（資料夾移回常用位置）", "Delete section (folders go back to Favorites)"), true));
+            items.push((RENAME, tr!("重新命名標籤…", "Rename section…", "セクションの名前を変更…"), true));
+            items.push((REMOVE, tr!("刪除標籤（資料夾移回常用位置）", "Delete section (folders go back to Favorites)", "セクションを削除（フォルダーはお気に入りに戻ります）"), true));
         }
         if let Some(p) = pos {
             items.push((0, "", true));
-            items.push((UP, tr!("往上移", "Move up"), p > 0));
-            items.push((DOWN, tr!("往下移", "Move down"), p + 1 < sections.len()));
+            items.push((UP, tr!("往上移", "Move up", "上へ移動"), p > 0));
+            items.push((DOWN, tr!("往下移", "Move down", "下へ移動"), p + 1 < sections.len()));
         }
         let Some(cmd) = app::popup_menu(self.hwnd, &items, pt) else { return };
         match (cmd, section, pos) {
@@ -1226,7 +1226,7 @@ impl App {
     fn ask_section_name(&mut self, title: &str, current: &str, check: impl Fn(&feather_core::settings::Settings, &str) -> Option<String>) -> Option<String> {
         let mut text = current.to_string();
         loop {
-            let name = super::dialog::text_input(self.hwnd, title, tr!("標籤名稱", "Section name"), &text, tr!("例如：工作、專案、照片", "For example: Work, Projects, Photos"))?;
+            let name = super::dialog::text_input(self.hwnd, title, tr!("標籤名稱", "Section name", "セクション名"), &text, tr!("例如：工作、專案、照片", "For example: Work, Projects, Photos", "例: 仕事、プロジェクト、写真"))?;
             match check(&self.settings, &name) {
                 None => return Some(name.trim().to_string()),
                 Some(e) => {
@@ -1244,20 +1244,20 @@ impl App {
     /// 新增標籤：放在 `after` 那個標籤下面（從空白處新增時放在磁碟前面）
     fn new_section(&mut self, after: Option<Section>) {
         if self.settings.bookmark_groups.len() >= sidebar::MAX_GROUPS {
-            self.show_error(&trf!("側欄最多 {} 個自訂標籤。", "Up to {} custom sections are allowed.", sidebar::MAX_GROUPS));
+            self.show_error(&trf!("側欄最多 {} 個自訂標籤。", "Up to {} custom sections are allowed.", "カスタムセクションは最大 {} 個までです。", sidebar::MAX_GROUPS));
             return;
         }
-        let Some(name) = self.ask_section_name(tr!("新增標籤", "New section"), "", |s, n| sidebar::name_error(n, &s.bookmark_groups.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), None)) else { return };
+        let Some(name) = self.ask_section_name(tr!("新增標籤", "New section", "新しいセクション"), "", |s, n| sidebar::name_error(n, &s.bookmark_groups.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), None)) else { return };
         let mut settings = self.settings.clone();
         match settings.add_group(&name, after) {
-            Ok(_) => self.save_sections(settings, trf!("已新增標籤「{name}」：把資料夾拖到標籤上就能放進去", "Added the section “{name}”. Drag folders onto it to add them")),
+            Ok(_) => self.save_sections(settings, trf!("已新增標籤「{name}」：把資料夾拖到標籤上就能放進去", "Added the section “{name}”. Drag folders onto it to add them", "セクション「{name}」を追加しました。フォルダーをドラッグして追加できます")),
             Err(e) => self.show_error(&e),
         }
     }
 
     fn rename_section(&mut self, index: usize) {
         let Some(current) = self.group_names().get(index).map(|s| s.to_string()) else { return };
-        let Some(name) = self.ask_section_name(tr!("重新命名標籤", "Rename section"), &current, move |s, n| {
+        let Some(name) = self.ask_section_name(tr!("重新命名標籤", "Rename section", "セクションの名前を変更"), &current, move |s, n| {
             sidebar::name_error(n, &s.bookmark_groups.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), Some(index))
         }) else { return };
         if name == current {
@@ -1265,7 +1265,7 @@ impl App {
         }
         let mut settings = self.settings.clone();
         match settings.rename_group(index, &name) {
-            Ok(()) => self.save_sections(settings, trf!("已把標籤「{current}」改名為「{name}」", "Renamed the section “{current}” to “{name}”")),
+            Ok(()) => self.save_sections(settings, trf!("已把標籤「{current}」改名為「{name}」", "Renamed the section “{current}” to “{name}”", "セクション「{current}」の名前を「{name}」に変更しました")),
             Err(e) => self.show_error(&e),
         }
     }
@@ -1274,7 +1274,7 @@ impl App {
         let Some(name) = self.group_names().get(index).map(|s| s.to_string()) else { return };
         let mut settings = self.settings.clone();
         settings.remove_group(index);
-        self.save_sections(settings, trf!("已刪除標籤「{name}」，裡面的資料夾移回常用位置（資料夾本身沒有刪除）", "Deleted the section “{name}”; its folders went back to Favorites (the folders themselves weren't deleted)"));
+        self.save_sections(settings, trf!("已刪除標籤「{name}」，裡面的資料夾移回常用位置（資料夾本身沒有刪除）", "Deleted the section “{name}”; its folders went back to Favorites (the folders themselves weren't deleted)", "セクション「{name}」を削除しました。そのフォルダーはお気に入りに戻りました（フォルダー自体は削除されていません）"));
     }
 
     /// 第 `from` 個大標籤移到第 `slot` 個縫（0 是最上面）
@@ -1284,7 +1284,7 @@ impl App {
         let header = self.section_headers().get(from).map(|h| self.tree_item_text(*h)).unwrap_or_default();
         let mut settings = self.settings.clone();
         settings.set_sidebar_sections(&moved);
-        self.save_sections(settings, trf!("已移動「{header}」", "Moved “{header}”"));
+        self.save_sections(settings, trf!("已移動「{header}」", "Moved “{header}”", "「{header}」を移動しました"));
     }
 
     // ---------------------------------------------------------------- 拖曳大標籤
@@ -1575,7 +1575,7 @@ impl App {
             return true;
         }
         if !pinned && self.settings.favorites.len() >= feather_core::settings::MAX_FAVORITES {
-            self.set_footer(trf!("最多只能釘選 {} 個資料夾", "You can pin up to {} folders", feather_core::settings::MAX_FAVORITES));
+            self.set_footer(trf!("最多只能釘選 {} 個資料夾", "You can pin up to {} folders", "ピン留めできるフォルダーは最大 {} 個です", feather_core::settings::MAX_FAVORITES));
             return true;
         }
         if let Some(onto) = onto {
@@ -1591,14 +1591,14 @@ impl App {
         if !sidebar::place_pin(&mut settings.favorites, &mut settings.bookmark_groups, &path, t.group, t.slot) {
             return true;
         }
-        let target = t.group.and_then(|g| settings.bookmark_groups.get(g)).map(|(n, _)| n.clone()).unwrap_or_else(|| tr!("常用位置", "Favorites").into());
+        let target = t.group.and_then(|g| settings.bookmark_groups.get(g)).map(|(n, _)| n.clone()).unwrap_or_else(|| tr!("常用位置", "Favorites", "お気に入り").into());
         let title = if pinned { pin_label(&path) } else { d.label };
         let message = if pinned && self.settings.group_of(&path) == t.group {
-            trf!("已移動「{title}」", "Moved “{title}”")
+            trf!("已移動「{title}」", "Moved “{title}”", "「{title}」を移動しました")
         } else if pinned {
-            trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”")
+            trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”", "「{title}」を「{target}」へ移動しました")
         } else {
-            trf!("已把「{title}」釘選到「{target}」", "Pinned “{title}” to “{target}”")
+            trf!("已把「{title}」釘選到「{target}」", "Pinned “{title}” to “{target}”", "「{title}」を「{target}」にピン留めしました")
         };
         crate::win::crashlog::crumb("側欄：拖曳釘選");
         self.save_sections(settings, message);
@@ -1608,14 +1608,14 @@ impl App {
     /// 把一個資料夾拖到常用位置的另一個釘選上之後：問新標籤的名稱，兩個一起放進去
     pub(super) fn prompt_pin_group(&mut self) {
         let Some((onto, dragged)) = self.pin_group_request.take() else { return };
-        let default = sidebar::free_name(tr!("新標籤", "New section"), &self.group_names());
+        let default = sidebar::free_name(tr!("新標籤", "New section", "新しいセクション"), &self.group_names());
         let check = |s: &feather_core::settings::Settings, n: &str| sidebar::name_error(n, &s.bookmark_groups.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), None);
-        let Some(name) = self.ask_section_name(tr!("組成新標籤", "New section from two folders"), &default, check) else { return };
+        let Some(name) = self.ask_section_name(tr!("組成新標籤", "New section from two folders", "2つのフォルダーから新しいセクションを作成"), &default, check) else { return };
         let mut settings = self.settings.clone();
         match settings.group_pins(&name, &onto, &dragged) {
             Ok(_) => {
                 let (first, second) = (pin_label(&onto), pin_label(&dragged));
-                self.save_sections(settings, trf!("已把「{first}」和「{second}」組成標籤「{name}」", "Put “{first}” and “{second}” into the new section “{name}”"));
+                self.save_sections(settings, trf!("已把「{first}」和「{second}」組成標籤「{name}」", "Put “{first}” and “{second}” into the new section “{name}”", "「{first}」と「{second}」を新しいセクション「{name}」に入れました"));
             }
             Err(e) => self.show_error(&e),
         }
@@ -1660,8 +1660,8 @@ impl App {
     fn recycle_node_menu(&mut self, item: HTREEITEM, pt: POINT) {
         let empty = crate::win::recyclebin::count() == Some(0);
         let items = vec![
-            Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
-            Cmd::new(id::EMPTY_BIN, tr!("清空資源回收筒", "Empty Recycle Bin"), glyph::DELETE).enabled(!empty),
+            Cmd::new(id::OPEN, tr!("開啟", "Open", "開く"), glyph::OPEN),
+            Cmd::new(id::EMPTY_BIN, tr!("清空資源回收筒", "Empty Recycle Bin", "ごみ箱を空にする"), glyph::DELETE).enabled(!empty),
         ];
         match shellmenu::popup(self.hwnd, &[Part::Ours(items)], None, true, &[], Some(id::OPEN), pt) {
             Some(Pick::Ours(id::OPEN)) => self.tree_navigate(item),
@@ -1727,8 +1727,8 @@ impl App {
     /// 側欄「本機」的右鍵選單
     fn this_pc_menu(&mut self, item: HTREEITEM, pt: POINT) {
         let items = vec![
-            Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
-            Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB),
+            Cmd::new(id::OPEN, tr!("開啟", "Open", "開く"), glyph::OPEN),
+            Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab", "新しいタブで開く"), glyph::OPEN_NEW_TAB),
         ];
         match shellmenu::popup(self.hwnd, &[Part::Ours(items)], None, true, &[], Some(id::OPEN), pt) {
             Some(Pick::Ours(id::OPEN)) => self.tree_navigate(item),
@@ -1751,8 +1751,8 @@ impl App {
         let server = paths::unc_server(&path).is_some();
         // 版面同清單的右鍵選單：開啟／編輯／整理，接著是 Windows 與已安裝程式的項目，最後是內容
         let mut open = vec![
-            Cmd::new(id::OPEN, tr!("開啟", "Open"), glyph::OPEN),
-            Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab"), glyph::OPEN_NEW_TAB),
+            Cmd::new(id::OPEN, tr!("開啟", "Open", "開く"), glyph::OPEN),
+            Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab", "新しいタブで開く"), glyph::OPEN_NEW_TAB),
         ];
         if !device && !server {
             open.push(Cmd::new(id::OPEN_POWERSHELL, super::pane::powershell_text(), glyph::TERMINAL));
@@ -1761,22 +1761,22 @@ impl App {
             Vec::new()
         } else {
             vec![
-                Cmd::new(id::CUT, tr!("剪下", "Cut"), glyph::CUT).enabled(!is_root),
-                Cmd::new(id::COPY, tr!("複製", "Copy"), glyph::COPY).enabled(!(device && is_root)),
-                Cmd::new(id::DELETE, tr!("刪除", "Delete"), glyph::DELETE).enabled(!is_root),
+                Cmd::new(id::CUT, tr!("剪下", "Cut", "切り取り"), glyph::CUT).enabled(!is_root),
+                Cmd::new(id::COPY, tr!("複製", "Copy", "コピー"), glyph::COPY).enabled(!(device && is_root)),
+                Cmd::new(id::DELETE, tr!("刪除", "Delete", "削除"), glyph::DELETE).enabled(!is_root),
             ]
         };
         let mut organize = Vec::new();
         if pinned {
             if !self.settings.bookmark_groups.is_empty() {
-                organize.push(Cmd::new(BOOKMARK_MOVE, tr!("移到其他標籤…", "Move to another section…"), glyph::FOLDER));
+                organize.push(Cmd::new(BOOKMARK_MOVE, tr!("移到其他標籤…", "Move to another section…", "別のセクションへ移動…"), glyph::FOLDER));
             }
-            organize.push(Cmd::new(id::REMOVE_FAVORITE, tr!("從常用位置取消釘選", "Unpin from Favorites"), glyph::UNPIN));
+            organize.push(Cmd::new(id::REMOVE_FAVORITE, tr!("從常用位置取消釘選", "Unpin from Favorites", "お気に入りからピン留めを外す"), glyph::UNPIN));
         } else if !builtin && !device {
-            organize.push(Cmd::new(id::ADD_FAVORITE, tr!("釘選到常用位置", "Pin to Favorites"), glyph::PIN));
+            organize.push(Cmd::new(id::ADD_FAVORITE, tr!("釘選到常用位置", "Pin to Favorites", "お気に入りにピン留め"), glyph::PIN));
         }
-        organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path"), glyph::LINK));
-        let last = if server { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties"), glyph::PROPERTIES)] };
+        organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), glyph::LINK));
+        let last = if server { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)] };
         // 網路上的電腦只在列出過時接 Windows 的選單：沒列出過要先連到那台電腦，離線時整個視窗會卡住
         let shell = (!server || super::network::info(&path).is_some()).then(|| Source::Items(vec![path.clone()]));
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
@@ -1802,7 +1802,7 @@ impl App {
             BOOKMARK_MOVE => {
                 let current = self.settings.group_of(&path);
                 let names: Vec<String> = self.group_names().iter().map(|s| s.to_string()).collect();
-                let mut choices = vec![super::menu::Item::radio(1, tr!("常用位置", "Favorites"), current.is_none())];
+                let mut choices = vec![super::menu::Item::radio(1, tr!("常用位置", "Favorites", "お気に入り"), current.is_none())];
                 for (i, name) in names.iter().enumerate() {
                     choices.push(super::menu::Item::radio((i + 2) as u16, name, current == Some(i)));
                 }
@@ -1811,9 +1811,9 @@ impl App {
                     if group != current {
                         let mut settings = self.settings.clone();
                         settings.move_bookmark(&path, group);
-                        let target = group.and_then(|g| names.get(g).cloned()).unwrap_or_else(|| tr!("常用位置", "Favorites").into());
+                        let target = group.and_then(|g| names.get(g).cloned()).unwrap_or_else(|| tr!("常用位置", "Favorites", "お気に入り").into());
                         let title = pin_label(&path);
-                        self.save_sections(settings, trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”"));
+                        self.save_sections(settings, trf!("已把「{title}」移到「{target}」", "Moved “{title}” to “{target}”", "「{title}」を「{target}」へ移動しました"));
                     }
                 }
             }
@@ -1990,13 +1990,13 @@ pub(super) fn default_pin_paths() -> Vec<String> {
 pub(super) fn pin_label(path: &str) -> String {
     let known = known_places().iter().find(|(p, _)| paths::same_path(p, path)).map(|(_, place)| *place);
     match known {
-        Some(Place::Home) => tr!("使用者", "User").into(),
-        Some(Place::Desktop) => tr!("桌面", "Desktop").into(),
-        Some(Place::Documents) => tr!("文件", "Documents").into(),
-        Some(Place::Downloads) => tr!("下載", "Downloads").into(),
-        Some(Place::Pictures) => tr!("圖片", "Pictures").into(),
-        Some(Place::Music) => tr!("音樂", "Music").into(),
-        Some(Place::Videos) => tr!("影片", "Videos").into(),
+        Some(Place::Home) => tr!("使用者", "User", "ユーザー").into(),
+        Some(Place::Desktop) => tr!("桌面", "Desktop", "デスクトップ").into(),
+        Some(Place::Documents) => tr!("文件", "Documents", "ドキュメント").into(),
+        Some(Place::Downloads) => tr!("下載", "Downloads", "ダウンロード").into(),
+        Some(Place::Pictures) => tr!("圖片", "Pictures", "ピクチャ").into(),
+        Some(Place::Music) => tr!("音樂", "Music", "音楽").into(),
+        Some(Place::Videos) => tr!("影片", "Videos", "ビデオ").into(),
         Some(Place::Cloud) => "OneDrive".into(),
         _ => paths::tab_title(path),
     }

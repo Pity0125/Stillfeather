@@ -34,16 +34,16 @@ impl Action {
     /// 選單與狀態列上的說明，例如「重新命名」「移動 3 個項目」。
     pub fn label(&self) -> String {
         match self {
-            Action::Rename { .. } => tr!("重新命名", "rename").to_string(),
-            Action::Renames { items } if items.len() == 1 => tr!("重新命名", "rename").to_string(),
-            Action::Renames { items } => trf!("重新命名 {} 個項目", "rename of {} items", items.len()),
-            Action::Move { items, .. } if items.len() == 1 => tr!("移動", "move").to_string(),
-            Action::Move { items, .. } => trf!("移動 {} 個項目", "move of {} items", items.len()),
-            Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion").to_string(),
-            Action::Recycle { items, .. } => trf!("刪除 {} 個項目", "deletion of {} items", items.len()),
-            Action::NewFolder { .. } => tr!("移到新資料夾", "move to a new folder").to_string(),
-            Action::Created { is_dir: true, .. } => tr!("新增資料夾", "new folder").to_string(),
-            Action::Created { .. } => tr!("新增檔案", "new file").to_string(),
+            Action::Rename { .. } => tr!("重新命名", "rename", "名前の変更").to_string(),
+            Action::Renames { items } if items.len() == 1 => tr!("重新命名", "rename", "名前の変更").to_string(),
+            Action::Renames { items } => trf!("重新命名 {} 個項目", "rename of {} items", "{} 個の項目の名前の変更", items.len()),
+            Action::Move { items, .. } if items.len() == 1 => tr!("移動", "move", "移動").to_string(),
+            Action::Move { items, .. } => trf!("移動 {} 個項目", "move of {} items", "{} 個の項目の移動", items.len()),
+            Action::Recycle { items, .. } if items.len() == 1 => tr!("刪除", "deletion", "削除").to_string(),
+            Action::Recycle { items, .. } => trf!("刪除 {} 個項目", "deletion of {} items", "{}個の項目の削除", items.len()),
+            Action::NewFolder { .. } => tr!("移到新資料夾", "move to a new folder", "新しいフォルダーへ移動").to_string(),
+            Action::Created { is_dir: true, .. } => tr!("新增資料夾", "new folder", "新しいフォルダー").to_string(),
+            Action::Created { .. } => tr!("新增檔案", "new file", "新しいファイル").to_string(),
         }
     }
 }

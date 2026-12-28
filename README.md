@@ -91,6 +91,18 @@ Use it when Stillfeather won't open, its folder was deleted without uninstalling
 
 It only changes the current user's registry (HKCU), needs no administrator rights and never touches your files. Your Stillfeather settings stay, and it won't make itself the default again unless you turn that back on in Settings.
 
+<a name="wps"></a>
+
+### WPS “Open file location” shows a permission error
+
+The message is “Windows cannot access the specified device, path, or file”. The likely cause: WPS's protection only lets it start programs installed in places such as `Program Files` or `Windows`, while Stillfeather installs into your user folder by default. To move it to `Program Files`:
+
+1. Close Stillfeather.
+2. Run the latest installer and change the install location to `C:\Program Files\Stillfeather` (it asks for administrator permission, and will again for updates).
+3. Your settings are kept; you can delete the old `%LOCALAPPDATA%\Programs\Stillfeather` folder.
+
+If you'd rather not reinstall, turn off “Set as default file manager” in Settings, and WPS opens File Explorer as usual.
+
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
 <a name="in-use"></a>
@@ -235,7 +247,7 @@ A few letters take you to the folders you use, and the path bar takes commands a
 | Do this | What happens |
 |---|---|
 | Alt+← / → / ↑, Backspace, mouse side buttons | Back, forward, up |
-| Press Space twice quickly | Up one level |
+| Double-click empty space in the list | Up one level (there’s a switch next to “Up one level” in the shortcut settings) |
 | Right-click Back or Forward | The folders you've been to (up to 15); click one to jump there |
 | Go back to a folder | Scroll position and selection come back too |
 | Click a part of the path, or the arrow after it | Go there, or list its subfolders (type to pick; ← → move to the neighboring level) |
@@ -402,7 +414,6 @@ Rest the pointer on a file and a preview appears beside it, without opening anyt
 | Rest the pointer on an item for half a second | A preview appears beside it and closes when you move away |
 | **Hold Space** | Enlarges it in the middle; release to close; ↑ ↓ change items while holding |
 | Tap Space, or right-click › **Quick preview** | Stays open; ↑ ↓ change items, Enter opens, Space or Esc closes |
-| Press Space twice quickly | The first press previews as usual, the second closes it and goes up a level (not while renaming or searching) |
 | Scroll the wheel while enlarged | Scrolls text and documents (hold Shift to move sideways in spreadsheets and zoomed text) |
 | Ctrl + wheel while enlarged (Ctrl + Alt + wheel works too) | Zooms in and out; drag a zoomed picture to move around, double-click to go back |
 
@@ -565,11 +576,11 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 | Collapsed sidebar icon size | Sidebar | 100–175% |
 | Compact list | Browsing | Shorter rows, more on screen |
 | Compact sidebar | Sidebar | Arrows next to the icons and a smaller indent per level, like File Explorer |
-| Language | Text & language | English, 繁體中文, 简体中文 (mainland wording), or follow the system |
+| Language | Text & language | English, 繁體中文, 简体中文 (mainland wording), 日本語, or follow the system |
 
 ### Keys and help
 
-- **Settings › Keyboard shortcuts**: click a command and press the keys you want; clashes are pointed out, and you can turn keys off or reset them. The quick preview key is there too, and pressing Space twice assigns “Space ×2” to a command
+- **Settings › Keyboard shortcuts**: click a command and press the keys you want; clashes are pointed out, and you can turn keys off or reset them. The quick preview key is there too, and pressing Space twice assigns “Space ×2” to a command; “Double-click empty space” next to “Up one level” controls whether double-clicking a blank area goes up
 - F1 opens help (including What's new); three tips greet new users, and after an update you're told what changed
 - Custom-drawn buttons have names, so screen readers can read them
 
@@ -698,7 +709,7 @@ Press `F1` to see your current keys (during a search, `F1` opens the syntax guid
 | Keys | Action |
 |---|---|
 | Alt+← / → / ↑, Backspace, mouse side buttons | Back / forward / up |
-| Press Space twice | Up one level |
+| Double-click empty space in the list | Up one level |
 | Ctrl+E, Alt+D | Edit path |
 | Ctrl+P | Quick go to a recent or pinned folder |
 | Ctrl+F | Search |

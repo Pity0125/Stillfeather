@@ -131,7 +131,7 @@ impl Stored for Notes {
     const FILE_NAME: &'static str = notes::FILE_NAME;
     const MAX_FILE_BYTES: u64 = notes::MAX_FILE_BYTES;
     fn too_large() -> &'static str {
-        tr!("備註檔太大。", "The notes file is too large.")
+        tr!("備註檔太大。", "The notes file is too large.", "メモファイルが大きすぎます。")
     }
     fn parse(text: &str) -> Result<Notes, String> {
         Notes::from_json(text)
@@ -145,7 +145,7 @@ impl Stored for Statuses {
     const FILE_NAME: &'static str = status::FILE_NAME;
     const MAX_FILE_BYTES: u64 = status::MAX_FILE_BYTES;
     fn too_large() -> &'static str {
-        tr!("狀態檔太大。", "The status file is too large.")
+        tr!("狀態檔太大。", "The status file is too large.", "状態ファイルが大きすぎます。")
     }
     fn parse(text: &str) -> Result<Statuses, String> {
         Statuses::from_json(text)
@@ -158,7 +158,7 @@ impl Stored for Statuses {
 /// 設定檔旁的資料檔
 fn data_path<T: Stored>() -> Result<String, String> {
     let settings = settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, T::FILE_NAME))
 }
 
@@ -179,7 +179,7 @@ fn read_text<T: Stored>(path: &str) -> Result<Option<String>, String> {
 
 /// 鎖定下重讀、套上 `change`、有變就寫回。回傳最新的內容與有沒有改。看不懂的檔案先備份成 `.bak` 再重寫
 fn update_file<T: Stored>(path: &str, change: impl FnOnce(&mut T) -> bool) -> Result<(T, bool), String> {
-    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location."))?;
+    let dir = paths::parent(path).ok_or(tr!("檔案位置無效。", "Invalid file location.", "ファイルの場所が無効です。"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(format!("{path}.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
@@ -229,7 +229,7 @@ impl NoteStore {
     pub(in crate::win) fn load() -> (NoteStore, Option<String>) {
         let (notes, mark, notes_error) = load_file::<Notes>();
         let (statuses, status_mark, status_error) = load_file::<Statuses>();
-        let errors: Vec<String> = [notes_error.map(|e| trf!("備註讀取失敗：{e}", "Couldn't read your notes: {e}")), status_error.map(|e| trf!("狀態讀取失敗：{e}", "Couldn't read your statuses: {e}"))]
+        let errors: Vec<String> = [notes_error.map(|e| trf!("備註讀取失敗：{e}", "Couldn't read your notes: {e}", "メモを読み取れませんでした：{e}")), status_error.map(|e| trf!("狀態讀取失敗：{e}", "Couldn't read your statuses: {e}", "状態を読み取れませんでした：{e}"))]
             .into_iter()
             .flatten()
             .collect();
@@ -281,7 +281,7 @@ impl App {
             return;
         }
         if let Err(e) = self.notes_change(change) {
-            self.set_footer(trf!("備註沒有存進去：{e}", "Your notes couldn't be saved: {e}"));
+            self.set_footer(trf!("備註沒有存進去：{e}", "Your notes couldn't be saved: {e}", "メモを保存できませんでした：{e}"));
         }
     }
 
@@ -290,7 +290,7 @@ impl App {
             return;
         }
         if let Err(e) = self.status_change(change) {
-            self.set_footer(trf!("狀態沒有存進去：{e}", "Your statuses couldn't be saved: {e}"));
+            self.set_footer(trf!("狀態沒有存進去：{e}", "Your statuses couldn't be saved: {e}", "状態を保存できませんでした：{e}"));
         }
     }
 
@@ -465,7 +465,7 @@ impl App {
         }
         let entries = self.selected_entries(side);
         if entries.is_empty() {
-            self.set_footer(tr!("請先選取要寫備註的檔案或資料夾", "First select the files or folders to add a note to").into());
+            self.set_footer(tr!("請先選取要寫備註的檔案或資料夾", "First select the files or folders to add a note to", "まず、メモを追加するファイルまたはフォルダーを選択してください").into());
             return;
         }
         self.notes_reload();
@@ -474,15 +474,15 @@ impl App {
         let same = items.iter().all(|p| self.note_store.notes.get(p) == first.as_deref());
         let current = if same { first.unwrap_or_default() } else { String::new() };
         let what = match entries.as_slice() {
-            [e] => trf!("「{}」", "“{}”", e.name),
-            _ => trf!("{} 個項目（原本的備註會換成這一則）", "{} items (their notes are replaced with this one)", entries.len()),
+            [e] => trf!("「{}」", "“{}”", "「{}」", e.name),
+            _ => trf!("{} 個項目（原本的備註會換成這一則）", "{} items (their notes are replaced with this one)", "{} 件（既存のメモはこのメモに置き換えられます）", entries.len()),
         };
-        let body = trf!("{what}\n只記在 Stillfeather，不改檔名和內容。留空就拿掉。", "{what}\nKept only in Stillfeather; the file isn't changed. Leave empty to remove.");
-        let heading = if self.any_noted(&entries) { tr!("編輯備註", "Edit note") } else { tr!("新增備註", "Add note") };
+        let body = trf!("{what}\n只記在 Stillfeather，不改檔名和內容。留空就拿掉。", "{what}\nKept only in Stillfeather; the file isn't changed. Leave empty to remove.", "{what}\nStillfeather内にのみ保持され、ファイルは変更されません。削除するには空欄にしてください。");
+        let heading = if self.any_noted(&entries) { tr!("編輯備註", "Edit note", "メモを編集") } else { tr!("新增備註", "Add note", "メモを追加") };
         let (button, fields) = dialog::Spec::new(dialog::Icon::Info, heading)
             .body(&body)
-            .fields(vec![dialog::Field::Text { label: tr!("備註", "Note").into(), value: current, cue: String::new() }])
-            .buttons(vec![dialog::Button::primary(1, tr!("確定", "OK")), dialog::Button::normal(2, tr!("取消", "Cancel"))], 2)
+            .fields(vec![dialog::Field::Text { label: tr!("備註", "Note", "メモ").into(), value: current, cue: String::new() }])
+            .buttons(vec![dialog::Button::primary(1, tr!("確定", "OK", "OK")), dialog::Button::normal(2, tr!("取消", "Cancel", "キャンセル"))], 2)
             .show_form(self.hwnd);
         let Some(dialog::FieldValue::Text(text)) = fields.into_iter().next() else { return };
         let text = notes::clean(&text);
@@ -499,8 +499,8 @@ impl App {
         };
         match self.notes_change(write) {
             Ok(false) => {}
-            Ok(true) => self.set_footer(if text.is_empty() { tr!("已拿掉備註", "Note removed") } else { tr!("已儲存備註", "Note saved") }.into()),
-            Err(e) => self.show_error(&trf!("無法儲存備註：{e}", "Couldn't save the note: {e}")),
+            Ok(true) => self.set_footer(if text.is_empty() { tr!("已拿掉備註", "Note removed", "メモを削除しました") } else { tr!("已儲存備註", "Note saved", "メモを保存しました") }.into()),
+            Err(e) => self.show_error(&trf!("無法儲存備註：{e}", "Couldn't save the note: {e}", "メモを保存できませんでした：{e}")),
         }
     }
 

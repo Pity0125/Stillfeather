@@ -179,7 +179,7 @@ fn show_ghost(screen: POINT, icon: Option<TabIcon>, title: &str, hint: &str) {
         let mut hwnd = GHOST.load(std::sync::atomic::Ordering::Relaxed);
         if hwnd == 0 || IsWindow(hwnd) == 0 {
             let class = wide(GHOST_CLASS);
-            let name = wide(tr!("拖曳分頁", "Dragging a tab"));
+            let name = wide(tr!("拖曳分頁", "Dragging a tab", "タブのドラッグ"));
             hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
                 class.as_ptr(),
@@ -304,7 +304,7 @@ pub fn create(parent: HWND, side: Side) -> HWND {
         insert: None,
     });
     let class = wide(TABS_CLASS);
-    let name = wide(if side == Side::Left { tr!("左欄分頁", "Left pane tabs") } else { tr!("右欄分頁", "Right pane tabs") });
+    let name = wide(if side == Side::Left { tr!("左欄分頁", "Left pane tabs", "左ペインのタブ") } else { tr!("右欄分頁", "Right pane tabs", "右側のペインのタブ") });
     unsafe {
         let hwnd = CreateWindowExW(
             0,
@@ -790,13 +790,13 @@ unsafe extern "system" fn tabs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         let title = model.titles.get(g.index).map(String::as_str).unwrap_or("");
                         let icon = model.icons.get(g.index).cloned();
                         let hint = if peer.is_some() {
-                            tr!("放開：移到這個視窗", "Release to move it to this window")
+                            tr!("放開：移到這個視窗", "Release to move it to this window", "離すとこのウィンドウへ移動")
                         } else if outside && app::sole_tab() {
-                            tr!("放開：把視窗移到這裡", "Release to move the window here")
+                            tr!("放開：把視窗移到這裡", "Release to move the window here", "離すとウィンドウをここへ移動")
                         } else if outside {
-                            tr!("放開：在新視窗開啟", "Release to open it in a new window")
+                            tr!("放開：在新視窗開啟", "Release to open it in a new window", "離すと新しいウィンドウで開く")
                         } else {
-                            tr!("拖到分頁列調整順序，或拖出視窗開新視窗", "Drag onto the tabs to reorder, or out of the window for a new window")
+                            tr!("拖到分頁列調整順序，或拖出視窗開新視窗", "Drag onto the tabs to reorder, or out of the window for a new window", "タブ上にドラッグして並べ替えるか、ウィンドウの外にドラッグして新しいウィンドウで開きます")
                         };
                         show_ghost(screen, icon, title, hint);
                     }

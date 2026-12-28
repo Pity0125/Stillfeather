@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 fn file_path() -> Result<String, String> {
     let settings = app::settings_path()?;
-    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+    let dir = paths::parent(&settings).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
     Ok(paths::join(&dir, menufilter::FILE_NAME))
 }
 

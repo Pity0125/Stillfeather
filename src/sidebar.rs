@@ -95,18 +95,18 @@ pub fn move_to_slot(sections: &[Section], from: usize, slot: usize) -> Option<Ve
 pub fn name_error(name: &str, groups: &[&str], except: Option<usize>) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Some(tr!("請輸入標籤名稱。", "Enter a name for the section.").into());
+        return Some(tr!("請輸入標籤名稱。", "Enter a name for the section.", "セクションの名前を入力してください。").into());
     }
     if name.chars().count() > MAX_NAME {
-        return Some(trf!("標籤名稱最多 {MAX_NAME} 個字。", "Section names can be up to {MAX_NAME} characters."));
+        return Some(trf!("標籤名稱最多 {MAX_NAME} 個字。", "Section names can be up to {MAX_NAME} characters.", "セクション名は最大 {MAX_NAME} 文字です。"));
     }
     if name.starts_with("::") {
-        return Some(tr!("標籤名稱不能以 :: 開頭。", "Section names can't start with ::.").into());
+        return Some(tr!("標籤名稱不能以 :: 開頭。", "Section names can't start with ::.", "セクション名を :: で始めることはできません。").into());
     }
     let lower = name.to_lowercase();
-    let reserved = [tr!("常用位置", "Favorites"), tr!("磁碟", "Drives"), "常用位置", "磁碟", "Favorites", "Drives"];
+    let reserved = [tr!("常用位置", "Favorites", "お気に入り"), tr!("磁碟", "Drives", "ドライブ"), "常用位置", "磁碟", "Favorites", "Drives"];
     if reserved.iter().any(|r| r.to_lowercase() == lower) || groups.iter().enumerate().any(|(i, g)| Some(i) != except && g.to_lowercase() == lower) {
-        return Some(trf!("已經有叫「{name}」的標籤了，請換一個名稱。", "There's already a section called “{name}”. Choose another name."));
+        return Some(trf!("已經有叫「{name}」的標籤了，請換一個名稱。", "There's already a section called “{name}”. Choose another name.", "「{name}」というセクションは既に存在します。別の名前を選択してください。"));
     }
     None
 }

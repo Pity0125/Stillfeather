@@ -38,7 +38,8 @@ impl ThemeMode {
 /// 介面語言
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
-    /// 跟隨 Windows 的顯示語言：简体中文的 Windows 用简体中文，其他中文用繁體中文，其他語言用英文
+    /// 跟隨 Windows 的顯示語言：简体中文的 Windows 用简体中文，其他中文用繁體中文，
+    /// 日本語の Windows 用日本語，其他語言用英文
     #[default]
     System,
     /// 繁體中文
@@ -46,6 +47,8 @@ pub enum Language {
     /// 简体中文（大陆用語，見 i18n::zhcn）
     SimplifiedChinese,
     English,
+    /// 日本語
+    Japanese,
 }
 
 impl Language {
@@ -55,6 +58,7 @@ impl Language {
             Language::Chinese => "zh-TW",
             Language::SimplifiedChinese => "zh-CN",
             Language::English => "en",
+            Language::Japanese => "ja",
         }
     }
 
@@ -64,6 +68,7 @@ impl Language {
             "zh-TW" | "zh" | "zh-Hant" => Some(Language::Chinese),
             "zh-CN" | "zh-Hans" | "zh-SG" => Some(Language::SimplifiedChinese),
             "en" | "en-US" => Some(Language::English),
+            "ja" | "ja-JP" => Some(Language::Japanese),
             _ => None,
         }
     }
@@ -76,6 +81,7 @@ impl Language {
             Language::Chinese => Lang::Traditional,
             Language::SimplifiedChinese => Lang::Simplified,
             Language::English => Lang::English,
+            Language::Japanese => Lang::Japanese,
         }
     }
 }
@@ -361,6 +367,8 @@ pub struct Settings {
     /// 最近搜尋，最新的在前面（見 recent.rs；Rust 版專用）
     pub recent_searches: Vec<RecentSearch>,
     pub shortcuts: Vec<(String, Vec<String>)>,
+    /// 在檔案清單的空白處雙擊左鍵回上一層（設定 › 快速鍵 ›「上一層」旁邊的勾選框；Rust 版專用）
+    pub double_click_up: bool,
     /// 以前側欄底部「個人化」卡片是否收合。卡片已經拿掉（設定在右上角的齒輪），只為了讀寫舊的設定檔而保留
     pub personalize_collapsed: bool,
     /// 清單的檢視模式（Rust 版專用）
@@ -477,6 +485,7 @@ impl Default for Settings {
             collapsed_sections: Vec::new(),
             recent_searches: Vec::new(),
             shortcuts: Vec::new(),
+            double_click_up: true,
             personalize_collapsed: false,
             view_mode: ViewMode::Details,
             update_reminders: true,
@@ -593,7 +602,7 @@ impl Settings {
     pub fn add_group(&mut self, name: &str, after: Option<Section>) -> Result<usize, String> {
         let name = name.trim();
         if self.bookmark_groups.len() >= sidebar::MAX_GROUPS {
-            return Err(trf!("側欄最多 {} 個自訂標籤。", "Up to {} custom sections are allowed.", sidebar::MAX_GROUPS));
+            return Err(trf!("側欄最多 {} 個自訂標籤。", "Up to {} custom sections are allowed.", "カスタムセクションは最大 {} 個までです。", sidebar::MAX_GROUPS));
         }
         if let Some(e) = sidebar::name_error(name, &self.group_names(), None) {
             return Err(e);
@@ -702,7 +711,7 @@ impl Settings {
     /// 側欄把一個資料夾拖到常用位置的另一個釘選上：兩個組成一個新標籤（放在常用位置下面），`target` 在上
     pub fn group_pins(&mut self, name: &str, target: &str, dragged: &str) -> Result<usize, String> {
         if paths::eq_ignore_case(target, dragged) {
-            return Err(tr!("要兩個不同的資料夾才能組成標籤。", "A section needs two different folders.").to_string());
+            return Err(tr!("要兩個不同的資料夾才能組成標籤。", "A section needs two different folders.", "セクションには異なる2つのフォルダーが必要です。").to_string());
         }
         let mut next = self.clone();
         let index = next.add_group(name, Some(Section::Favorites))?;
@@ -710,7 +719,7 @@ impl Settings {
             sidebar::place_pin(&mut next.favorites, &mut next.bookmark_groups, path, Some(index), usize::MAX);
         }
         if next.favorites.len() > MAX_FAVORITES {
-            return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed."));
+            return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed.", "お気に入りは最大 {MAX_FAVORITES} 個までです。"));
         }
         *self = next;
         Ok(index)
@@ -724,25 +733,25 @@ impl Settings {
     /// 與 C# `SettingsService.Validate` 相同的規則；常用位置會去除重複（不分大小寫）。
     pub fn validate(&mut self) -> Result<(), String> {
         if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&self.sidebar_width) {
-            return Err(trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}."));
+            return Err(trf!("側欄寬度需介於 {SIDEBAR_MIN} 與 {SIDEBAR_MAX}。", "The sidebar width must be between {SIDEBAR_MIN} and {SIDEBAR_MAX}.", "サイドバーの幅は {SIDEBAR_MIN} から {SIDEBAR_MAX} の間にしてください。"));
         }
         if !(SPLIT_MIN..=SPLIT_MAX).contains(&self.split_percent) {
-            return Err(trf!("左欄比例需介於 {SPLIT_MIN}% 與 {SPLIT_MAX}%。", "The left pane ratio must be between {SPLIT_MIN}% and {SPLIT_MAX}%."));
+            return Err(trf!("左欄比例需介於 {SPLIT_MIN}% 與 {SPLIT_MAX}%。", "The left pane ratio must be between {SPLIT_MIN}% and {SPLIT_MAX}%.", "左ペインの割合は {SPLIT_MIN}% から {SPLIT_MAX}% の間にしてください。"));
         }
         for c in [&self.accent_color, &self.background_color].into_iter().flatten() {
             if parse_color(c).is_none() {
-                return Err(tr!("自訂顏色必須是 #RRGGBB，或留白使用預設。", "Custom colors must be #RRGGBB, or leave them blank to use the default.").to_string());
+                return Err(tr!("自訂顏色必須是 #RRGGBB，或留白使用預設。", "Custom colors must be #RRGGBB, or leave them blank to use the default.", "カスタムカラーは#RRGGBB形式にしてください。空欄の場合は既定値が使用されます。").to_string());
             }
         }
         if !(TEXT_SIZE_MIN..=TEXT_SIZE_MAX).contains(&self.text_size) {
-            return Err(trf!("文字大小需介於 {TEXT_SIZE_MIN}% 與 {TEXT_SIZE_MAX}%。", "The text size must be between {TEXT_SIZE_MIN}% and {TEXT_SIZE_MAX}%."));
+            return Err(trf!("文字大小需介於 {TEXT_SIZE_MIN}% 與 {TEXT_SIZE_MAX}%。", "The text size must be between {TEXT_SIZE_MIN}% and {TEXT_SIZE_MAX}%.", "テキストサイズは {TEXT_SIZE_MIN}% から {TEXT_SIZE_MAX}% の間にしてください。"));
         }
         if self.favorites.len() > MAX_FAVORITES {
-            return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed."));
+            return Err(trf!("常用位置最多 {MAX_FAVORITES} 個。", "Up to {MAX_FAVORITES} favorites are allowed.", "お気に入りは最大 {MAX_FAVORITES} 個までです。"));
         }
         // 網路上的電腦（`\\nas`，列出它分享的資料夾）也能釘選
         if self.favorites.iter().any(|p| p.trim().is_empty() || !(paths::is_fully_qualified(p) || paths::unc_server(p).is_some())) {
-            return Err(tr!("常用位置必須是完整資料夾路徑。", "Favorites must be full folder paths.").to_string());
+            return Err(tr!("常用位置必須是完整資料夾路徑。", "Favorites must be full folder paths.", "Favoritesはフォルダーの完全なパスである必要があります。").to_string());
         }
         let mut unique: Vec<String> = Vec::with_capacity(self.favorites.len());
         for f in self.favorites.drain(..) {
@@ -757,20 +766,20 @@ impl Settings {
 
     pub fn from_json(text: &str) -> Result<Settings, String> {
         if text.len() as u64 > MAX_FILE_BYTES {
-            return Err(tr!("設定檔超過大小限制。", "The settings file is larger than the size limit.").to_string());
+            return Err(tr!("設定檔超過大小限制。", "The settings file is larger than the size limit.", "設定ファイルがサイズ制限を超えています。").to_string());
         }
         let root = json::parse(text)?;
         if !matches!(root, Value::Obj(_)) {
-            return Err(tr!("設定檔內容必須是 JSON 物件。", "The settings file must contain a JSON object.").to_string());
+            return Err(tr!("設定檔內容必須是 JSON 物件。", "The settings file must contain a JSON object.", "設定ファイルにはJSONオブジェクトが含まれている必要があります。").to_string());
         }
         let mut s = Settings::default();
         if let Some(v) = root.get("ThemeMode") {
             match v {
                 Value::Str(m) => {
-                    s.theme_mode = ThemeMode::parse(m).ok_or(tr!("主題模式必須為跟隨系統、淺色或深色。", "The theme must be System, Light or Dark."))?;
+                    s.theme_mode = ThemeMode::parse(m).ok_or(tr!("主題模式必須為跟隨系統、淺色或深色。", "The theme must be System, Light or Dark.", "テーマは、システム、ライト、ダークのいずれかである必要があります。"))?;
                 }
                 Value::Null => {}
-                _ => return Err(tr!("ThemeMode 必須是字串。", "ThemeMode must be a string.").into()),
+                _ => return Err(tr!("ThemeMode 必須是字串。", "ThemeMode must be a string.", "ThemeModeは文字列である必要があります。").into()),
             }
         }
         match root.get("Theme") {
@@ -778,7 +787,7 @@ impl Settings {
             // 不認得的主題（更新的版本加的）照樣保留，顯示時用預設主題
             Some(Value::Str(t)) if !t.trim().is_empty() => s.theme = t.trim().to_string(),
             Some(Value::Str(_)) => {}
-            Some(_) => return Err(tr!("Theme 必須是字串。", "Theme must be a string.").into()),
+            Some(_) => return Err(tr!("Theme 必須是字串。", "Theme must be a string.", "Themeは文字列である必要があります。").into()),
         }
         s.accent_color = opt_string(&root, "AccentColor")?;
         s.background_color = opt_string(&root, "BackgroundColor")?;
@@ -801,6 +810,7 @@ impl Settings {
             ("ImagePreview", &mut s.image_preview),
             ("PdfPreview", &mut s.pdf_preview),
             ("SpacePreview", &mut s.space_preview),
+            ("DoubleClickUp", &mut s.double_click_up),
             ("PersonalizeCollapsed", &mut s.personalize_collapsed),
             ("UpdateReminders", &mut s.update_reminders),
             ("RestoreTabs", &mut restore_tabs),
@@ -813,19 +823,19 @@ impl Settings {
             match root.get(key) {
                 None | Some(Value::Null) => {}
                 Some(Value::Bool(b)) => *slot = *b,
-                Some(_) => return Err(trf!("{key} 必須是 true 或 false。", "{key} must be true or false.")),
+                Some(_) => return Err(trf!("{key} 必須是 true 或 false。", "{key} must be true or false.", "{key} はtrueまたはfalseである必要があります。")),
             }
         }
         match root.get("Language") {
             None | Some(Value::Null) => {}
             // 不認得的語言（例如更新的版本加的）當成跟隨系統，不讓整個設定檔讀不進來
             Some(Value::Str(l)) => s.language = Language::parse(l).unwrap_or_default(),
-            Some(_) => return Err(tr!("Language 必須是字串。", "Language must be a string.").into()),
+            Some(_) => return Err(tr!("Language 必須是字串。", "Language must be a string.", "Languageは文字列でなければなりません。").into()),
         }
         match root.get("ViewMode") {
             None | Some(Value::Null) => {}
-            Some(Value::Str(m)) => s.view_mode = ViewMode::parse(m).ok_or(tr!("ViewMode 不是可用的檢視模式。", "ViewMode isn't an available view."))?,
-            Some(_) => return Err(tr!("ViewMode 必須是字串。", "ViewMode must be a string.").into()),
+            Some(Value::Str(m)) => s.view_mode = ViewMode::parse(m).ok_or(tr!("ViewMode 不是可用的檢視模式。", "ViewMode isn't an available view.", "ViewModeは利用できる表示方法ではありません。"))?,
+            Some(_) => return Err(tr!("ViewMode 必須是字串。", "ViewMode must be a string.", "ViewModeは文字列でなければなりません。").into()),
         }
         match root.get("Favorites") {
             None | Some(Value::Null) => {}
@@ -833,11 +843,11 @@ impl Settings {
                 for item in items {
                     match item {
                         Value::Str(p) => s.favorites.push(p.clone()),
-                        _ => return Err(tr!("常用位置必須是字串陣列。", "Favorites must be an array of strings.").into()),
+                        _ => return Err(tr!("常用位置必須是字串陣列。", "Favorites must be an array of strings.", "Favoritesは文字列の配列である必要があります。").into()),
                     }
                 }
             }
-            Some(_) => return Err(tr!("常用位置必須是字串陣列。", "Favorites must be an array of strings.").into()),
+            Some(_) => return Err(tr!("常用位置必須是字串陣列。", "Favorites must be an array of strings.", "Favoritesは文字列の配列である必要があります。").into()),
         }
         s.bookmark_groups = string_lists(&root, "BookmarkGroups")?;
         match root.get("SidebarOrder") {
@@ -849,7 +859,7 @@ impl Settings {
                     }
                 }
             }
-            Some(_) => return Err(tr!("SidebarOrder 必須是字串陣列。", "SidebarOrder must be an array of strings.").into()),
+            Some(_) => return Err(tr!("SidebarOrder 必須是字串陣列。", "SidebarOrder must be an array of strings.", "SidebarOrderは文字列の配列である必要があります。").into()),
         }
         // 收起來的標籤只是外觀：看不懂就當成都展開
         if let Some(Value::Arr(items)) = root.get("CollapsedSections") {
@@ -985,7 +995,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -1051,6 +1061,7 @@ impl Settings {
             self.compact_menu,
             encode_strings(&self.compact_show),
             encode_strings(&self.compact_hide),
+            self.double_click_up,
             encode_lists(&self.shortcuts),
             favorites
         )
@@ -1062,7 +1073,7 @@ fn opt_string(root: &Value, key: &str) -> Result<Option<String>, String> {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Str(s)) if s.trim().is_empty() => Ok(None),
         Some(Value::Str(s)) => Ok(Some(s.clone())),
-        Some(_) => Err(trf!("{key} 必須是字串或 null。", "{key} must be a string or null.")),
+        Some(_) => Err(trf!("{key} 必須是字串或 null。", "{key} must be a string or null.", "{key} は文字列またはnullである必要があります。")),
     }
 }
 
@@ -1094,7 +1105,7 @@ fn opt_int(root: &Value, key: &str) -> Result<Option<i32>, String> {
     match root.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Num(n)) if n.fract() == 0.0 && n.abs() < 1e9 => Ok(Some(*n as i32)),
-        Some(_) => Err(trf!("{key} 必須是整數。", "{key} must be an integer.")),
+        Some(_) => Err(trf!("{key} 必須是整數。", "{key} must be an integer.", "{key} は整数である必要があります。")),
     }
 }
 
@@ -1165,6 +1176,7 @@ mod tests {
             image_preview: false,
             pdf_preview: true,
             space_preview: true,
+            double_click_up: false,
             favorites: vec!["C:\\Users\\pity0\\桌面\\專案".into(), "\\\\nas\\共用".into()],
             bookmark_groups: vec![("專案".into(), vec![r"\\nas\共用".into()])],
             sidebar_order: vec!["專案".into(), "::favorites".into(), "::drives".into()],
@@ -1492,8 +1504,9 @@ mod tests {
         assert!(Settings::from_json("{\"Language\":1}").is_err());
         assert_eq!(Settings::from_json("{\"Language\":\"zh-CN\"}").unwrap().language, Language::SimplifiedChinese);
         assert_eq!(Settings::from_json("{\"Language\":\"zh-Hans\"}").unwrap().language, Language::SimplifiedChinese);
+        assert_eq!(Settings::from_json("{\"Language\":\"ja\"}").unwrap().language, Language::Japanese);
         // 寫回去還是同一個
-        for l in [Language::System, Language::Chinese, Language::SimplifiedChinese, Language::English] {
+        for l in [Language::System, Language::Chinese, Language::SimplifiedChinese, Language::English, Language::Japanese] {
             assert_eq!(Language::parse(l.as_str()), Some(l));
         }
         use crate::i18n::Lang;
@@ -1503,6 +1516,8 @@ mod tests {
         assert_eq!(Language::Chinese.resolve(0x0804), Lang::Traditional);
         assert_eq!(Language::SimplifiedChinese.resolve(0x0409), Lang::Simplified);
         assert_eq!(Language::English.resolve(0x0804), Lang::English);
+        assert_eq!(Language::Japanese.resolve(0x0409), Lang::Japanese);
+        assert_eq!(Language::System.resolve(0x0411), Lang::Japanese);
     }
 
     #[test]

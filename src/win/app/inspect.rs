@@ -17,7 +17,7 @@ impl App {
         settings.preview_pane = !settings.preview_pane;
         // 存不進設定檔時照樣開關，只是下次開啟回到原本的樣子
         if let Err(e) = write_settings(&settings) {
-            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}"));
+            self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
         }
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
         self.settings = settings;
@@ -25,7 +25,7 @@ impl App {
         self.relayout();
         self.sync_inspector();
         if self.settings.preview_pane && self.layout.inspector.width() <= 0 {
-            self.set_footer(tr!("視窗太窄，放不下預覽窗格：把視窗拉寬就會出現", "The window is too narrow for the preview pane. Widen it to see the pane.").into());
+            self.set_footer(tr!("視窗太窄，放不下預覽窗格：把視窗拉寬就會出現", "The window is too narrow for the preview pane. Widen it to see the pane.", "ウィンドウが狭すぎてプレビューペインを表示できません。ペインを表示するにはウィンドウを広げてください。").into());
         }
     }
 
@@ -49,7 +49,7 @@ impl App {
             return (View::Empty, Source::None);
         }
         if count > 1 {
-            let title = trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", group_digits(count as u64));
+            let title = trn!(count; "已選取 {} 個項目", "{} item selected", "{} items selected", "{} 件を選択中", group_digits(count as u64));
             let detail = if self.active_in_network() { String::new() } else { self.selection_detail(side, count) };
             return (View::Summary { mark: glyph::SELECT_ALL, title, detail }, Source::None);
         }
@@ -78,22 +78,22 @@ impl App {
             }
         };
         if on(PaneItem::Type) {
-            row(tr!("類型", "Type"), e.type_label(), false);
+            row(tr!("類型", "Type", "種類"), e.type_label(), false);
         }
         if on(PaneItem::Size) && !network {
             // 資源回收筒的資料夾：大小用刪除時記下的
             let size = if !e.is_dir || (recycle && e.size > 0) { Some(format_size(Some(e.size))) } else { self.folder_size_text(e) };
-            row(tr!("大小", "Size"), size.unwrap_or_default(), false);
+            row(tr!("大小", "Size", "サイズ"), size.unwrap_or_default(), false);
         }
         if on(PaneItem::Modified) && e.modified != 0 {
-            let label = if recycle { tr!("刪除日期", "Deleted") } else { tr!("修改日期", "Modified") };
+            let label = if recycle { tr!("刪除日期", "Deleted", "削除日時") } else { tr!("修改日期", "Modified", "更新日時") };
             row(label, format_filetime(e.modified), false);
         }
         // 建立日期、尺寸等要讀檔案：資源回收筒和「網路」的項目不讀
         let file = data.filter(|_| !recycle && !network);
         if on(PaneItem::Created) {
             if let Some(t) = file.and_then(|p| self.inspector.created(p)) {
-                row(tr!("建立日期", "Created"), format_filetime(t), false);
+                row(tr!("建立日期", "Created", "作成日時"), format_filetime(t), false);
             }
         }
         let wants_media = [PaneItem::Dimensions, PaneItem::Duration, PaneItem::Taken].into_iter().any(on);
@@ -102,13 +102,13 @@ impl App {
             match known {
                 Some(m) => {
                     if on(PaneItem::Dimensions) {
-                        row(tr!("尺寸", "Dimensions"), media::format_dimensions(&m), false);
+                        row(tr!("尺寸", "Dimensions", "大きさ"), media::format_dimensions(&m), false);
                     }
                     if on(PaneItem::Duration) {
-                        row(tr!("長度", "Length"), media::format_duration(&m), false);
+                        row(tr!("長度", "Length", "長さ"), media::format_duration(&m), false);
                     }
                     if let Some(t) = m.taken().filter(|_| on(PaneItem::Taken)) {
-                        row(tr!("拍攝日期", "Date taken"), format_filetime(t), false);
+                        row(tr!("拍攝日期", "Date taken", "撮影日時"), format_filetime(t), false);
                     }
                 }
                 None => {
@@ -119,16 +119,16 @@ impl App {
         }
         if on(PaneItem::Location) && !network {
             let dir = if recycle { recyclebin::shown_dir(&e.dir).to_string() } else { paths::friendly(&e.dir) };
-            row(tr!("位置", "Location"), dir, true);
+            row(tr!("位置", "Location", "場所"), dir, true);
         }
         if on(PaneItem::Status) {
             if let Some(mark) = e.status {
-                row(tr!("狀態", "Status"), feather_core::status::summary_with_date(mark, local_today()), true);
+                row(tr!("狀態", "Status", "状態"), feather_core::status::summary_with_date(mark, local_today()), true);
             }
         }
         if on(PaneItem::Note) {
             if let Some(note) = &e.note {
-                row(tr!("備註", "Note"), note.to_string(), true);
+                row(tr!("備註", "Note", "メモ"), note.to_string(), true);
             }
         }
         rows

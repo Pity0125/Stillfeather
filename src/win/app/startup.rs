@@ -101,7 +101,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     let style = if pick.is_some() { (WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX) | WS_CLIPCHILDREN } else { WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN };
     let hwnd = unsafe { CreateWindowExW(WS_EX_CONTROLPARENT, class.as_ptr(), title.as_ptr(), style, x, y, w, h, owner, 0, hinst, std::ptr::null()) };
     if hwnd == 0 {
-        message_box(0, &trf!("無法建立主視窗：{}", "Couldn't create the main window: {}", last_error_text()), MB_OK | MB_ICONERROR);
+        message_box(0, &trf!("無法建立主視窗：{}", "Couldn't create the main window: {}", "メインウィンドウを作成できませんでした：{}", last_error_text()), MB_OK | MB_ICONERROR);
         return 1;
     }
     MAIN.store(hwnd, Ordering::Release);
@@ -193,7 +193,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         tile_status: Default::default(),
         view: [default_view; 2],
         op_busy: false,
-        footer: tr!("就緒", "Ready").into(),
+        footer: tr!("就緒", "Ready", "準備完了").into(),
         footer_sticky: false,
         footer_hot_until: 0.0,
         footer_info: FooterInfo::default(),
@@ -228,6 +228,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         selection_dirty: [false, false],
         selection_flushed: 0.0,
         builtin_marquee: [false, false],
+        blank_click: None,
         last_focus: 0,
         address_editing: false,
         typeahead: TypeAhead::default(),

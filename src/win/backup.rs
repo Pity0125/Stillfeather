@@ -45,9 +45,9 @@ pub fn text(settings: &Settings, logo: Option<Vec<u8>>) -> Result<String, String
 pub fn read(path: &str) -> Result<Package, String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > transfer::MAX_FILE_BYTES {
-        return Err(tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.").into());
+        return Err(tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.", "これはStillfeatherからエクスポートされた設定ファイルではありません。").into());
     }
-    let text = std::fs::read_to_string(path).map_err(|_| tr!("讀不到這個檔案。", "Can't read this file.").to_string())?;
+    let text = std::fs::read_to_string(path).map_err(|_| tr!("讀不到這個檔案。", "Can't read this file.", "このファイルを読み取れません。").to_string())?;
     transfer::import(&text, &roots())
 }
 
@@ -58,17 +58,17 @@ pub fn summary(p: &Package) -> String {
     let views = p.views.len();
     let notes = p.notes.len();
     let mut lines = vec![
-        trf!("・{pins} 個釘選的資料夾、{groups} 個側欄標籤", "• {pins} pinned folders, {groups} sidebar sections"),
-        trf!("・{views} 個資料夾的檢視方式", "• View settings for {views} folders"),
-        trf!("・{notes} 則備註", "• {notes} notes"),
+        trf!("・{pins} 個釘選的資料夾、{groups} 個側欄標籤", "• {pins} pinned folders, {groups} sidebar sections", "• ピン留めしたフォルダー {pins} 個、サイドバーのセクション {groups} 個"),
+        trf!("・{views} 個資料夾的檢視方式", "• View settings for {views} folders", "• {views} 個のフォルダーの表示設定"),
+        trf!("・{notes} 則備註", "• {notes} notes", "• {notes} 件のメモ"),
     ];
     // 沒用過狀態的人不必看到「0 個狀態」
     let statuses = p.statuses.len();
     if statuses > 0 {
-        lines.push(trf!("・{statuses} 個狀態", "• {statuses} statuses"));
+        lines.push(trf!("・{statuses} 個狀態", "• {statuses} statuses", "• {statuses} 件の状態"));
     }
     if p.logo.is_some() {
-        lines.push(tr!("・側欄圖片", "• Sidebar picture").to_string());
+        lines.push(tr!("・側欄圖片", "• Sidebar picture", "• サイドバーの画像").to_string());
     }
     lines.join("\n")
 }
@@ -83,21 +83,21 @@ impl App {
     pub(super) fn import_settings(&mut self, p: Package) {
         match self.apply_package(p) {
             Ok((language_changed, missing)) => {
-                let mut footer = tr!("已匯入設定", "Settings imported").to_string();
+                let mut footer = tr!("已匯入設定", "Settings imported", "設定をインポートしました").to_string();
                 if missing > 0 {
-                    footer.push_str(&trf!("；有 {missing} 個釘選的資料夾這台電腦上沒有", "; {missing} pinned folders don't exist on this PC"));
+                    footer.push_str(&trf!("；有 {missing} 個釘選的資料夾這台電腦上沒有", "; {missing} pinned folders don't exist on this PC", "；ピン留めされたフォルダーのうち{missing}件がこのPCに存在しません"));
                 }
                 self.set_footer(footer);
                 if let Some(lang) = language_changed {
                     self.offer_language_restart(lang);
                 }
             }
-            Err(e) => self.show_error(&trf!("匯入失敗，設定沒有改變：{e}", "Import failed and nothing was changed: {e}")),
+            Err(e) => self.show_error(&trf!("匯入失敗，設定沒有改變：{e}", "Import failed and nothing was changed: {e}", "インポートに失敗し、何も変更されませんでした: {e}")),
         }
     }
 
     fn apply_package(&mut self, p: Package) -> Result<(Option<feather_core::i18n::Lang>, usize), String> {
-        let dir = feather_core::paths::parent(&app::settings_path()?).ok_or(tr!("設定檔位置無效。", "Invalid settings file location."))?;
+        let dir = feather_core::paths::parent(&app::settings_path()?).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
         let current = self.settings.clone();
         let logo = app::logo_path().ok().and_then(|path| std::fs::read(path).ok());
         app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo)?)?;

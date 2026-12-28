@@ -113,7 +113,7 @@ impl App {
         let segments = crumb_model();
         let pointed = crumbs::segment_at(self.crumbs, pt).and_then(|i| segments.get(i));
         let Some(path) = pointed.or_else(|| segments.last()).map(|s| s.1.clone()).filter(|p| has_folder_path(p)) else { return };
-        if popup_menu(self.hwnd, &[(id::COPY_PATH, tr!("複製路徑", "Copy path"), true)], pt).is_some() {
+        if popup_menu(self.hwnd, &[(id::COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), true)], pt).is_some() {
             self.copy_folder_path(&path);
         }
     }
@@ -121,7 +121,7 @@ impl App {
     /// 路徑列、分頁右鍵的「複製路徑」
     pub(in crate::win) fn copy_folder_path(&mut self, path: &str) {
         match crate::win::clipboard::set_text(self.hwnd, &paths::friendly(path)) {
-            Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied").into()),
+            Ok(()) => self.set_footer(tr!("已複製路徑", "Path copied", "パスをコピーしました").into()),
             Err(e) => self.show_error(&e),
         }
     }
