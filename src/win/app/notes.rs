@@ -405,7 +405,7 @@ impl App {
         let by_data = |col: usize| matches!(col, sorting::COL_NOTE | sorting::COL_STATUS | sorting::COL_DUE);
         let mut changed = Vec::new();
         for (id, tab) in self.tabs.iter_mut() {
-            if tab.recycle.is_none() && self.note_store.attach(&mut tab.entries) {
+            if tab.recycle.is_none() && !tab.projects && self.note_store.attach(&mut tab.entries) {
                 changed.push((*id, tab.sort_col, tab.desc));
             }
         }
@@ -444,7 +444,10 @@ impl App {
                 }
             }
         }
-        if any {
+        // 側欄的「專案」出現或消失；「專案」頁要加減列、重排，另外處理
+        self.sync_projects_node();
+        self.projects_changed();
+        if any || self.tabs.values().any(|t| t.projects) {
             // 「狀態」篩選籤出現或消失、狀態列的選取說明
             invalidate(self.chips);
             self.sync_action_labels();

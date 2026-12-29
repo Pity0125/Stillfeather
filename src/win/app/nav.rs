@@ -566,6 +566,10 @@ impl App {
             self.show_recent(id);
             return;
         }
+        if tab.projects {
+            self.show_projects(id);
+            return;
+        }
         if tab.recycle.is_some() {
             self.show_recycle(id);
             return;

@@ -126,6 +126,27 @@ pub fn seed_pins(favorites: &[String], defaults: &[String], max: usize) -> Vec<S
     out
 }
 
+/// `dir` 是不是在某個雲端同步資料夾裡（包含資料夾本身）：裡面的項目才標同步狀態
+pub fn in_cloud(dir: &str, roots: &[String]) -> bool {
+    roots.iter().any(|root| paths::is_same_or_descendant(root, dir))
+}
+
+/// 導覽窗格裡登記的這個雲端資料夾是不是 iCloud 雲碟（不含 iCloud 照片）。`name` 是登記的名稱，`target` 是資料夾
+pub fn is_icloud_drive(name: &str, target: &str) -> bool {
+    let squeezed = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    squeezed(name).starts_with("iclouddrive") || squeezed(paths::file_name(paths::trim_end_sep(target))) == "iclouddrive"
+}
+
+/// 之後才裝的雲端資料夾加進常用位置：接在 `after`（OneDrive）後面，沒有就放最後。已經釘選或滿了就不動
+pub fn add_pin(favorites: &[String], path: &str, after: Option<&str>, max: usize) -> Vec<String> {
+    let mut out = favorites.to_vec();
+    if favorites.len() < max && !favorites.iter().any(|f| paths::eq_ignore_case(f, path)) {
+        let at = after.and_then(|a| out.iter().position(|f| paths::eq_ignore_case(f, a))).map_or(out.len(), |i| i + 1);
+        out.insert(at, path.to_string());
+    }
+    out
+}
+
 fn group_of(groups: &[(String, Vec<String>)], path: &str) -> Option<usize> {
     groups.iter().position(|(_, members)| members.iter().any(|m| paths::eq_ignore_case(m, path)))
 }
@@ -340,5 +361,33 @@ mod tests {
         assert_eq!(pins_in(&favs, &groups, Some(1)), names(&[r"C:\a"]));
         // 不存在的標籤
         assert!(!place_pin(&mut favs, &mut groups, r"C:\a", Some(9), 0));
+    }
+
+    #[test]
+    fn icloud_drive_is_recognised_but_not_icloud_photos() {
+        assert!(is_icloud_drive("iCloud Drive", r"D:\Sync"));
+        assert!(is_icloud_drive("iCloudDrive", ""));
+        assert!(is_icloud_drive("", r"C:\Users\a\iCloudDrive\"));
+        assert!(is_icloud_drive("雲端", r"C:\Users\a\iCloud Drive"));
+        assert!(!is_icloud_drive("iCloud Photos", r"C:\Users\a\Pictures\iCloud Photos"));
+        assert!(!is_icloud_drive("OneDrive", r"C:\Users\a\OneDrive"));
+    }
+
+    #[test]
+    fn a_cloud_folder_added_later_sits_after_onedrive() {
+        let pins: Vec<String> = [r"C:\a", r"C:\OneDrive", r"C:\b"].map(String::from).to_vec();
+        assert_eq!(add_pin(&pins, r"C:\iCloudDrive", Some(r"c:\onedrive"), 9), [r"C:\a", r"C:\OneDrive", r"C:\iCloudDrive", r"C:\b"]);
+        assert_eq!(add_pin(&pins, r"C:\iCloudDrive", None, 9).last().unwrap(), r"C:\iCloudDrive");
+        assert_eq!(add_pin(&pins, r"c:\B", None, 9), pins);
+        assert_eq!(add_pin(&pins, r"C:\iCloudDrive", None, 3), pins);
+    }
+
+    #[test]
+    fn in_cloud_means_the_folder_or_below() {
+        let roots = vec!["C:\\Users\\a\\OneDrive".to_string()];
+        assert!(in_cloud("C:\\Users\\a\\OneDrive", &roots));
+        assert!(in_cloud("c:\\users\\a\\onedrive\\Desktop", &roots));
+        assert!(!in_cloud("C:\\Users\\a", &roots));
+        assert!(!in_cloud("C:\\Users\\a\\OneDrive2", &roots));
     }
 }

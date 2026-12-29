@@ -154,6 +154,8 @@ impl App {
         if !selected.iter().any(|p| paths::same_path(p, &path)) {
             selected.push(path.clone());
         }
+        self.reveal_path(id, &path);
+        let Some(t) = self.tabs.get(&id) else { return };
         let shown = !t.loading && (0..t.row_count()).any(|i| t.row(i).is_some_and(|e| paths::same_path(&e.full_path(), &path)));
         crate::win::shellwin::log(&format!("選取 {path}（{}）", if shown { "清單上已經有" } else { "重新讀取資料夾再選取" }));
         if shown {

@@ -104,7 +104,7 @@ impl Ymd {
         ((self.days() + 3).rem_euclid(7)) as u32
     }
 
-    fn first_of_month(self) -> Ymd {
+    pub fn first_of_month(self) -> Ymd {
         Ymd { d: 1, ..self }
     }
 

@@ -15,9 +15,10 @@ use super::shellmenu::{self, Cmd, Part, Pick};
 use super::shellworker::Source;
 
 /// 側欄的 Windows 右鍵選單中藏起來的項目：Stillfeather 已有的命令，以及在側欄無法使用的「重新命名」。
-const TREE_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "rename", "properties", "copyaspath", "cut", "copy", "delete", "powershell"];
+const TREE_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "rename", "properties", "copyaspath", "cut", "copy", "delete", "powershell", "pintostartscreen", "unpinfromstartscreen", "startpin", "startunpin"];
 use super::clipboard;
 use super::fileops;
+use super::dropmenu::RegKey;
 use super::placeicons;
 use super::fs::{self, FolderListing, FsError};
 use super::sys::*;
@@ -34,6 +35,16 @@ use std::time::Duration;
 pub(super) const FAVORITES_KEY: &str = "::favorites";
 /// 側欄「最近使用的檔案」節點的 path（不是真的路徑）
 pub(super) const RECENT_KEY: &str = "::recent";
+/// 側欄「專案」（設了狀態的項目，見 app/projects.rs）
+pub(super) const PROJECTS_KEY: &str = "::projects";
+
+fn projects_label() -> &'static str {
+    tr!("專案", "Projects", "プロジェクト")
+}
+
+fn projects_node() -> Node {
+    Node { path: PROJECTS_KEY.into(), kind: NodeKind::Projects, loaded: true, token: 0 }
+}
 /// 側欄「資源回收筒」節點的 path（不是真的路徑）
 pub(super) const RECYCLE_KEY: &str = "::recycle";
 const BOOKMARK_MOVE: u16 = 450;
@@ -280,6 +291,10 @@ impl App {
                     let fav = self.insert_header(tr!("常用位置", "Favorites", "お気に入り"), FAVORITES_KEY.into());
                     // 最近使用的檔案：Windows 自己的最近清單（任何程式開過的檔案），放在常用位置的最前面
                     self.insert_node(fav, tr!("最近使用的檔案", "Recent files", "最近使用したファイル"), folder, false, false, Node { path: RECENT_KEY.into(), kind: NodeKind::Recent, loaded: true, token: 0 });
+                    // 專案：有項目設了狀態才出現（之後的增減見 sync_projects_node）
+                    if !self.note_store.statuses.live_is_empty() {
+                        self.insert_node(fav, projects_label(), folder, false, false, projects_node());
+                    }
                     // 使用者、桌面、文件…也是一般的釘選（第一次開啟時加進設定檔，見 default_pin_paths），可以拖曳、取消釘選
                     for p in favorites.iter().filter(|p| in_group(p).is_none()) {
                         let label = self.favorite_label(p);
@@ -322,6 +337,33 @@ impl App {
         self.fit_rail_rows();
         self.bar_reset(super::scrollbar::TREE_BAR);
         self.probe_root_arrows();
+    }
+
+    /// 第一個項目設了狀態時在「最近使用的檔案」下面加上「專案」，全部清掉時拿掉。只動這一列：
+    /// 展開的資料夾和捲動位置照舊
+    pub(super) fn sync_projects_node(&mut self) {
+        if self.tree == 0 {
+            return;
+        }
+        let want = !self.note_store.statuses.live_is_empty();
+        let has = self.nodes.iter().find(|(_, n)| n.kind == NodeKind::Projects).map(|(h, _)| *h);
+        match has {
+            Some(item) if !want => {
+                send(self.tree, TVM_DELETEITEM, 0, item);
+                self.nodes.remove(&item);
+            }
+            None if want => {
+                let Some(recent) = self.nodes.iter().find(|(_, n)| n.kind == NodeKind::Recent).map(|(h, _)| *h) else { return };
+                let fav = send(self.tree, TVM_GETNEXTITEM, TVGN_PARENT, recent) as HTREEITEM;
+                let blank = self.icons.tree_blank;
+                self.insert_node_after(fav, recent, projects_label(), blank, false, false, projects_node());
+            }
+            _ => return,
+        }
+        self.resync_sidebar_selection();
+        self.fit_rail_rows();
+        self.bar_reset(super::scrollbar::TREE_BAR);
+        invalidate(self.tree);
     }
 
     /// 釘選的資料夾和磁碟：裡面沒有子資料夾的不畫展開箭頭
@@ -406,6 +448,8 @@ impl App {
         let Some(tab) = self.tabs.get(&id) else { return };
         let key = if tab.recent {
             RECENT_KEY.to_string()
+        } else if tab.projects {
+            PROJECTS_KEY.to_string()
         } else if tab.recycle.is_some() {
             RECYCLE_KEY.to_string()
         } else if tab.drives {
@@ -445,9 +489,10 @@ impl App {
         self.nodes.get(&item).is_some_and(|n| match n.kind {
             NodeKind::Header | NodeKind::Info => false,
             NodeKind::Recent => key == RECENT_KEY,
+            NodeKind::Projects => key == PROJECTS_KEY,
             NodeKind::Recycle => key == RECYCLE_KEY,
             NodeKind::ThisPc => key == paths::DRIVES_PAGE,
-            _ => !key.is_empty() && key != RECENT_KEY && key != RECYCLE_KEY && paths::same_path(&n.path, key),
+            _ => !key.is_empty() && key != RECENT_KEY && key != PROJECTS_KEY && key != RECYCLE_KEY && paths::same_path(&n.path, key),
         })
     }
 
@@ -915,7 +960,7 @@ impl App {
     }
 
     fn node_path(&self, item: HTREEITEM) -> Option<String> {
-        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc)).map(|n| n.path.clone())
+        self.nodes.get(&item).filter(|n| !matches!(n.kind, NodeKind::Header | NodeKind::Info | NodeKind::Recent | NodeKind::Projects | NodeKind::Recycle | NodeKind::ThisPc)).map(|n| n.path.clone())
     }
 
     pub(super) fn tree_navigate(&mut self, item: HTREEITEM) {
@@ -927,6 +972,11 @@ impl App {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
                 let id = self.active_tab_id();
                 self.show_recent(id);
+            }
+            Some(NodeKind::Projects) => {
+                send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
+                let id = self.active_tab_id();
+                self.show_projects(id);
             }
             Some(NodeKind::Recycle) => {
                 send(self.tree, TVM_SELECTITEM, TVGN_CARET, item);
@@ -1046,7 +1096,7 @@ impl App {
         }
 
         if let Some((node, place)) = self.nodes.get(&item).and_then(|n| Some((n, place_of(n)?))) {
-            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Device) | Some(NodeKind::Recent) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc) | Some(NodeKind::Network));
+            let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Device) | Some(NodeKind::Recent) | Some(NodeKind::Projects) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc) | Some(NodeKind::Network));
             // Windows 樣式：系統的小圖示（和清單一樣大），不加底色方塊；取不到時照畫簡約的
             let pinned = matches!(kind, Some(NodeKind::Favorite { .. }));
             if !(self.theme.windows_icons && placeicons::draw(hdc, &icon, &placeicons::source(place, &node.path, pinned), self.s(16))) {
@@ -1129,9 +1179,12 @@ impl App {
         if badge {
             let tint = theme::blend(color, background, if p.dark { 0.26 } else { 0.18 });
             theme::round_rect(hdc, &icon, self.s(7), Some(tint), None);
-            theme::draw_text(hdc, &g.to_string(), &icon, self.theme.fonts.icon_small, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        if let Some(stroke) = cloud_stroke(place) {
+            super::smooth::cloud(hdc, &icon, self.s(if badge { 14 } else { 15 }), stroke, color);
         } else {
-            theme::draw_text(hdc, &g.to_string(), &icon, self.theme.fonts.icon, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let font = if badge { self.theme.fonts.icon_small } else { self.theme.fonts.icon };
+            theme::draw_text(hdc, &g.to_string(), &icon, font, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 
@@ -1933,9 +1986,12 @@ pub(super) enum Place {
     Pictures,
     Music,
     Videos,
+    /// OneDrive
     Cloud,
+    ICloud,
     Folder,
     Recent,
+    Projects,
     RecycleBin,
     SystemDrive,
     Drive,
@@ -1963,9 +2019,12 @@ impl Place {
             Place::Pictures => (glyph::PHOTO, rgb(222, 104, 112)),
             Place::Music => (glyph::MUSIC, rgb(204, 96, 156)),
             Place::Videos => (glyph::VIDEO, rgb(140, 108, 206)),
+            // 簡約樣式下兩朵雲是自己畫的（實心、空心，見 cloud_stroke），這裡的字只在畫不出來時用
             Place::Cloud => (glyph::CLOUD, rgb(56, 128, 220)),
+            Place::ICloud => (glyph::CLOUD, rgb(28, 160, 196)),
             Place::Folder => (glyph::FOLDER_FILL, rgb(218, 160, 48)),
             Place::Recent => (glyph::HISTORY, rgb(46, 146, 190)),
+            Place::Projects => (glyph::STATUS, rgb(214, 118, 52)),
             Place::RecycleBin => (glyph::DELETE, rgb(112, 122, 140)),
             Place::SystemDrive => (glyph::HARD_DRIVE, accent),
             Place::Drive => (glyph::HARD_DRIVE, rgb(112, 122, 140)),
@@ -1997,6 +2056,7 @@ pub(super) fn pin_label(path: &str) -> String {
         Some(Place::Pictures) => tr!("圖片", "Pictures", "ピクチャ").into(),
         Some(Place::Music) => tr!("音樂", "Music", "音楽").into(),
         Some(Place::Videos) => tr!("影片", "Videos", "ビデオ").into(),
+        Some(Place::ICloud) => tr!("iCloud 雲碟", "iCloud Drive", "iCloud Drive").into(),
         Some(Place::Cloud) => "OneDrive".into(),
         _ => paths::tab_title(path),
     }
@@ -2017,6 +2077,50 @@ fn known_places() -> &'static [(String, Place)] {
         ] {
             if let Some(path) = fs::known_folder(id) {
                 v.push((path, place));
+            }
+        }
+        if let Some(path) = icloud_dir() {
+            v.push((path.to_string(), Place::ICloud));
+        }
+        v
+    })
+}
+
+/// iCloud 雲碟的資料夾：先看檔案總管導覽窗格登記的位置（改過位置的找得到），再看使用者資料夾裡的預設位置
+pub(super) fn icloud_dir() -> Option<&'static str> {
+    static DIR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        const NAMESPACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
+        let registered = RegKey::open(HKEY_CURRENT_USER, NAMESPACE).map(|k| k.subkeys()).unwrap_or_default().into_iter().find_map(|id| {
+            let class = format!(r"Software\Classes\CLSID\{id}");
+            let name = RegKey::open(HKEY_CURRENT_USER, r"Software\Classes\CLSID")?.default_value(&id).unwrap_or_default();
+            let target = reg_string(HKEY_CURRENT_USER, &format!(r"{class}\Instance\InitPropertyBag"), "TargetFolderPath")?;
+            (feather_core::sidebar::is_icloud_drive(&name, &target) && fs::is_dir(&target)).then_some(target)
+        });
+        registered.or_else(|| ["iCloudDrive", "iCloud Drive"].iter().map(|n| paths::join(&fs::profile_dir(), n)).find(|p| fs::is_dir(p)))
+    })
+    .as_deref()
+}
+
+/// 兩種雲端資料夾在簡約樣式下的畫法：`Some(0.0)` 是實心雲，大於 0 是空心雲（外框粗細，相對於寬度）
+pub(super) fn cloud_stroke(place: Place) -> Option<f32> {
+    match place {
+        Place::Cloud => Some(0.0),
+        Place::ICloud => Some(0.12),
+        _ => None,
+    }
+}
+
+/// 這台電腦上的雲端同步資料夾（OneDrive 的個人與公司資料夾、iCloud 雲碟）：裡面的項目標同步狀態
+pub(super) fn cloud_roots() -> &'static [String] {
+    static ROOTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let mut v: Vec<String> = Vec::new();
+        let env = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|n| std::env::var(n).ok());
+        for path in env.chain(fs::known_folder(&fs::FOLDERID_SKYDRIVE)).chain(icloud_dir().map(str::to_string)) {
+            let path = paths::trim_end_sep(&path).to_string();
+            if !path.is_empty() && !v.iter().any(|p| paths::same_path(p, &path)) && fs::is_dir(&path) {
+                v.push(path);
             }
         }
         v
@@ -2041,6 +2145,7 @@ fn place_of(node: &Node) -> Option<Place> {
     match node.kind {
         NodeKind::Header | NodeKind::Info => None,
         NodeKind::Recent => Some(Place::Recent),
+        NodeKind::Projects => Some(Place::Projects),
         NodeKind::Recycle => Some(Place::RecycleBin),
         NodeKind::ThisPc => Some(Place::ThisPc),
         NodeKind::Drive => Some(drive_place(&node.path)),

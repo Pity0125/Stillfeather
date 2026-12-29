@@ -35,7 +35,11 @@ unsafe fn draw_badge(hdc: HDC, t: &theme::Theme, icon: &RECT, place: Place, back
     let glyph = place.style(p.accent).0;
     let color = place_color(t, place);
     theme::round_rect(hdc, icon, icon.width() / 3, Some(theme::blend(color, background, if p.dark { 0.26 } else { 0.18 })), None);
-    theme::draw_text(hdc, &glyph.to_string(), icon, font, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if let Some(stroke) = super::cloud_stroke(place) {
+        super::super::smooth::cloud(hdc, icon, icon.width() * 3 / 5, stroke, color);
+    } else {
+        theme::draw_text(hdc, &glyph.to_string(), icon, font, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
     color
 }
 

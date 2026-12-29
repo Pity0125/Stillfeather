@@ -15,6 +15,7 @@
 //! - Office 文件在背景執行緒直接讀 ZIP 裡的 XML（[`office`]），不需要安裝 Office：文件與簡報排成段落、標題、
 //!   清單與表格，試算表顯示成有欄名與列號的格線；簡報另外請 Windows 產生第 1 張投影片的縮圖當封面（有縮圖處理程式時）。
 //! - 雲端尚未下載或離線的檔案不讀取（避免觸發下載）；子程序超過 8 秒會被終止。
+//! - GIF 動畫用 [`gif`] 一次解一格，畫得到時才接著播（[`animate`]）。
 
 use super::anim;
 use super::crashlog::{crumb, mark};
@@ -25,6 +26,7 @@ use super::popup::work_area;
 use super::sys::*;
 use super::theme::{self, Buffered};
 use super::util::*;
+use feather_core::gif;
 use feather_core::keymap::Combo;
 use feather_core::lru::ByteLru;
 use feather_core::office::{self, Block, Document, Format, Office, Table, Workbook};
@@ -44,6 +46,8 @@ pub const TIMER_ID: usize = 1;
 const FOLLOW_DELAY_MS: u32 = 90;
 /// 按住空白鍵預覽時，定期確認空白鍵還按著（放開的訊息被輸入法吃掉時也能關閉）
 pub const HOLD_TIMER: usize = 6;
+/// GIF 動畫換下一格（掛在畫出它的視窗上：快速預覽或預覽窗格）
+pub const ANIM_TIMER: usize = 40;
 const HOLD_POLL_MS: u32 = 60;
 /// 懸停預覽載入較久（PDF、影片）時，過這麼久才先顯示「正在載入」
 pub const SHOW_TIMER: usize = 7;
@@ -53,6 +57,8 @@ const SWITCH_LOADING_MS: u32 = 140;
 /// 縮圖最長邊的上限（像素）
 const MAX_EDGE: i32 = 1280;
 const MAX_IMAGE_BYTES: u64 = 1024 * 1024 * 1024;
+/// 超過這個大小的 GIF 只顯示第 1 幀（整個檔案要讀進記憶體）
+const MAX_ANIM_BYTES: u64 = 64 * 1024 * 1024;
 /// 放大圖片時最多要這麼大的邊長
 const ZOOM_EDGE: i32 = 3000;
 /// Ctrl+滾輪一格放大縮小的倍率
@@ -109,6 +115,8 @@ pub enum Loaded {
     Text { doc: Doc, caption: String },
     /// Office 文件；簡報可能附上第 1 張投影片的縮圖
     Office { office: Office, cover: Option<Image>, caption: String },
+    /// GIF 動畫：第一格已經畫好，停 `delay` 毫秒
+    Animation { player: Box<gif::Player>, delay: u32, caption: String },
     Message(String),
 }
 
@@ -148,7 +156,15 @@ enum Hot {
     Close,
 }
 
+struct Anim {
+    player: Box<gif::Player>,
+    delay: u32,
+    /// 下一格的計時器已經設了
+    armed: bool,
+}
+
 pub struct State {
+    anim: Option<Anim>,
     pub popup: HWND,
     target: Option<Target>,
     /// 選取改變後等待載入的項目
@@ -200,6 +216,7 @@ impl State {
             generation: 0,
             cancel: None,
             content: Content::Loading,
+            anim: None,
             icon: 0,
             scroll: 0,
             hscroll: 0,
@@ -485,6 +502,7 @@ fn reset_view(state: &mut State) {
 }
 
 fn set_content(state: &mut State, content: Content) {
+    state.anim = None;
     let old = std::mem::replace(&mut state.content, content);
     if let Content::Image { bitmap, .. } | Content::Document { cover: Some(Cover { bitmap, .. }), .. } = old {
         if bitmap != 0 {
@@ -533,8 +551,8 @@ pub(super) fn load_into(state: &mut State, target: Target, edge: i32) {
             if !cancel.load(Ordering::Relaxed) {
                 app::post(WorkerMsg::Preview { generation, path: target.path.clone(), result: Ok(Loaded::Image(img)) });
             }
-            // 快取裡只有小的時先顯示它，接著照常做清楚的
-            if sharp || cancel.load(Ordering::Relaxed) {
+            // 快取裡只有小的時先顯示它，接著照常做清楚的；GIF 的快取縮圖只有第一格，接著還要載動畫
+            if (sharp && paths::extension_lower(&target.path) != "gif") || cancel.load(Ordering::Relaxed) {
                 return;
             }
         }
@@ -585,11 +603,18 @@ pub(super) fn apply_result(state: &mut State, generation: u64, path: &str, resul
         }
         return false;
     }
+    let mut anim = None;
     let content = match result {
         Err(FsError::Cancelled) => return false,
         Err(FsError::Message(m)) => Content::Message(m.text),
         Ok(Loaded::Message(m)) => Content::Message(m),
         Ok(Loaded::Image(img)) => Content::Image { bitmap: make_bitmap(&img, t.pal.surface), w: img.width, h: img.height, caption: img.caption, provisional: img.provisional },
+        Ok(Loaded::Animation { player, delay, caption }) => {
+            let (w, h) = player.size();
+            let bitmap = frame_bitmap(&player, t.pal.surface);
+            anim = Some(Anim { player, delay, armed: false });
+            Content::Image { bitmap, w, h, caption, provisional: false }
+        }
         Ok(Loaded::Text { doc, caption }) => Content::Text { doc, caption },
         Ok(Loaded::Office { office: Office::Document(doc), cover, caption }) => Content::Document {
             doc,
@@ -600,6 +625,7 @@ pub(super) fn apply_result(state: &mut State, generation: u64, path: &str, resul
         Ok(Loaded::Office { office: Office::Workbook(book), caption, .. }) => sheet_content(book, caption),
     };
     set_content(state, content);
+    state.anim = anim;
     if matches!(state.content, Content::Message(_)) {
         mark("預覽：取得圖示");
         state.icon = file_icon(path, state.target.as_ref().is_some_and(|t| t.is_dir));
@@ -904,7 +930,7 @@ fn scroll_text_sideways(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) 
 }
 
 /// 內容區（`body`）畫目前的內容；回傳內容的說明（影像尺寸、行數…）
-pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
+pub(super) fn paint_content(state: &mut State, hwnd: HWND, dc: HDC, body: &RECT) -> String {
     let t = app::theme();
     let p = &t.pal;
     let f = &t.fonts;
@@ -930,6 +956,13 @@ pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
         }
         Content::Image { bitmap, w, h, caption, provisional } => {
             mark("預覽：paint 圖片");
+            // 畫出來了才排下一格：視窗關掉或收起來就自然停住
+            if let Some(a) = state.anim.as_mut().filter(|a| !a.armed) {
+                a.armed = true;
+                unsafe {
+                    SetTimer(hwnd, ANIM_TIMER, a.delay, std::ptr::null());
+                }
+            }
             let (bitmap, w, h, caption, provisional) = (*bitmap, *w, *h, caption.clone(), *provisional);
             let ib = image_box(body);
             let zoom = state.zoom;
@@ -980,6 +1013,33 @@ pub(super) fn paint_content(state: &mut State, dc: HDC, body: &RECT) -> String {
     }
 }
 
+/// [`ANIM_TIMER`] 到了：換下一格並重畫
+pub(super) fn animate(state: &mut State, hwnd: HWND) {
+    unsafe {
+        KillTimer(hwnd, ANIM_TIMER);
+    }
+    let Some(anim) = state.anim.as_mut() else { return };
+    anim.armed = false;
+    let Some(delay) = anim.player.advance() else { return };
+    anim.delay = delay;
+    let next = frame_bitmap(&anim.player, app::theme().pal.surface);
+    if let Content::Image { bitmap, .. } = &mut state.content {
+        unsafe {
+            DeleteObject(*bitmap);
+        }
+        *bitmap = next;
+        invalidate(hwnd);
+    }
+}
+
+/// 動畫目前的畫面做成點陣圖，透明的地方是卡片底色
+fn frame_bitmap(player: &gif::Player, bg: COLORREF) -> HBITMAP {
+    let back = 0xFF00_0000 | (bg & 0xFF) << 16 | (bg & 0xFF00) | (bg >> 16) & 0xFF;
+    let (width, height) = player.size();
+    let pixels = player.pixels().iter().map(|&p| if p == 0 { back } else { p }).collect();
+    make_bitmap(&Image { provisional: false, width, height, pixels, caption: String::new() }, bg)
+}
+
 /// 放大或縮小時，說明後面附上倍率
 fn with_zoom(caption: String, zoom: u32) -> String {
     if zoom == 100 {
@@ -1020,7 +1080,7 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     // 內容
     let body = body_rect(&rect);
     mark("預覽：paint 內容");
-    let caption = paint_content(state, dc, &body);
+    let caption = paint_content(state, hwnd, dc, &body);
     mark("預覽：paint 底部");
     // 底部：操作提示與內容說明
     let foot = RECT { left: rect.left + s(PAD) + s(4), top: rect.bottom - s(FOOTER), right: rect.right - s(PAD) - s(4), bottom: rect.bottom };
@@ -1174,7 +1234,8 @@ fn set_zoom(state: &mut State, hwnd: HWND, body: &RECT, zoom: u32, pt: POINT) {
 /// 放大到比影像的像素還大：在背景再載一次清楚的
 fn sharpen(state: &mut State, ib: &RECT, w: i32, h: i32) {
     // 影像比當初要求的小：那就是原圖，沒有更清楚的
-    if state.sharpening || state.edge >= ZOOM_EDGE || w.max(h) < state.edge * 9 / 10 || fit_scale(ib, w, h, false) * state.zoom as f32 / 100.0 <= 1.05 {
+    // 動畫本來就是原始大小
+    if state.anim.is_some() || state.sharpening || state.edge >= ZOOM_EDGE || w.max(h) < state.edge * 9 / 10 || fit_scale(ib, w, h, false) * state.zoom as f32 / 100.0 <= 1.05 {
         return;
     }
     let Some(target) = state.target.clone() else { return };
@@ -1244,6 +1305,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     match msg {
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => 3, // MA_NOACTIVATE：點預覽視窗不搶走清單的焦點
+        WM_TIMER if wparam == ANIM_TIMER => {
+            animate(&mut a.preview, hwnd);
+            0
+        }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
@@ -1913,7 +1978,8 @@ fn cache_cost(loaded: &Loaded) -> Option<usize> {
             doc.lines.iter().map(|l| l.text.len() + l.spans.len() * std::mem::size_of::<quicklook::Span>() + 48).sum::<usize>() + caption.len() + 64,
         ),
         Loaded::Office { office, cover, caption } => Some(office.approx_bytes() + cover.as_ref().map_or(0, |c| c.pixels.len() * 4) + caption.len() + 64),
-        Loaded::Message(_) => None,
+        // 重新讀檔就好；快取裡放整個檔案太佔記憶體
+        Loaded::Animation { .. } | Loaded::Message(_) => None,
     }
 }
 
@@ -1993,6 +2059,7 @@ pub fn perf_load(path: &str, edge: i32, use_cache: bool) -> (f64, String) {
         Ok(Loaded::Image(img)) => trf!("影像 {}×{}（{}）", "Image {}×{} ({})", "画像 {}×{} ({})", img.width, img.height, img.caption),
         Ok(Loaded::Text { doc, caption }) => trf!("文字 {} 行（{}）", "Text, {} lines ({})", "テキスト、{} 行（{}）", doc.lines.len(), caption),
         Ok(Loaded::Office { cover, caption, .. }) => trf!("Office（{caption}{}）", "Office ({caption}{})", "Office（{caption}{}）", if cover.is_some() { tr!(" · 含封面縮圖", " · with cover thumbnail", " · 表紙のサムネイル付き") } else { "" }),
+        Ok(Loaded::Animation { caption, .. }) => trf!("影像（{}）", "Image ({})", "画像（{}）", caption),
         Ok(Loaded::Message(m)) => trf!("訊息：{m}", "Message: {m}", "メッセージ：{m}"),
         Err(FsError::Message(m)) => trf!("錯誤：{m}", "Error: {m}", "エラー: {m}"),
         Err(FsError::Cancelled) => tr!("已取消", "Cancelled", "キャンセル済み").into(),
@@ -2006,7 +2073,7 @@ fn load_content(target: &Target, size: u64, edge: i32, opts: Opts, cancel: &Atom
         Kind::Image | Kind::Video if !opts.images => msg(tr!("設定中已關閉圖片與影片的快速預覽。", "Quick preview of images and videos is turned off in Settings.", "画像と動画のクイックプレビューは設定でオフになっています。")),
         Kind::Pdf if !opts.pdf => msg(tr!("設定中已關閉 PDF 的快速預覽。", "Quick preview of PDFs is turned off in Settings.", "PDFのクイックプレビューは設定でオフになっています。")),
         Kind::Image if size > MAX_IMAGE_BYTES => msg(tr!("圖片超過 1 GiB，不產生預覽。", "The image is larger than 1 GiB, so no preview is made.", "画像が1 GiBを超えているため、プレビューは作成されません。")),
-        Kind::Image => thumbnail(path, edge, false, cancel),
+        Kind::Image => animation(&target.name, path, size).map_or_else(|| thumbnail(path, edge, false, cancel), Ok),
         Kind::Video => thumbnail(path, edge, true, cancel),
         Kind::Pdf => pdf(path, edge, cancel),
         Kind::Text(lang) => match paths::extension_lower(&target.name).as_str() {
@@ -2025,6 +2092,21 @@ fn load_content(target: &Target, size: u64, edge: i32, opts: Opts, cancel: &Atom
             msg(tr!("這種檔案沒有內容預覽。按 Enter 用預設程式開啟。", "There's no content preview for this type of file. Press Enter to open it in its default app.", "この種類のファイルにはコンテンツプレビューがありません。Enterキーを押すと既定のアプリで開きます。"))
         }
     }
+}
+
+/// GIF 動畫：讀得進來、有兩格以上才是；其他的（單張、太大、壞掉）照一般圖片處理
+fn animation(name: &str, path: &str, size: u64) -> Option<Loaded> {
+    if paths::extension_lower(name) != "gif" || size > MAX_ANIM_BYTES {
+        return None;
+    }
+    mark("背景：讀取動畫");
+    let mut bytes = Vec::new();
+    let file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_ALL).open(paths::to_long_path(path)).ok()?;
+    file.take(MAX_ANIM_BYTES).read_to_end(&mut bytes).ok()?;
+    let mut player = Box::new(gif::Player::open(bytes)?);
+    let delay = player.advance()?;
+    let (w, h) = player.size();
+    Some(Loaded::Animation { player, delay, caption: trf!("GIF 動畫 · {w} × {h}", "Animated GIF · {w} × {h}", "GIF アニメーション · {w} × {h}") })
 }
 
 /// 這台電腦能不能產生簡報的縮圖（裝了 Office 或 LibreOffice 的縮圖處理程式時可以）：

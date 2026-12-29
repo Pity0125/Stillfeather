@@ -2,8 +2,10 @@
 //! 重畫，以及改名、搬移、刪除、拖放之前的取消。背景執行緒見 win/foldersize.rs，邏輯見 feather_core::foldersize。
 
 use super::*;
+use std::collections::VecDeque;
 use crate::win::foldersize::{Done, Queue, TIMER_MERGE, TIMER_SCAN};
 use feather_core::foldersize::{self as core, Affected, Plan, Record, Results, Want};
+use feather_core::grouping::{self, GroupBy};
 
 #[derive(Default)]
 pub(in crate::win) struct SizeColumn {
@@ -11,7 +13,7 @@ pub(in crate::win) struct SizeColumn {
     /// 算好的結果（狀態列也用）
     pub results: Results,
     /// 兩欄畫面上要算的
-    wants: [Vec<Want>; 2],
+    wants: [VecDeque<Want>; 2],
     /// 要算的資料夾：從什麼時候起、是否已經寫「計算中」
     waiting: HashMap<String, (u64, bool)>,
     /// 結果到了、還沒重畫的
@@ -23,6 +25,10 @@ pub(in crate::win) struct SizeColumn {
     /// 排定決定要算哪些的時間（None：沒有排定）
     scan_due: Option<u64>,
     merge_due: bool,
+    /// 依大小分組的清單上次因為資料夾大小重排的時間
+    regrouped_at: u64,
+    /// 有新結果，分組可能要重排
+    regroup_due: bool,
     /// 進行中的檔案作業會改到的路徑（完成時重算）
     op_changes: Affected,
 }
@@ -61,6 +67,9 @@ pub(in crate::win) fn changed_folders<'a>(dirs: impl IntoIterator<Item = &'a str
     a.add_containers(dirs);
     a
 }
+
+/// 依大小分組時，結果陸續到，最快這麼久重排一次（列一直跳會點錯）
+const REGROUP_MS: u64 = 600;
 
 fn now_ms() -> u64 {
     unsafe { GetTickCount64() }
@@ -141,6 +150,66 @@ impl App {
         self.sizes.queue.set_wanted(&all);
     }
 
+    fn grouped_by_size(&self, side: Side) -> bool {
+        self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| matches!(t.group, Some((GroupBy::Size, _))))
+    }
+
+    /// 依大小分組的清單：把目前知道的資料夾大小交給分頁。回傳有沒有資料夾該換組（分頁的列還沒重排）
+    pub(in crate::win) fn sync_group_sizes(&mut self, side: Side) -> bool {
+        let shown = self.sizes_shown(side);
+        let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get_mut(&id)) else { return false };
+        if !matches!(tab.group, Some((GroupBy::Size, _))) {
+            return false;
+        }
+        let mut sizes = HashMap::new();
+        let mut moved = false;
+        for e in tab.entries.iter().filter(|e| e.is_dir) {
+            let key = paths::path_key(&e.full_path());
+            let old = tab.dir_sizes.get(&key).copied();
+            let new = if !shown || e.is_link {
+                None
+            } else if tab.recycle.is_some() {
+                Some(e.size)
+            } else {
+                // 快取滿了丟掉的沿用原本的
+                self.sizes.results.get(&key).map_or(old, |r| (!r.size.all_unreadable()).then_some(r.size.bytes))
+            };
+            moved |= grouping::size_rank(e, old) != grouping::size_rank(e, new);
+            if let Some(n) = new {
+                sizes.insert(key, n);
+            }
+        }
+        tab.dir_sizes = sizes;
+        moved
+    }
+
+    /// 資料夾大小到了或選項改了：依大小分組的清單重排。正在改名、拖曳、開著選單時晚一點
+    fn regroup_by_size(&mut self) {
+        self.sizes.regroup_due = false;
+        if !self.grouped_by_size(Side::Left) && !self.grouped_by_size(Side::Right) {
+            return;
+        }
+        let busy = crate::win::dragdrop::drag_active()
+            || crate::win::update::gui_busy()
+            || self.lists.iter().any(|&l| l != 0 && send(l, LVM_GETEDITCONTROL, 0, 0) != 0)
+            || unsafe { GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0 };
+        let wait = (self.sizes.regrouped_at + REGROUP_MS).saturating_sub(now_ms());
+        if busy || wait > 0 {
+            self.sizes.regroup_due = true;
+            self.arm_merge(if busy { REGROUP_MS } else { wait });
+            return;
+        }
+        for side in [Side::Left, Side::Right] {
+            if !self.grouped_by_size(side) || (side == Side::Right && !self.ws.dual) {
+                continue;
+            }
+            if self.regroup_sizes(side) {
+                self.sizes.regrouped_at = now_ms();
+                self.sizes_touch(false);
+            }
+        }
+    }
+
     /// TIMER_SCAN：看畫面上看得到的列，要（重新）算的排進背景
     pub(in crate::win) fn scan_folder_sizes(&mut self) {
         unsafe {
@@ -149,7 +218,10 @@ impl App {
         self.sizes.scan_due = None;
         let now = now_ms();
         let mut later: Option<u64> = None;
-        let mut wants: [Vec<Want>; 2] = Default::default();
+        let mut wants: [VecDeque<Want>; 2] = Default::default();
+        // 同一個磁碟只問一次 Windows 是哪一種（依大小分組時要看上萬個資料夾，一個一個問畫面會卡住）
+        let mut drives: HashMap<Option<String>, bool> = HashMap::new();
+        let mut local = |full: &str| *drives.entry(paths::drive_root(full)).or_insert_with(|| fs::on_local_drive(full));
         for side in [Side::Left, Side::Right] {
             let i = side.index();
             if !self.sizes_shown(side) {
@@ -177,12 +249,43 @@ impl App {
             let page = send(list, LVM_GETCOUNTPERPAGE, 0, 0).max(0) as usize;
             // 多看一列：最下面可能露出半列
             for row in top..(top + page + 1).min(tab.row_count()) {
-                let Some(e) = tab.row(row).filter(|e| e.is_dir && !e.is_link && !paths::is_device_path(&e.dir)) else { continue };
+                // 「專案」頁還沒讀到、找不到的資料夾不算
+                let Some(e) = tab.row(row).filter(|e| e.is_dir && !e.is_link && !paths::is_device_path(&e.dir) && !(tab.projects && e.modified == 0)) else { continue };
                 let full = e.full_path();
                 let key = paths::path_key(&full);
                 match core::plan(self.sizes.results.get(&key).as_ref(), e.modified, entered, now) {
                     // 網路位置、光碟不算（和狀態列相同）
-                    Plan::Compute if fs::on_local_drive(&full) => wants[i].push(Want { key, path: full, modified: e.modified }),
+                    Plan::Compute if local(&full) => wants[i].push_back(Want { key, path: full, modified: e.modified }),
+                    Plan::Later(ms) => later = Some(later.map_or(ms, |l| l.min(ms))),
+                    _ => {}
+                }
+            }
+        }
+        // 依大小分組：畫面外（和收合的組裡）的資料夾也要有大小才分得了組，排在看得到的後面
+        for side in [Side::Left, Side::Right] {
+            let i = side.index();
+            if !self.sizes_shown(side) {
+                continue;
+            }
+            let Some(tab) = self.bound[i].and_then(|id| self.tabs.get(&id)) else { continue };
+            if !matches!(tab.group, Some((GroupBy::Size, _))) || tab.loading || tab.searching || tab.drives || tab.recycle.is_some() {
+                continue;
+            }
+            let entered = self.sizes.entered[i].as_ref().map_or(now, |e| e.3);
+            let queued: HashSet<String> = wants[i].iter().map(|w| w.key.clone()).collect();
+            for e in tab.entries.iter().filter(|e| e.is_dir && !e.is_link && !paths::is_device_path(&e.dir) && !(tab.projects && e.modified == 0) && tab.shows(e)) {
+                let full = e.full_path();
+                let key = paths::path_key(&full);
+                if queued.contains(&key) {
+                    continue;
+                }
+                let record = self.sizes.results.get(&key);
+                // 分頁已經有、快取丟掉的不重算（超過快取容量的大資料夾不會算個不停）
+                if record.is_none() && tab.dir_sizes.contains_key(&key) {
+                    continue;
+                }
+                match core::plan(record.as_ref(), e.modified, entered, now) {
+                    Plan::Compute if local(&full) => wants[i].push_back(Want { key, path: full, modified: e.modified }),
                     Plan::Later(ms) => later = Some(later.map_or(ms, |l| l.min(ms))),
                     _ => {}
                 }
@@ -190,6 +293,8 @@ impl App {
         }
         self.sizes.wants = wants;
         self.sizes_submit();
+        // 清單內容換了（重新讀取、改名）：已經知道的大小補上
+        self.regroup_by_size();
         if self.sizes.waiting.values().any(|(_, shown)| !*shown) {
             self.arm_merge(core::SIZING_AFTER_MS);
         }
@@ -229,6 +334,9 @@ impl App {
         if let Some(ms) = again {
             self.arm_merge(ms);
         }
+        if self.sizes.regroup_due {
+            self.regroup_by_size();
+        }
     }
 
     fn redraw_size_rows(&self, side: Side, keys: &HashSet<String>) {
@@ -258,11 +366,15 @@ impl App {
         }
         self.sizes.results.put(done.key.clone(), Record { size: done.size, at: now_ms(), modified: done.modified, dirty: false });
         self.sizes.waiting.remove(&done.key);
+        // 結果大致照清單順序回來：找到就停，拿掉第一個不用搬動後面（依大小分組時可能上萬個）
         for wants in &mut self.sizes.wants {
-            wants.retain(|w| w.key != done.key);
+            if let Some(i) = wants.iter().position(|w| w.key == done.key) {
+                wants.remove(i);
+            }
         }
         if self.settings.show_folder_sizes {
             self.sizes.changed.insert(done.key);
+            self.sizes.regroup_due = true;
             self.arm_merge(core::MERGE_MS as u64);
         }
         if self.folder_size_touched {
@@ -360,6 +472,9 @@ impl App {
         } else {
             self.sizes_off();
         }
+        // 選項或大小欄關掉了：資料夾回到「未指定」；打開了：快取裡有的先分好
+        self.sizes.regrouped_at = 0;
+        self.regroup_by_size();
         for list in self.lists {
             invalidate(list);
         }

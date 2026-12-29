@@ -37,9 +37,10 @@
 
 ### 安裝
 
-1. 選擇安裝位置：預設是 `%LOCALAPPDATA%\Programs\Stillfeather`（目前使用者，不需要系統管理員權限）。可以直接輸入，或按「瀏覽…」選資料夾；選的資料夾不叫 Stillfeather 時，會在底下建一個 `Stillfeather` 資料夾，不會把檔案散在別的資料夾裡。不能裝到磁碟根目錄或 Windows 資料夾。
+1. 選擇安裝位置：已經裝過時是原本的位置，否則預設 `C:\Program Files\Stillfeather`（WPS 等程式的沙箱只能啟動這類位置的程式；需要系統管理員權限）。靜默安裝沒有指定位置、也沒有管理員身分時，仍裝到 `%LOCALAPPDATA%\Programs\Stillfeather`。可以直接輸入，或按「瀏覽…」選資料夾；選的資料夾不叫 Stillfeather 時，會在底下建一個 `Stillfeather` 資料夾，不會把檔案散在別的資料夾裡。不能裝到磁碟根目錄或 Windows 資料夾。
 2. 選項：**設為預設檔案總管**（Win+E 與開啟資料夾都改用 Stillfeather，預設勾選）、**其他程式開啟或儲存檔案時也用 Stillfeather**（網頁上傳、開啟舊檔、選擇資料夾，**預設不勾**；之前選過的照原本的選擇，見「其他程式的開啟檔案視窗」）、建立桌面捷徑、加入開始功能表。
-3. 選到需要權限的位置（例如 `C:\Program Files`）時，Windows 會詢問是否允許；只有寫入檔案那一步以系統管理員身分執行，裝好後開啟的 Stillfeather 仍是一般權限。
+3. 選到需要權限的位置（例如 `C:\Program Files`）時，Windows 會詢問是否允許；只有寫入、刪除程式檔案那一步以系統管理員身分執行（`--files-only`），登錄與捷徑由原本的一般權限程序寫在目前使用者底下，裝好後開啟的 Stillfeather 仍是一般權限。解除安裝同理。
+3-1. **搬到 Program Files**（`ops::move_offer`、`ops::move_install`）：已經裝在 Program Files 以外時，更新或手動執行安裝程式會先顯示說明頁，「搬過去」或「留在原位置」（寫 `HKCU\Software\Stillfeather\KeepInstallDir`，之後更新不再問；手動執行仍會問）。搬的順序：先寫新位置的檔案（失敗就維持原狀、開回舊的），再把 Windows 整合改回（預設檔案總管、開啟檔案視窗、Win+E 啟動項），寫登錄、捷徑（工作列釘選改指到新位置），最後刪舊的程式檔案。Windows 整合保持關閉，由使用者到設定重新打開。
 4. 安裝內容：`Stillfeather.exe`、`StillfeatherPicker.dll`（「其他程式開啟或儲存檔案時也用 Stillfeather」的取代元件，在設定開啟前不會被使用）、`Uninstall.exe`、開始功能表與桌面捷徑、「設定 › 應用程式 › 已安裝的應用程式」裡的項目（名稱、圖示、版本、大小、解除安裝命令）。
 5. 已經裝過時，預設位置就是原本的位置，直接覆蓋升級；Stillfeather 正在執行會先請它關閉。關閉後 `Stillfeather.exe` 還是被占用（例如其他程式裡還開著 Stillfeather 的選擇器）時，先把它改名成 `Stillfeather.exe.old-<時間>` 讓出位置（Windows 允許改名執行中的 exe，和取代元件的作法相同），再寫入新的；改名的舊檔在它結束後，由主程式下次啟動、下次安裝或解除安裝刪掉（`install::old_exe_name`）。解除安裝時刪不掉的 exe 移到暫存資料夾，安裝資料夾才刪得乾淨。
 
@@ -52,7 +53,7 @@
 - **Win+E**：`CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` 改成 `Stillfeather.exe --open-home`（並加上空的 `DelegateExecute`）。Stillfeather 已經開著時，Win+E 會在新分頁開首頁，就像檔案總管每次開新視窗；已經有分頁開著首頁就切過去。
 - **開啟資料夾與磁碟**（桌面、檔案總管或其他程式裡雙擊資料夾）：`Directory\shell` 與 `Drive\shell` 的預設動詞改成新增的「以 Stillfeather 開啟」。Windows 原本的「開啟」動詞不動，右鍵選單裡仍然可以選。
 - **指定用 explore 動詞開資料夾的程式**：Electron 的 `shell.openPath`（GitHub Desktop 的「在檔案總管中顯示」、很多 Electron 程式的「開啟資料夾」）走 Chromium 的 `ui::win::OpenFolderViaShell`，明確用 `explore` 動詞，不看預設動詞，原本一定開 Windows 檔案總管。而且它還指定類別 `folder`（`SEE_MASK_CLASSNAME`，以 `SEE_MASK_IDLIST` 傳位置）：Windows 只看 `Folder\shell` 底下的動詞，`Directory`、`Drive` 底下的不會被找到（0.2.1 開發中第一版只加了這兩個，GitHub Desktop 仍開 Windows 檔案總管）。所以 `Directory\shell`、`Drive\shell`、`Folder\shell` 三個底下都加 `explore\command`（同一個命令；前兩個給沒有指定類別的程式），並加 `ProgrammaticAccessOnly`（只給程式呼叫，不出現在右鍵選單）。系統的 `Folder\shell\explore\command` 有 `DelegateExecute`（檔案總管的 COM 元件，比命令優先；HKCR 合併 HKCU 與 HKLM 時是逐值合併），所以和 Win+E 一樣在 HKCU 寫一個空的 `DelegateExecute` 蓋過，命令寫好之後才寫（`install::folder_explore_command_key`）；`Folder` 底下其他動詞（含 `open`）與預設動詞都不動。這些值可能是另一套檔案管理程式設的，所以和預設動詞一樣先備份、改回時還原（`install::shared_values`；空的 `DelegateExecute` 只在命令是 Stillfeather 時才算我們的）。`Folder` 也包含虛擬資料夾：其他程式用 explore 開本機、控制台、資源回收筒時，交來的參數是 `::{CLSID}` 這類名稱，啟動時解析（`rescue::hand_off_virtual_folders`），是檔案系統裡的資料夾（`shell:downloads` 等）就照常開，其他用 `open` 動詞交還 Windows 檔案總管，全部交出去了就不開視窗。`open` 動詞還是不動：救援與交還虛擬資料夾時要靠它開 Windows 檔案總管。0.2.1 之前設的預設檔案總管沒有這一項，主程式啟動時發現預設檔案總管是 Stillfeather 但沒有完整接手 explore（三個命令都是 Stillfeather、`Folder` 底下的 `DelegateExecute` 是空值，`shellreg::explore_registered`）就補上（用登記的那一份），結果記在 trace.log。`RestoreExplorer.cmd` 也會還原它。
-- **WPS 的沙箱**：WPS 的 `ksandbox.dll` 據 WPS 論壇使用者的測試（我們沒有驗證），只讓 WPS 啟動自己的資料夾、`Program Files`、`Windows` 底下的程式，所以裝在使用者資料夾的 Stillfeather 從 WPS「打開文件所在位置」啟動時，會跳「無法存取指定的裝置、路徑或檔案」。檔案總管不受影響，是因為它由 COM（`DelegateExecute`）啟動，不是 WPS 建立的程序。要從程式根治，得讓 Stillfeather 也註冊 COM 本機伺服器（`DelegateExecute`＋`LocalServer32`，32、64 位元兩邊），牽動接管、解除安裝與救援，還沒做；目前的解法寫在 README（改裝到 `Program Files`）。
+- **WPS 的沙箱**：WPS 的 `ksandbox.dll` 據 WPS 論壇使用者的測試（我們沒有驗證），只讓 WPS 啟動自己的資料夾、`Program Files`、`Windows` 底下的程式，所以裝在使用者資料夾的 Stillfeather 從 WPS「打開文件所在位置」啟動時，會跳「無法存取指定的裝置、路徑或檔案」。檔案總管不受影響，是因為它由 COM（`DelegateExecute`）啟動，不是 WPS 建立的程序。要從程式根治，得讓 Stillfeather 也註冊 COM 本機伺服器（`DelegateExecute`＋`LocalServer32`，32、64 位元兩邊），牽動接管、解除安裝與救援，還沒做；目前的解法是預設裝到 `Program Files`，舊的安裝在更新時詢問要不要搬。
 - **命令列的路徑**：程式給的資料夾路徑結尾有反斜線又加了引號（`"D:\"`、`"C:\repo\"`）時，照 Windows 的拆法 `\"` 是字面的引號，參數變成 `D:"`；開始處理前把結尾的引號改回反斜線（`paths::clean_arg`）。
 - 覆寫其他程式（例如另一套檔案管理程式）設定過的值之前會先備份到 `HKCU\Software\Stillfeather`，改回時還原；原本沒有的值與機碼會刪除，不留空機碼。
 - 之後也可以在 Stillfeather 的「設定」切換「設為預設檔案總管（Win+E 與開啟資料夾）」，立即生效。
@@ -174,9 +175,9 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 ### 發佈新版本
 
-1. 修改 `Cargo.toml` 的 `version`（必須比上一版大；只修小地方、不想跳到下一個版本號時，寫成 `0.2.3+1` 這樣，程式、`update.json` 與標籤都會是 `0.2.3.1`。不要寫成 `0.2.3-1`：那是預覽版，比 `0.2.3` 舊，已安裝的收不到更新），`picker-dll/Cargo.toml` 的版本跟著改；更新說明寫在 `release-notes.txt`，英文的寫在 `release-notes.en.txt`（分別放進 `update.json` 的 `notes` 與 `notes_en`，提醒對話方塊依介面語言顯示；沒有英文的就顯示中文的。0.1.2 以前的版本不認得 `notes_en`，會直接略過），也加到 `CHANGELOG.md`。使用者不看更新紀錄就不會發現的功能，也加到說明的「新功能」（`help.rs` 的 `whats_new_page`，見「更新後提示新功能」）。
+1. 修改 `Cargo.toml` 的 `version`（必須比上一版大；只修小地方、不想跳到下一個版本號時，寫成 `0.2.3+1` 這樣，程式、`update.json` 與標籤都會是 `0.2.3.1`。不要寫成 `0.2.3-1`：那是預覽版，比 `0.2.3` 舊，已安裝的收不到更新），`picker-dll/Cargo.toml` 的版本跟著改；更新說明寫在 `release-notes.txt`，英文的寫在 `release-notes.en.txt`，日文的寫在 `release-notes.ja.txt`（分別放進 `update.json` 的 `notes`、`notes_en` 與 `notes_ja`，提醒對話方塊依介面語言顯示；沒有日文的就顯示英文的，沒有英文的就顯示中文的。0.1.2 以前的版本不認得 `notes_en`、0.2.7.1 以前的版本不認得 `notes_ja`，會直接略過），也加到 `CHANGELOG.md`。使用者不看更新紀錄就不會發現的功能，也加到說明的「新功能」（`help.rs` 的 `whats_new_page`，見「更新後提示新功能」）。
 2. 執行 `test.ps1`，再執行 `BuildSetup.cmd`（或 `.\build.ps1 -Setup`）：產生 `dist\StillfeatherSetup.exe`、`dist\update.json`（版本、下載網址、大小與 SHA-256）、`dist\update.json.sig`（私鑰在預設位置時）與 `dist\RestoreExplorer.cmd`。有程式碼簽章時，先簽好 exe 再產生 `update.json`（簽完安裝程式後要重新產生，否則 SHA-256 會不符），最後才簽 `update.json`。
-3. **掃毒**：把 `dist\StillfeatherSetup.exe`，以及裝好之後的 `Stillfeather.exe`、`StillfeatherPicker.dll`（在 `%LOCALAPPDATA%\Programs\Stillfeather`）丟到 [VirusTotal](https://www.virustotal.com) 掃一次。有誤判就到 Microsoft 的 [WDSI 檔案提交](https://www.microsoft.com/wdsi/filesubmission) 以「軟體開發人員」身分回報（選 Incorrectly detected as malware），其他防毒廠商也大多有誤判回報頁。
+3. **掃毒**：把 `dist\StillfeatherSetup.exe`，以及裝好之後的 `Stillfeather.exe`、`StillfeatherPicker.dll`（在安裝資料夾）丟到 [VirusTotal](https://www.virustotal.com) 掃一次。有誤判就到 Microsoft 的 [WDSI 檔案提交](https://www.microsoft.com/wdsi/filesubmission) 以「軟體開發人員」身分回報（選 Incorrectly detected as malware），其他防毒廠商也大多有誤判回報頁。
 4. **手動測試**：在乾淨的 Windows（例如 Windows 沙箱或虛擬機器）安裝、更新、解除安裝各一次；有改到開啟檔案視窗元件時，照「其他程式的開啟檔案視窗」的測試清單走一遍。
 5. 在 GitHub 的 Releases 按「Draft a new release」，標籤填 `v0.2.0`（`v` 加上版本號碼），**發佈說明寫實際改了什麼**（可以直接貼 `CHANGELOG.md` 這一版的段落），上傳 `StillfeatherSetup.exe`、`update.json`、`update.json.sig` 與 `RestoreExplorer.cmd` 四個檔案，以**正式版**發佈（不要勾 pre-release，最新的正式版才會被讀到）。
 6. 已安裝的 Stillfeather 會在下次開啟時（距離上次檢查超過 20 小時）提醒；在設定按「檢查更新」會立刻檢查。
@@ -274,6 +275,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 - **按鈕**（`controls.rs`）：系統只把這個視窗類別當成一般的窗格（名稱是視窗文字，圖示按鈕的視窗文字就是提示文字）。補上角色：一般按鈕、下拉選單按鈕是「按鈕」，勾選方塊是「核取方塊」，分段選項（深淺色）與主題是「選項按鈕」；後兩者另外給狀態（勾選、焦點、停用），勾選或啟用改變時通知。
 - **對話方塊**（`dialog.rs`）：標題、內文、資料列與附註都是自己畫的；把完整的文字設成工作區的名稱，角色設成對話方塊，焦點移到按鈕時一起念出來。
+- **日曆**（`datepick.rs`）：整個是自己畫的，工作區名稱是「欄位名稱：目前的日期」加操作方式，日期變了就發名稱改變的事件。最上面的輸入框是真的編輯框（子視窗，關掉輸入法，打數字不會變成注音），Tab 在輸入框和日曆之間切換；打字的解析是 `calendar::parse`，沒寫年份時到期日取今天以後、搜尋取今天以前最近的那一天，看不懂的字按確定不會關視窗。快捷鈕、月份格子不是個別的子控制項，鍵盤用方向鍵、PageUp／PageDown、Home、Delete（範圍模式按空白鍵換端）操作。
 - 只呼叫系統的元件、不實作自己的 COM 物件，任何一步失敗都只是少了這些資訊。視窗結束前清掉覆寫的屬性。
 - **主題選項**（設定 › 主題與顏色）也是「選項按鈕」，名稱是主題名稱。
 - 還沒處理：分頁列、路徑列、篩選籤、快速預覽等自繪的區域。
@@ -317,7 +319,13 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
   - 「檢視 › 套用到所有資料夾」把目前的檢視設為預設，並清掉各資料夾的記錄（會先確認）；相片資料夾也改用這個檢視（關掉「相片資料夾用大圖示」）。
   - 記錄存在設定檔旁的 `folder-views.json`（Rust 版專用），不分大小寫比對路徑，最多記住 5,000 個資料夾，超過時移除最久沒改過的；檢視與排序都改回預設的資料夾不會留下記錄。
   - **排序也跟著資料夾記**（和檢視分開記，只記和預設不同的）：沒記住時依名稱遞增，「下載」依修改日期遞減（`app::default_sort`）。「套用到所有資料夾」只清檢視，排序留著。搜尋結果的排序不記。
-- **名稱欄寬度**：詳細資料檢視拖欄位分隔線調整，單欄、雙欄各記一份（`NameWidth`、`NameWidthDual`，邏輯像素；0＝自動，最寬 320），視窗放不下時照舊縮窄；「檢視 › 名稱欄回到自動寬度」改回自動。
+- **名稱欄寬度**：詳細資料檢視拖欄位分隔線調整，單欄、雙欄各記一份（`NameWidth`、`NameWidthDual`，邏輯像素；0＝自動，最寬 320），視窗放不下時照舊縮窄；「檢視 › 欄寬回到自動」改回自動。
+- **其他欄寬**：備註欄記在 `NoteWidth`／`NoteWidthDual`，其餘記在 `ColumnWidths`／`ColumnWidthsDual`（欄位名稱 → 邏輯像素）。寬度 0 的欄位（沒有到期日的「到期」、不在搜尋時的「所在位置」）會搶走前一欄分隔線的右半邊，標題列的子類別（`header_subclass`）把那裡換回前一欄。
+- **分頁寬度**：分頁少時每個至少 160（邏輯像素，跟著文字大小），分頁多了照可用寬度縮到 88，再多就左右捲。
+- **GIF 動畫**（`src/gif.rs`）：快速預覽與預覽窗格自己解碼，一次一格；只有兩格以上、畫面 ≤ 2048×2048、檔案 ≤ 64 MiB 才播，其餘照一般圖片。下一格的計時器在畫出目前這格時才設（`ANIM_TIMER`），看不到就停。
+- **iCloud 雲碟**：從檔案總管導覽窗格的登記（HKCU `…\Explorer\Desktop\NameSpace`）找位置，找不到看使用者資料夾裡的 `iCloudDrive`／`iCloud Drive`；加進常用位置一次（`ICloudPinned`），取消釘選不再加回。
+- **雲端圖示與同步狀態**：簡約樣式的 OneDrive 是實心雲、iCloud 是空心雲（`tree::cloud_stroke`，形狀在 `smooth.rs`，不用圖示字型）；Windows 樣式照資料夾問系統。同步狀態由列資料夾拿到的屬性判斷（`entry::cloud_state`：PINNED、RECALL_ON_*、OFFLINE、資料夾的 UNPINNED），不另外讀檔；只有在雲端同步資料夾裡（`tree::cloud_roots`：OneDrive 的幾個環境變數與已知資料夾、iCloud 雲碟）的項目才畫。看不出「同步中」。
+- **分組方式**（`src/grouping.rs`、`src/win/pane/groups.rs`，只在詳細資料檢視）：虛擬清單沒有內建群組可用（`LVS_OWNERDATA`），所以把標題當成列插進 `Tab::rows`（值帶 `grouping::HEADER` 位元），`Tab::row` 對標題列回傳 None，其他用到列的程式不必知道分組。標題列自己畫、清單收不到它的滑鼠按下；選取掃到它時在 `flush_selection` 取消；方向鍵停在上面時往同方向走到項目（`skip_group_header`）。組內照清單目前的排序。分組方式記在 `folder-views.json`（和檢視、排序同一筆），收合狀態只在分頁裡、換資料夾就全部展開。建立日期來自列資料夾拿到的 `ftCreationTime`。依大小分組且「資料夾大小」打開時，資料夾用算出來的大小（`Tab::dir_sizes`）：畫面外和收合組裡的資料夾也排進背景計算（看得到的先），結果陸續到時最快每 0.6 秒重排一次，改名中、拖曳中、開著選單時延後。
   - 圖示類檢視用 Windows 的大尺寸系統圖示（256／48／32 像素）並依 DPI 縮放；舊式只有小尺寸的圖示會置中顯示，不放大到模糊。圖片、影片等另外顯示縮圖（見「清單縮圖」）。
   - **相片資料夾**：圖片與影片佔一半以上的資料夾（含子資料夾一起算），沒記住檢視時用大圖示，和檔案總管的「圖片」資料夾類型相同（`feather_core::thumbs::media_folder`）。預設檢視本來就有縮圖時照預設。換資料夾時判斷一次，自動重新整理不會讓檢視跳來跳去。在相片資料夾換成詳細資料會記住（和這個資料夾的預設不同）。
   - 並排：圖示右邊是名稱、類型與大小。內容：每個項目佔一整列，顯示類型、修改日期與大小。
@@ -384,7 +392,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 ## 狀態與到期日
 
-檔案、資料夾可以標進行中、等待中、未開始、完成，另外可以有到期日（只有日期）。右鍵「狀態」子選單（選的都一樣時那一項打點）；「到期日…」取消勾選是沒有到期日，沒標過狀態的一起標成進行中，選的到期日各不相同時預設不勾、直接按確定不改。不進 Ctrl+Z。資源回收筒、「網路」、手機裡的項目不能標。
+檔案、資料夾可以標進行中、等待中、未開始、完成，另外可以有到期日（只有日期）。右鍵「狀態」子選單（選的都一樣時那一項打點）；「到期日…」在日曆上選（「不設日期」是沒有到期日），沒標過狀態的一起標成進行中，選的到期日各不相同時預設不選、直接按確定不改（那顆鈕寫「不更改」）。不進 Ctrl+Z。資源回收筒、「網路」、手機裡的項目不能標。
 
 - **存放**（`feather_core::status`、`win/app/notes.rs`）：設定檔旁邊的 `status.json`，鎖定、重讀、原子寫入、`.bak` 和備註同一套（`Stored`）。路徑 → 狀態＋到期日（`Mark`，4 位元組；`Entry::status` 放在原有的空隙裡，清單每一列的大小沒有變大），選填磁碟序號與檔案識別碼。「逾期」不存，用 `util::local_today()` 現算。
 - **路徑跟隨**（`feather_core::pathmap::PathMap<T>`）：備註和狀態共用改名、搬移、刪到回收筒、還原、永久刪除的規則；複製出來的不帶狀態。
@@ -392,6 +400,17 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 - **顯示**（`pane.rs`）：詳細資料的「狀態」「到期」欄只在清單裡有標過的項目時出現（`HiddenColumns` 可以關）；欄寬量最寬的字、不截斷，放不下時依序拿掉類型、屬性欄、備註、所在位置、到期、狀態（`column_widths`、`NAME_MIN_MARKED`，有單元測試）。只有有狀態的列用自訂繪製畫膠囊（`theme::status_colors`），文字照樣由 `LVN_GETDISPINFO` 給。並排、內容檢視多一行（`fit_tiles`），圖示檢視不畫。狀態列與預覽窗格的「狀態」列（可以關）。
 - **排序、篩選**：`COL_STATUS`、`COL_DUE`（沒有的永遠排最後，資料夾仍在前）；篩選籤 `status::Filter`（不限、未完成、逾期、四種狀態），清單裡有標過或正在篩時才出現，不算進 `has_chip_conditions`（只靠它不能搜尋）。
 - **匯出匯入**（`transfer.rs`）：`Statuses` 區段不含磁碟序號和識別碼；同一個路徑用匯入的，其他保留；匯入後重新記識別碼。
+
+## 專案頁
+
+側欄「最近使用的檔案」下面的「專案」列出 `status.json` 裡的每一個項目（`win/app/projects.rs`）。借用搜尋結果的清單（`Tab::projects`，和 `recent` 合稱 `Tab::page_list()`），所以有「所在位置」欄、可以排序和篩選，離開時回到原本的資料夾。
+
+- **側欄**（`tree.rs` 的 `sync_projects_node`）：只在「沒有 ↔ 有」狀態時插入或刪掉這一列，不重建整棵樹，展開的資料夾和捲動位置不動。
+- **先顯示、再讀**：列先用紀錄裡的路徑、狀態、到期日組出來（`status::project_entry`，是不是資料夾先看有沒有副檔名），修改日期、大小、存不存在由背景執行緒讀（`projects::read`）：本機磁碟一次回報，網路位置一個主機一條執行緒、逐個回報，所以斷線的網路磁碟不會拖住其他列。分頁關掉、重新整理時用 `cancel` 和世代編號丟掉舊結果。
+- **排序**：`status::project_rank`（逾期 → 依日期 → 沒有到期日 → 完成），放在搜尋結果的相關性分數裡，排序選單叫「到期順序」。`sorting::sort_mixed` 不把資料夾排在前面。
+- **找不到的項目**（`Tab::gone`）：列變淡；打開時說明原因，右鍵只有「從專案移除」。不自動刪紀錄。
+- 狀態改變（這個視窗，或切回視窗時重讀到別的視窗改的）由 `projects_changed` 加減列，已經讀到的日期、大小留著，選取和捲動位置不動。
+- 拉出新視窗時 `detach::Transfer` 帶 `projects` 旗標，新視窗自己重新列一次。
 
 ## 側欄的圖示與名稱
 
@@ -941,11 +960,14 @@ src/
     recyclebin.rs   資源回收筒清單的記號（原始資料夾與紀錄編號）
     thumbs.rs       清單縮圖：哪些檔案取縮圖、相片資料夾的判斷、工作程序的傳輸格式、像素整理（預乘）、快取、置中
     fileicons.rs    哪些檔案的圖示是各自的（捷徑、程式、圖示檔）、哪些要加捷徑箭頭、圖示快取的鍵；圖示標記的快取
+    gif.rs          GIF 動畫解碼：一次一格、合成目前畫面
+    grouping.rs     詳細資料檢視的分組：分段、標題、清單列（純邏輯）
     keymap.rs       快速鍵表（按鍵、修飾鍵、範圍、命令）、查表、說明的快速鍵一覽、命令代號與按法的解析、自訂快速鍵（Keymap::with_overrides）
     themes.rs       預先調好的主題（每一組有淺色與深色的底色、卡片、側欄、文字、重點色）、WCAG 對比
     winver.rs       依 Windows 組建編號決定用哪些系統功能（深色標題列的屬性編號、要不要自己觸發標題列重畫）
     session.rs      還原上次的分頁：session.json（與獨立視窗的 session-window-*.json）的格式與整理
     colorpick.rs    選色視窗：HSV 與 RGB 的換算、色碼的解析、最近用過的顏色
+    calendar.rs     日曆的計算：一個月的格子、換天換月、下週一、範圍兩端、各語言的標題
     brand.rs        側欄的自訂圖示：檔案格式（sidebar-logo.bin）、透明度的整理、在側欄上的大小
     media.rs        屬性欄（拍攝日期、尺寸、長度）：哪些檔案要讀、顯示格式、工作程序的傳輸格式
     batchrename.rs  批次重新命名：尋找取代、編號、檢查新名稱、互換名稱時經過暫時名稱的順序
@@ -965,6 +987,7 @@ src/
       welcome.rs    第一次啟動的歡迎畫面、更新後的更新內容視窗
       crumbcmd.rs   麵包屑的子資料夾選單、右鍵選單、複製路徑
       tab.rs        分頁的狀態（Tab）：顯示中的項目、篩選條件、排序與相關性分數、導覽歷史、背景工作的世代
+      projects.rs   側欄的「專案」頁：列出標了狀態的項目、背景讀日期與大小
       recycle.rs    側欄的資源回收筒：列出、右鍵選單、還原
       suggest.rs    路徑列的建議清單：快速前往（Ctrl+P）與路徑補完、記下去過的資料夾
       nav.rs        導覽：背景讀取資料夾、讀好後換上清單、上一頁／下一頁／上一層、重新整理
@@ -994,6 +1017,7 @@ src/
     tabs.rs         自繪分頁列（Chrome 樣式：選取的分頁和清單卡片連成一片）、拖曳調整順序
     anim.rs         動畫時鐘、逐格重畫、視窗淡入淡出、交叉淡化覆蓋層
     dialog.rs       App 風格的對話方塊（取代 MessageBox），可以帶日期、文字欄位與勾選方塊；按鈕放不下時加寬或換列
+    datepick.rs     自己畫的日曆（單一日期或起訖範圍），取代 Windows 的日期挑選器
     help.rs         說明頁：獨立的視窗（不是強制回應），左邊分類、右邊可捲動的內容；快速鍵一覽從快速鍵表產生
     modal.rs        自繪對話方塊（設定、批次重新命名、選色）與說明頁共用：螢幕工作區、版面縮放比例、建立置中的視窗、強制回應的訊息迴圈
     shellmenu.rs    右鍵選單：Stillfeather 的命令（附圖示）與 Windows 項目（已安裝程式）合併，讀出每一項交給 popup.rs

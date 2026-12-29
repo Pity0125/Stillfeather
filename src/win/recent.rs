@@ -27,16 +27,21 @@ const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010B_0000_0000_C000_000000
 type QueryInterface = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
 type Release = unsafe extern "system" fn(*mut c_void) -> u32;
 
-/// IShellLinkW 用到的前幾格（GetPath 是第 4 格）
+/// IShellLinkW 的函式表（GetPath 是第 4 格，SetWorkingDirectory 第 10、SetPath 第 21）
 #[repr(C)]
 struct ShellLinkVtbl {
     query_interface: QueryInterface,
     add_ref: usize,
     release: Release,
     get_path: unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut c_void, u32) -> HRESULT,
+    get_id_list_to_description: [usize; 4],
+    get_working_directory: usize,
+    set_working_directory: unsafe extern "system" fn(*mut c_void, *const u16) -> HRESULT,
+    get_arguments_to_resolve: [usize; 10],
+    set_path: unsafe extern "system" fn(*mut c_void, *const u16) -> HRESULT,
 }
 
-/// IPersistFile 用到的前幾格（Load 是第 6 格）
+/// IPersistFile 用到的前幾格（Load 是第 6 格、Save 第 7）
 #[repr(C)]
 struct PersistFileVtbl {
     query_interface: QueryInterface,
@@ -45,6 +50,7 @@ struct PersistFileVtbl {
     get_class_id: usize,
     is_dirty: usize,
     load: unsafe extern "system" fn(*mut c_void, *const u16, u32) -> HRESULT,
+    save: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> HRESULT,
 }
 
 unsafe fn vtbl<T>(obj: *mut c_void) -> &'static T {
@@ -87,6 +93,38 @@ pub fn shortcut_target(lnk: &str) -> Option<(String, bool)> {
         // 網路上的目標不在這裡檢查（離線時要等 SMB 逾時、視窗凍住）：照捷徑裡記的屬性，讀取交給背景
         let folder = if fs::on_local_drive(&target) { fs::is_dir(&target) } else { attributes & FILE_ATTRIBUTE_DIRECTORY != 0 };
         Some((target, folder))
+    }
+}
+
+/// 建立指向 `target` 的捷徑，工作資料夾是它所在的資料夾；失敗時回傳 HRESULT。要在有初始化 COM 的執行緒上呼叫
+pub fn create_shortcut(lnk: &str, target: &str) -> Result<(), u32> {
+    unsafe {
+        let mut link: *mut c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link);
+        if hr < 0 || link.is_null() {
+            return Err(hr as u32);
+        }
+        let v = vtbl::<ShellLinkVtbl>(link);
+        let dir = paths::parent(target).unwrap_or_default();
+        let mut hr = (v.set_path)(link, wide(target).as_ptr());
+        if hr >= 0 {
+            hr = (v.set_working_directory)(link, wide(&dir).as_ptr());
+        }
+        if hr >= 0 {
+            let mut file: *mut c_void = std::ptr::null_mut();
+            hr = (v.query_interface)(link, &IID_IPERSIST_FILE, &mut file);
+            if hr >= 0 && !file.is_null() {
+                let f = vtbl::<PersistFileVtbl>(file);
+                hr = (f.save)(file, wide(lnk).as_ptr(), 1);
+                (f.release)(file);
+            }
+        }
+        (v.release)(link);
+        if hr >= 0 {
+            Ok(())
+        } else {
+            Err(hr as u32)
+        }
     }
 }
 

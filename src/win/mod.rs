@@ -14,6 +14,7 @@ pub mod crashlog;
 pub mod controls;
 pub mod crumbmenu;
 pub mod crumbs;
+pub mod datepick;
 pub mod device;
 pub mod dialog;
 pub mod dragdrop;
@@ -222,7 +223,7 @@ pub fn entry() -> i32 {
     }
     let icc = INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-        dwICC: ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES | ICC_DATE_CLASSES,
+        dwICC: ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES,
     };
     unsafe {
         (comctl().init_common_controls_ex)(&icc);

@@ -82,7 +82,7 @@ impl App {
         }
     }
 
-    /// 「到期日…」：幾個項目的到期日不一樣時先不勾，沒勾就按確定等於不改
+    /// 「到期日…」：幾個項目的到期日不一樣時先不選日期，沒選就按確定等於不改
     fn edit_due_date(&mut self, entries: &[Entry], items: &[String]) {
         let dues: Vec<Option<Ymd>> = items.iter().map(|p| self.note_store.statuses.get(p).and_then(Mark::due)).collect();
         let same = dues.windows(2).all(|w| w[0] == w[1]);
@@ -91,14 +91,16 @@ impl App {
             _ => trf!("{} 個項目", "{} items", "{}個の項目", entries.len()),
         };
         let note = if same {
-            tr!("只記在 Stillfeather，不改檔名和內容。取消勾選表示沒有到期日。", "Kept only in Stillfeather; the file isn't changed. Clear the box for no due date.", "Stillfeather内にだけ記録し、ファイルの名前や内容は変更しません。チェックを外すと期限日なしになります。")
+            tr!("只記在 Stillfeather，不改檔名和內容。", "Kept only in Stillfeather; the file isn't changed.", "Stillfeather内にだけ記録し、ファイルの名前や内容は変更しません。")
         } else {
-            tr!("選取的項目到期日不一樣：按確定會全部換成同一天；沒有勾就按確定等於不改。", "The selected items have different due dates. OK sets them all to the same day; OK with the box cleared changes nothing.", "選択した項目の期限日が異なります。OKを押すとすべて同じ日になります。チェックを外したままOKを押すと変更されません。")
+            tr!("選取的項目到期日不一樣：選一天會全部換成那天；不選就按確定，什麼都不改。", "The selected items have different due dates. Pick a day to set them all; press OK without picking to change nothing.", "選択した項目の期限日が異なります。日付を選ぶとすべて同じ日になります。選ばずにOKを押すと変更されません。")
         };
+        // 日期不一樣時，沒選日期按確定是「不改」
+        let clear = if same { tr!("不設日期", "No due date", "期限なし") } else { tr!("不更改", "Don't change", "変更しない") };
         let body = format!("{what}\n{note}");
         let (button, fields) = dialog::Spec::new(dialog::Icon::Info, tr!("到期日", "Due date", "期限日"))
             .body(&body)
-            .fields(vec![dialog::Field::Date { label: tr!("到期日", "Due date", "期限日").into(), value: dues.first().copied().flatten().filter(|_| same), optional: true }])
+            .fields(vec![dialog::Field::Date { label: tr!("到期日", "Due date", "期限日").into(), value: dues.first().copied().flatten().filter(|_| same), clear: clear.into() }])
             .buttons(vec![dialog::Button::primary(1, tr!("確定", "OK", "OK")), dialog::Button::normal(2, tr!("取消", "Cancel", "キャンセル"))], 2)
             .show_form(self.hwnd);
         let Some(dialog::FieldValue::Date(due)) = fields.into_iter().next() else { return };

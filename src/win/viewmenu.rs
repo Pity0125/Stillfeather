@@ -11,6 +11,7 @@ use super::popup::Entry;
 use super::sys::*;
 use super::theme::glyph;
 use feather_core::folderviews;
+use feather_core::grouping::GroupBy;
 use feather_core::settings::{Settings, TEXT_SIZES};
 use feather_core::sorting;
 use feather_core::view::{self, ViewMode};
@@ -88,12 +89,52 @@ impl App {
         self.active_tab().map(|t| (t.sort_col, t.desc)).unwrap_or((0, false))
     }
 
+    /// 「分組方式」子選單：和檔案總管一樣的五種，只在詳細資料檢視分組
+    fn group_items(&self) -> Vec<Item<'static>> {
+        if self.view[self.active_side().index()] != ViewMode::Details {
+            let text = tr!("只能在詳細資料檢視分組", "Grouping works in Details view", "グループ化は詳細表示で使えます");
+            return vec![Item::Command { id: id::GROUP_FIRST, text, glyph: None, mark: Mark::None, on: false, enabled: false }];
+        }
+        let (by, desc) = self.current_grouping();
+        let mut items: Vec<Item> = [
+            (GroupBy::Name, tr!("名稱", "Name", "名前")),
+            (GroupBy::Modified, tr!("修改日期", "Date modified", "更新日時")),
+            (GroupBy::Type, tr!("類型", "Type", "種類")),
+            (GroupBy::Size, tr!("大小", "Size", "サイズ")),
+            (GroupBy::Created, tr!("建立日期", "Date created", "作成日時")),
+            (GroupBy::None, tr!("（無）", "(None)", "(なし)")),
+        ]
+        .into_iter()
+        .map(|(g, label)| Item::radio(id::GROUP_FIRST + group_slot(g), label, g == by))
+        .collect();
+        items.push(Item::Separator);
+        let grouped = by != GroupBy::None;
+        for (cmd, label, on) in [(id::GROUP_ASC, tr!("遞增", "Ascending", "昇順"), !desc), (id::GROUP_DESC, tr!("遞減", "Descending", "降順"), desc)] {
+            items.push(Item::Command { id: cmd, text: label, glyph: None, mark: Mark::Radio, on: on && grouped, enabled: grouped });
+        }
+        items
+    }
+
+    pub(super) fn group_command(&mut self, cmd: u16) {
+        let (by, desc) = self.current_grouping();
+        let (by, desc) = match cmd {
+            id::GROUP_ASC => (by, false),
+            id::GROUP_DESC => (by, true),
+            _ => match GroupBy::ALL.into_iter().find(|g| id::GROUP_FIRST + group_slot(*g) == cmd) {
+                Some(g) => (g, if g == by { desc } else { g.default_desc() }),
+                None => return,
+            },
+        };
+        self.set_grouping(by, desc);
+    }
+
     /// 精簡右鍵選單空白處的「檢視」「排序方式」子選單（`view`、`sort`：使用者要不要顯示）
     pub(super) fn compact_submenus(&self, view: bool, sort: bool) -> Box<dyn Fn() -> Vec<Entry>> {
         let current = self.view[self.active_side().index()];
         let (col, desc) = self.current_sort();
         let (hidden, extensions) = (self.show_hidden, self.settings.show_extensions);
         let labels: Vec<String> = view::ALL.iter().map(|m| self.keymap.with_hint(m.label(), feather_core::keymap::Cmd::View(m.digit()), "\t")).collect();
+        let grouping = self.group_items();
         Box::new(move || {
             let mut out = Vec::new();
             if view {
@@ -119,6 +160,7 @@ impl App {
                     Item::radio(id::SORT_DESC, tr!("遞減", "Descending", "降順"), desc),
                 ];
                 out.push(menu::submenu(tr!("排序方式", "Sort by", "並べ替え項目"), glyph::SORT, &items));
+                out.push(menu::submenu(tr!("分組方式", "Group by", "グループで表示"), glyph::VIEW_DETAILS, &grouping));
             }
             out
         })
@@ -158,13 +200,22 @@ impl App {
         if searching && !recycle {
             // 最近使用的檔案：分數是使用的先後
             let recent = self.active_tab().is_some_and(|t| t.recent);
-            let label = if recent { tr!("使用時間（最近的在前）", "Last used (newest first)", "最後に使用した日時（新しい順）") } else { tr!("相關性", "Relevance", "関連度") };
+            let projects = self.active_tab().is_some_and(|t| t.projects);
+            let label = if recent {
+                tr!("使用時間（最近的在前）", "Last used (newest first)", "最後に使用した日時（新しい順）")
+            } else if projects {
+                tr!("到期順序", "Due order", "期限順")
+            } else {
+                tr!("相關性", "Relevance", "関連度")
+            };
             items.push(Item::radio(id::SORT_RELEVANCE, label, relevance));
         }
         items.push(Item::radio(id::SORT_NAME, tr!("名稱", "Name", "名前"), col == sorting::COL_NAME));
         let date = if recycle { tr!("刪除日期（新的在前）", "Date deleted (newest first)", "削除日時（新しい順）") } else { tr!("修改日期（新的在前）", "Date modified (newest first)", "更新日時（新しい順）") };
         items.push(Item::radio(id::SORT_DATE, date, col == sorting::COL_MODIFIED));
         items.extend(taken);
+        // 「專案」頁資料夾和檔案混著排，「資料夾一律排在最前面」在這裡沒有作用
+        let projects = self.active_tab().is_some_and(|t| t.projects);
         items.extend([
             Item::radio(id::SORT_SIZE, tr!("大小（大的在前）", "Size (largest first)", "サイズ（大きい順）"), col == sorting::COL_SIZE),
             Item::radio(id::SORT_TYPE, tr!("類型", "Type", "種類"), col == sorting::COL_TYPE),
@@ -174,11 +225,15 @@ impl App {
             Item::Command { id: id::SORT_ASC, text: tr!("遞增", "Ascending", "昇順"), glyph: None, mark: Mark::Radio, on: !desc && !relevance, enabled: !relevance },
             Item::Command { id: id::SORT_DESC, text: tr!("遞減", "Descending", "降順"), glyph: None, mark: Mark::Radio, on: desc && !relevance, enabled: !relevance },
             Item::Separator,
-            Item::check(id::SORT_FOLDERS_ON_TOP, tr!("資料夾一律排在最前面", "Keep folders on top", "フォルダーを常に先頭に表示"), self.settings.folders_on_top),
+            Item::Command { id: id::SORT_FOLDERS_ON_TOP, text: tr!("資料夾一律排在最前面", "Keep folders on top", "フォルダーを常に先頭に表示"), glyph: None, mark: Mark::Check, on: self.settings.folders_on_top && !projects, enabled: !projects },
+            Item::Separator,
         ]);
+        items.push(Item::Submenu { text: tr!("分組方式", "Group by", "グループで表示"), glyph: None, items: self.group_items() });
         if let Some(cmd) = menu::drop_down(self.hwnd, self.sort_btn, &items) {
             if cmd == id::SORT_FOLDERS_ON_TOP {
                 self.toggle_folders_on_top();
+            } else if (id::GROUP_FIRST..=id::GROUP_DESC).contains(&cmd) {
+                self.group_command(cmd);
             } else {
                 self.sort_command(cmd);
             }
@@ -295,9 +350,8 @@ impl App {
             glyph: Some(glyph::FONT_SIZE),
             items: sizes.iter().enumerate().map(|(i, label)| Item::radio(id::TEXT_SIZE_FIRST + i as u16, label, self.settings.text_size == TEXT_SIZES[i])).collect(),
         });
-        if current == ViewMode::Details && (self.user_name_width() > 0 || self.user_note_width() > 0) {
-            let text = if self.user_note_width() > 0 { tr!("欄寬回到自動", "Reset column widths", "列の幅をリセット") } else { tr!("名稱欄回到自動寬度", "Reset name column width", "名前列の幅をリセット") };
-            items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text, glyph: None, mark: Mark::None, on: false, enabled: true });
+        if current == ViewMode::Details && (self.user_name_width() > 0 || self.user_note_width() > 0 || !self.user_column_widths().is_empty()) {
+            items.push(Item::Command { id: id::NAME_WIDTH_AUTO, text: tr!("欄寬回到自動", "Reset column widths", "列の幅をリセット"), glyph: None, mark: Mark::None, on: false, enabled: true });
         }
         items.push(Item::Command { id: id::VIEW_APPLY_ALL, text: tr!("套用到所有資料夾", "Apply to all folders", "すべてのフォルダーに適用"), glyph: None, mark: Mark::None, on: false, enabled: true });
         let Some(cmd) = menu::drop_down(self.hwnd, self.view_btn, &items) else { return };
@@ -310,10 +364,7 @@ impl App {
             id::SHOW_MEDIA_ICONS => self.toggle_media_icons(),
             c if (id::TEXT_SIZE_FIRST..id::TEXT_SIZE_FIRST + TEXT_SIZES.len() as u16).contains(&c) => self.set_text_size(TEXT_SIZES[(c - id::TEXT_SIZE_FIRST) as usize]),
             id::VIEW_APPLY_ALL => self.apply_view_to_all(),
-            id::NAME_WIDTH_AUTO => {
-                self.set_name_width(0);
-                self.set_note_width(0);
-            }
+            id::NAME_WIDTH_AUTO => self.reset_column_widths(),
             c if (id::VIEW_FIRST..id::VIEW_FIRST + 8).contains(&c) => {
                 if let Some(mode) = ViewMode::from_digit((c - id::VIEW_FIRST + 1) as u8) {
                     self.set_view_mode(mode);
@@ -349,8 +400,11 @@ impl App {
         self.view[side.index()] = mode;
         self.sync_status_views();
         self.apply_view_side(side);
+        // 分組只在詳細資料檢視
+        self.regroup(side);
         if other_same {
             self.sync_view(other);
+            self.regroup(other);
         }
         let place = if searching { tr!("搜尋結果", "search results", "検索結果") } else { tr!("這個資料夾", "this folder", "このフォルダー") };
         if !changed {
@@ -428,4 +482,9 @@ impl App {
         let on = self.settings.media_folder_icons;
         self.set_footer(if on { tr!("相片資料夾會用大圖示顯示縮圖", "Photo folders show thumbnails in large icons", "写真フォルダーでは大きなアイコンでサムネイルを表示").into() } else { tr!("相片資料夾改用預設的檢視", "Photo folders use the default view", "写真フォルダーでは既定の表示を使用").into() });
     }
+}
+
+/// 分組方式在命令編號裡的位置
+fn group_slot(g: GroupBy) -> u16 {
+    GroupBy::ALL.iter().position(|x| *x == g).unwrap_or(0) as u16
 }

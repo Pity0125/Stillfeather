@@ -429,6 +429,16 @@ pub fn full_path_in(input: &str, base: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// 讀取字串登錄值（REG_EXPAND_SZ 會展開環境變數）。
+pub fn reg_string(root: HKEY, sub: &str, value: &str) -> Option<String> {
+    let s = wide(sub);
+    let v = wide(value);
+    let mut buf = vec![0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    let rc = unsafe { RegGetValueW(root, s.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size) };
+    (rc == 0).then(|| from_wide(&buf)).filter(|v| !v.is_empty())
+}
+
 /// 讀取 DWORD 登錄值。
 pub fn reg_dword(sub: &str, value: &str) -> Option<u32> {
     let s = wide(sub);

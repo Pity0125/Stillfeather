@@ -379,7 +379,7 @@ impl App {
             self.select_tab(side, index);
         }
         // 這個分頁顯示的資料夾（「本機」「最近使用的檔案」「資源回收筒」沒有）
-        let folder = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).filter(|t| !t.recent && t.recycle.is_none()).map(|t| t.display_path()).filter(|p| has_folder_path(p));
+        let folder = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).filter(|t| !t.page_list() && t.recycle.is_none()).map(|t| t.display_path()).filter(|p| has_folder_path(p));
         let mut items: Vec<(u16, &str, bool)> = vec![(id::TAB_NEW, tr!("新增分頁\tCtrl+T", "New tab\tCtrl+T", "新しいタブ\tCtrl+T"), true)];
         if valid {
             items.push((id::TAB_DUPLICATE, tr!("複製分頁", "Duplicate tab", "タブを複製"), true));
@@ -509,7 +509,7 @@ impl App {
     pub(in crate::win) fn open_tab_folders(&self) -> Vec<String> {
         let sides: &[Side] = if self.ws.dual { &[Side::Left, Side::Right] } else { &[Side::Left] };
         let open = sides.iter().flat_map(|side| &self.ws.group(*side).tabs).filter_map(|id| self.tabs.get(id));
-        clean_startup_folders(open.filter(|t| !t.recent && t.recycle.is_none()).map(Tab::display_path))
+        clean_startup_folders(open.filter(|t| !t.page_list() && t.recycle.is_none()).map(Tab::display_path))
     }
 
     /// 啟動時照「起始畫面」的設定開分頁：上次的分頁，或指定的資料夾。

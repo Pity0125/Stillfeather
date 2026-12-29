@@ -161,7 +161,7 @@ fn selected_rows(list: HWND) -> Vec<usize> {
     out
 }
 
-fn item_rect(list: HWND, index: usize, part: i32) -> Option<RECT> {
+pub(super) fn item_rect(list: HWND, index: usize, part: i32) -> Option<RECT> {
     let mut r = RECT { left: part, ..Default::default() };
     (send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0).then_some(r)
 }
@@ -330,6 +330,15 @@ impl App {
         let origin = item_rect(list, 0, LVIR_BOUNDS).filter(|r| r.height() > 0)?;
         let left = item_rect(list, 0, LVIR_ICON).map_or(origin.left, |icon| icon.left - self.s(ICON_PAD));
         Some(Rows { origin, row_h: origin.height(), count: count as usize, left, right: origin.right })
+    }
+
+    /// 詳細資料檢視中，這個高度是第幾列，以及列的左緣（分組標題列整列都能按，不看左右）
+    pub(super) fn row_at(&self, side: Side, y: i32) -> Option<(usize, i32)> {
+        if !self.details(side) || y < rows_area(self.lists[side.index()]).top {
+            return None;
+        }
+        let rows = self.rows(side)?;
+        rows.row_at_y(y).map(|row| (row, rows.origin.left))
     }
 
     /// 詳細資料檢視中，這個位置（清單用戶區座標）不在任何項目上：旁邊的空白或最後一列下面。

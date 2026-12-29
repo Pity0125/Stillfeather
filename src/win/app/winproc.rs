@@ -287,6 +287,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::AutoDir { tab, generation, path, result, gone_to } => a.on_auto_dir(tab, generation, path, result, gone_to),
                 WorkerMsg::SearchBatch { tab, generation, entries, scanned, skipped } => a.on_search_batch(tab, generation, entries, scanned, skipped),
                 WorkerMsg::Recent { tab, generation, entries } => a.on_recent(tab, generation, entries),
+                WorkerMsg::Projects { tab, generation, found } => a.on_projects(tab, generation, found),
                 WorkerMsg::Recycle { tab, generation, entries, items, truncated } => a.on_recycle(tab, generation, entries, items, truncated),
                 WorkerMsg::RecycleAuto { tab, generation, entries, items, truncated } => a.on_auto_bin(tab, generation, entries, items, truncated),
                 WorkerMsg::FolderSize(done) => a.on_folder_size(done),

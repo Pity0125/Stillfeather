@@ -104,6 +104,8 @@ impl App {
         let results = fileops::rename_all(&pairs);
         let done: Vec<(String, String)> = pairs.iter().zip(&results).filter(|(_, r)| r.is_ok()).map(|(p, _)| p.clone()).collect();
         self.sizes_renamed(&done);
+        // 先換搜尋結果（和「專案」頁）的列，狀態跟著搬時才認得同一列、選取留著
+        self.rename_search_rows(&done);
         self.notes_moved(&done);
         self.follow_renames(&done);
         let errors: Vec<(&String, &String)> = pairs.iter().zip(&results).filter_map(|((from, _), r)| r.as_ref().err().map(|e| (from, e))).collect();
@@ -112,7 +114,6 @@ impl App {
         }
         let targets: Vec<String> = done.iter().map(|(_, to)| to.clone()).collect();
         self.refresh_after_undo(&targets);
-        self.rename_search_rows(&done);
         if let Some((from, e)) = errors.first() {
             self.show_error(&trf!(
                 "已重新命名 {} 個項目，{} 個無法重新命名。\n\n「{}」：{}",
@@ -186,6 +187,47 @@ impl App {
         let selected = self.selected_entries(side);
         let folders = !selected.is_empty() && selected.iter().all(|e| e.is_dir && !paths::is_device_path(&e.dir) && !paths::is_root(&e.full_path()));
         folders.then(|| selected.iter().map(|e| e.full_path()).collect())
+    }
+
+    /// 右鍵「加到開始功能表」：在目前使用者的「開始功能表 › 程式集」放捷徑（選的是捷徑就複製那一份）。
+    /// 固定到「開始」Windows 只讓檔案總管做，放進清單後由使用者自己按右鍵固定
+    pub(in crate::win) fn add_to_start_menu(&mut self) {
+        let side = self.active_side();
+        let Some(e) = self.selected_entries(side).into_iter().next() else { return };
+        let source = e.full_path();
+        let shortcut = paths::extension_lower(&e.name) == "lnk";
+        let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(stem, _)| stem);
+        let Some(programs) = fs::known_folder(&fs::FOLDERID_PROGRAMS) else {
+            self.show_error(tr!("找不到開始功能表的資料夾。", "Couldn't find the Start menu folder.", "スタートメニューのフォルダーが見つかりません。"));
+            return;
+        };
+        // 同名的捷徑指向同一個目標：已經在了；指向別的東西：另外編號，不蓋掉
+        let target_of = |lnk: &str| super::super::recent::shortcut_target(lnk).map(|(target, _)| target);
+        let target = if shortcut { target_of(&source) } else { Some(source.clone()) };
+        let mut lnk = String::new();
+        for n in 1..100 {
+            let name = if n == 1 { format!("{stem}.lnk") } else { format!("{stem} ({n}).lnk") };
+            lnk = paths::join(&programs, &name);
+            if fs::attributes(&lnk).is_none() {
+                break;
+            }
+            if target.as_deref().is_some_and(|t| target_of(&lnk).is_some_and(|there| paths::same_path(&there, t))) {
+                self.set_footer(tr!("開始功能表裡已經有這個捷徑了", "Already in the Start menu", "スタートメニューに追加済みです").into());
+                return;
+            }
+            lnk.clear();
+        }
+        let result = if lnk.is_empty() {
+            Err(tr!("開始功能表裡同名的捷徑太多了。", "There are too many shortcuts with this name in the Start menu.", "スタートメニューに同じ名前のショートカットが多すぎます。").to_string())
+        } else if shortcut {
+            std::fs::copy(&source, &lnk).map(|_| ()).map_err(|e| trf!("無法加到開始功能表：{e}", "Couldn't add to the Start menu: {e}", "スタートメニューに追加できませんでした：{e}"))
+        } else {
+            super::super::recent::create_shortcut(&lnk, &source).map_err(|hr| trf!("無法加到開始功能表（0x{:08X}）。", "Couldn't add to the Start menu (0x{:08X}).", "スタートメニューに追加できませんでした（0x{:08X}）。", hr))
+        };
+        match result {
+            Ok(()) => self.set_footer(tr!("已加到開始功能表，可在清單按右鍵固定", "Added to Start; right-click it there to pin", "スタートに追加しました（右クリックでピン留め）").into()),
+            Err(e) => self.show_error(&e),
+        }
     }
 
     /// 右鍵「用裡面的檔名命名」。一個資料夾：背景讀完直接進入改名、先填好；多個：先看對照表再改
@@ -275,7 +317,7 @@ impl App {
     }
 
     pub(super) fn new_folder(&mut self) {
-        if self.refuse_in_recycle() || self.refuse_while_busy() {
+        if self.refuse_in_recycle() || self.refuse_in_projects() || self.refuse_while_busy() {
             return;
         }
         let id = self.active_tab_id();
@@ -413,6 +455,7 @@ impl App {
     /// 把剛建立的項目加進分頁的清單（已經有了就不重複）。類型篩選會把它藏起來時換回「全部」。
     /// 回傳它在清單裡的列；分頁正在讀取、項目不在這個資料夾、讀不到項目時回傳 None。
     fn add_new_item(&mut self, id: TabId, path: &str) -> Option<usize> {
+        self.reveal_path(id, path);
         let folders_on_top = self.settings.folders_on_top;
         let tab = self.tabs.get_mut(&id)?;
         if tab.loading || tab.search_mode || !paths::parent(path).is_some_and(|p| paths::same_path(&p, &tab.path)) {
@@ -555,7 +598,7 @@ impl App {
     }
 
     pub(super) fn paste(&mut self) {
-        if self.refuse_in_recycle() || self.refuse_while_busy() {
+        if self.refuse_in_recycle() || self.refuse_in_projects() || self.refuse_while_busy() {
             return;
         }
         let Some(dest) = self.active_tab().filter(|t| !t.working() && !t.path.is_empty()).map(|t| t.path.clone()) else { return };
@@ -693,6 +736,10 @@ impl App {
         let other = side.other();
         let Some(dest_tab) = self.ws.current(other).and_then(|id| self.tabs.get(&id)) else { return };
         if dest_tab.loading || dest_tab.path.is_empty() {
+            return;
+        }
+        if dest_tab.projects {
+            self.set_footer(tr!("另一欄是專案頁，不能複製到那裡", "The other pane shows Projects, so nothing can be copied there", "もう一方のペインはプロジェクトのページのため、そこへコピーできません").into());
             return;
         }
         if dest_tab.recycle.is_some() {
@@ -1237,6 +1284,12 @@ impl App {
         if tab.loading {
             return;
         }
+        let projects = tab.projects;
+        // 「專案」頁上找不到的項目：說明原因
+        if projects && self.selected_count(side) == 1 && self.selection_gone(side) {
+            self.explain_gone();
+            return;
+        }
         // 資源回收筒裡的項目不直接開啟，也不會一按就還原：打開預覽（裡面有「還原」按鈕）
         if tab.recycle.is_some() {
             self.open_quicklook(side, false);
@@ -1249,7 +1302,9 @@ impl App {
             return;
         }
         // 資料夾和資料夾的捷徑都在原分頁打開
-        let folder = if entry.is_dir { Some(entry.full_path()) } else { crate::win::recent::folder_target(&entry.full_path()) };
+        // 「專案」頁剛打開時資料夾或檔案是照副檔名猜的（還沒讀到）：本機的直接問一次
+        let is_dir = if projects && fs::on_local_drive(&entry.full_path()) { fs::is_dir(&entry.full_path()) } else { entry.is_dir };
+        let folder = if is_dir { Some(entry.full_path()) } else { crate::win::recent::folder_target(&entry.full_path()) };
         if let Some(folder) = folder {
             let id = self.ws.current(side).unwrap_or(0);
             self.navigate(id, &folder, NavKind::Normal, vec![]);

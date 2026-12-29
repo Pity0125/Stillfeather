@@ -34,6 +34,8 @@ pub const CLSID_SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_C000_000
 pub const IID_ISHELL_LINK_W: GUID = GUID::from_u128(0x000214F9_0000_0000_C000_000000000046);
 pub const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010B_0000_0000_C000_000000000046);
 pub const FOLDERID_PROGRAMS: GUID = GUID::from_u128(0xA77F5D77_2E2B_44C3_A6A2_ABA601054A51);
+pub const FOLDERID_PROGRAM_FILES: GUID = GUID::from_u128(0x905E63B6_C1BF_494E_B29C_65B732D3D21A);
+pub const FOLDERID_PROGRAM_FILES_X86: GUID = GUID::from_u128(0x7C5A40EF_A0FB_4BFC_874A_C0F2E0B9FA8E);
 pub const FOLDERID_DESKTOP: GUID = GUID::from_u128(0xB4BFCC3A_DB2C_424C_B029_7FE99A87C641);
 pub const FOLDERID_LOCAL_APP_DATA: GUID = GUID::from_u128(0xF1B32785_6FBA_4FCF_9D55_7B8E7F157091);
 
@@ -155,7 +157,7 @@ pub struct IFileOpenDialogVtbl {
 #[repr(C)]
 pub struct IShellLinkWVtbl {
     pub base: IUnknownVtbl,
-    pub GetPath: Slot,
+    pub GetPath: unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut c_void, u32) -> HRESULT,
     pub GetIDList: Slot,
     pub SetIDList: Slot,
     pub GetDescription: Slot,
@@ -180,7 +182,7 @@ pub struct IPersistFileVtbl {
     pub base: IUnknownVtbl,
     pub GetClassID: Slot,
     pub IsDirty: Slot,
-    pub Load: Slot,
+    pub Load: unsafe extern "system" fn(*mut c_void, *const u16, u32) -> HRESULT,
     pub Save: unsafe extern "system" fn(*mut c_void, *const u16, BOOL) -> HRESULT,
 }
 

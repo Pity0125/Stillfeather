@@ -5,10 +5,12 @@ use super::shellmenu::{self, Cmd, Part, Pick};
 use super::shellworker::Source;
 
 /// 選取項目的 Windows 右鍵選單中，Stillfeather 已經有同樣命令的項目（藏起來，避免重複）。
-pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "powershell"];
+/// 「固定到開始」那幾個（pintostartscreen 起）Windows 只讓檔案總管執行，別的程式呼叫會回 0x80070005：
+/// 藏起來，改給 Stillfeather 的「加到開始功能表」
+pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "powershell", "pintostartscreen", "unpinfromstartscreen", "startpin", "startunpin"];
 /// 「網路」上的電腦和裝置的 Windows 右鍵選單中不需要的項目：開啟由 Stillfeather 處理，檔案的動作用不上；
 /// 「內容」留 Windows 自己的。
-pub(super) const NETWORK_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "copyaspath", "powershell", "pintohome"];
+pub(super) const NETWORK_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "copyaspath", "powershell", "pintohome", "pintostartscreen", "unpinfromstartscreen", "startpin", "startunpin"];
 /// 資料夾空白處的 Windows 右鍵選單中，Stillfeather 已經有的項目。
 pub(super) const BACKGROUND_HIDDEN_VERBS: &[&str] = &["paste", "properties", "refresh", "powershell"];
 
@@ -27,6 +29,7 @@ pub(super) fn menu_key(cmd: u16) -> &'static str {
         id::NAME_FROM_FILES => "namefrom",
         id::DELETE => "delete",
         id::ADD_FAVORITE | id::REMOVE_FAVORITE => "pin",
+        id::ADD_TO_START => "startmenu",
         id::EDIT_NOTE => "note",
         id::MOVE_TO_NEW_FOLDER => "tofolder",
         id::COPY_PATH => "copypath",
@@ -43,7 +46,7 @@ use super::preview;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
-use feather_core::entry::Entry;
+use feather_core::entry::{CloudState, Entry};
 use feather_core::fileicons::Badges;
 use feather_core::folderviews;
 use feather_core::menufilter;
@@ -105,6 +108,9 @@ fn empty_message(tab: &app::Tab) -> Option<(String, Option<EmptyButton>)> {
     if (tab.has_conditions() || tab.live.is_some()) && (tab.search_mode || !tab.entries.is_empty()) {
         return Some((trf!("沒有符合「{}」的項目", "Nothing matches “{}”", "「{}」に一致するものはありません", tab.condition_text()), Some(EmptyButton::ClearFilters)));
     }
+    if tab.projects && tab.entries.is_empty() {
+        return Some((tr!("沒有設了狀態的項目。\n在檔案或資料夾上按右鍵，從「狀態」選一個，就會列在這裡。", "Nothing has a status yet.\nRight-click a file or folder and pick one under Status to list it here.", "状態を設定した項目はありません。\nファイルやフォルダーを右クリックし、「状態」から選ぶとここに表示されます。").to_string(), None));
+    }
     if tab.recent {
         return Some((tab.status.clone(), None));
     }
@@ -132,6 +138,8 @@ fn row_key(tab: &app::Tab, e: &Entry) -> String {
         None => e.full_path().to_lowercase(),
     }
 }
+
+mod groups;
 
 const LVIR_LABEL: i32 = 2;
 
@@ -332,6 +340,25 @@ fn name_width(user: i32, room: i32, min: i32) -> i32 {
 }
 
 /// 欄位標題（依介面語言）
+/// 雲端同步狀態的小圓記號，和檔案總管的意思相同：藍色雲朵＝只在雲端；綠框打勾＝內容在這台電腦上；
+/// 實心綠底打勾＝永遠保留在此裝置上
+unsafe fn draw_cloud_state(hdc: HDC, p: &theme::Palette, r: RECT, state: CloudState) {
+    let size = r.width();
+    let green = if p.dark { rgb(92, 196, 122) } else { rgb(24, 134, 66) };
+    let blue = if p.dark { rgb(108, 172, 244) } else { rgb(36, 112, 208) };
+    let (fill, border) = match state {
+        CloudState::Online => (p.surface, blue),
+        CloudState::Local => (p.surface, green),
+        CloudState::Pinned => (green, green),
+    };
+    theme::round_rect(hdc, &r, size, Some(fill), Some(border));
+    match state {
+        CloudState::Online => super::smooth::cloud(hdc, &r, (size * 4 + 2) / 5, 0.0, blue),
+        CloudState::Local => super::smooth::check(hdc, &r, green),
+        CloudState::Pinned => super::smooth::check(hdc, &r, p.surface),
+    }
+}
+
 fn column_title(c: &(&'static str, &'static str, &'static str, i32, i32)) -> &'static str {
     tr!(c.0, c.1, c.2)
 }
@@ -419,6 +446,7 @@ impl App {
         send(list, LVM_SETIMAGELIST, LVSIL_SMALL, self.icons.list);
         unsafe {
             (comctl().set_window_subclass)(list, list_subclass, side.index(), 0);
+            (comctl().set_window_subclass)(header_of(list), header_subclass, side.index(), 0);
         }
         list
     }
@@ -516,6 +544,7 @@ impl App {
         if send(list, LVM_SETVIEW, lv, 0) == -1 && lv == LV_VIEW_TILE {
             send(list, LVM_SETVIEW, LV_VIEW_ICON, 0);
         }
+        self.apply_label_tip_style(side);
         if lv == LV_VIEW_ICON {
             self.icon_cell[slot] = item_spacing(list);
         }
@@ -674,6 +703,10 @@ impl App {
         };
         // 每個資料夾記住自己的檢視
         self.sync_view(side);
+        // 分組方式或檢視改了而清單內容照舊：重排列、選取跟著項目走
+        if !reset && self.regroup(side) {
+            return;
+        }
         // 換了資料夾、分頁或搜尋：原本在算的資料夾大小取消
         self.sizes_list_changed(side);
         if reset {
@@ -685,9 +718,17 @@ impl App {
                 invalidate(self.lists[side.other().index()]);
             }
         }
+        if reset {
+            self.apply_group(side);
+        }
         // 屬性欄（拍攝日期、尺寸、長度）：補上已經讀到的，其他的排進背景讀取
         self.media_sync(side);
         let Some(tab) = self.tabs.get_mut(&id) else { return };
+        if reset && !tab.loading && !tab.pending_select.is_empty() {
+            // 要選取的項目在收合的組裡：先展開
+            let wanted: std::collections::HashSet<String> = tab.pending_select.iter().map(|p| paths::path_key(p)).collect();
+            tab.reveal(|e| wanted.contains(&paths::path_key(&e.full_path())));
+        }
         let n = tab.row_count();
         if !reset {
             send(list, LVM_SETITEMCOUNT, n, (LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL) as LPARAM);
@@ -868,7 +909,7 @@ impl App {
         }
         // 有焦點的項目被移走或刪除了：焦點留在原來的位置附近，鍵盤可以接著操作（不選取）
         if focus.is_none() && kept.focused_index >= 0 && n > 0 {
-            focus = Some((kept.focused_index as usize).min(n - 1));
+            focus = tab.item_beside((kept.focused_index as usize).min(n - 1), false);
         }
         if let Some(f) = focus {
             set_item_state(list, f as isize, LVIS_FOCUSED, LVIS_FOCUSED);
@@ -936,6 +977,12 @@ impl App {
         let user = self.user_note_width();
         if user > 0 && widths[NOTE_COL] > 0 {
             widths[NOTE_COL] = name_width(self.theme.st(user), avail - self.s(RIGHT_BLANK), self.s(NAME_WIDTH_MIN));
+        }
+        for &(column, user) in self.user_column_widths() {
+            // 沒顯示的欄（寬度 0）照樣不顯示
+            if let Some(i) = LIST_SORT.iter().position(|&c| c == column).filter(|&i| widths[i] > 0) {
+                widths[i] = name_width(self.theme.st(user), avail - self.s(RIGHT_BLANK), self.s(feather_core::settings::COLUMN_WIDTH_MIN));
+            }
         }
         for (i, w) in widths.iter().enumerate() {
             send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
@@ -1047,15 +1094,15 @@ impl App {
     }
 
     /// 實際像素換回邏輯像素（100% 文字大小）：換文字大小、搬到別的螢幕時照比例
-    fn width_units(&self, width: i32) -> i32 {
+    fn width_units(&self, width: i32, min: i32) -> i32 {
         let per_thousand = self.theme.st(1000).max(1);
         let units = ((width as i64 * 1000 + per_thousand as i64 / 2) / per_thousand as i64) as i32;
-        units.clamp(feather_core::settings::NAME_WIDTH_MIN, feather_core::settings::NAME_WIDTH_MAX)
+        units.clamp(min, feather_core::settings::NAME_WIDTH_MAX)
     }
 
     /// 拖完或雙擊了名稱欄的分隔線：記住這個寬度（實際像素 `width`），兩欄一起套用
     fn remember_name_width(&mut self, width: i32) {
-        self.set_name_width(self.width_units(width));
+        self.set_name_width(self.width_units(width, feather_core::settings::NAME_WIDTH_MIN));
     }
 
     /// 目前版面記住的備註欄寬度（邏輯像素，0 是自動）
@@ -1069,7 +1116,44 @@ impl App {
 
     /// 拖完或雙擊了備註欄的分隔線
     fn remember_note_width(&mut self, width: i32) {
-        self.set_note_width(self.width_units(width));
+        self.set_note_width(self.width_units(width, feather_core::settings::NAME_WIDTH_MIN));
+    }
+
+    /// 目前版面裡，名稱、備註以外手動拉過的欄寬
+    pub(super) fn user_column_widths(&self) -> &[(usize, i32)] {
+        if self.ws.dual {
+            &self.settings.column_widths_dual
+        } else {
+            &self.settings.column_widths
+        }
+    }
+
+    /// 拖完了名稱、備註以外欄位的分隔線：`index` 是清單的第幾欄
+    fn remember_column_width(&mut self, index: usize, width: i32) {
+        let Some(&column) = LIST_SORT.get(index).filter(|_| width > 0) else { return };
+        let units = self.width_units(width, feather_core::settings::COLUMN_WIDTH_MIN);
+        if self.user_column_widths().contains(&(column, units)) {
+            return;
+        }
+        self.save_column_width(|s, dual| {
+            let widths = if dual { &mut s.column_widths_dual } else { &mut s.column_widths };
+            widths.retain(|&(c, _)| c != column);
+            widths.push((column, units));
+            *widths = feather_core::settings::clean_column_widths(std::mem::take(widths));
+        });
+    }
+
+    /// 所有欄寬回到自動
+    pub(super) fn reset_column_widths(&mut self) {
+        self.save_column_width(|s, dual| {
+            if dual {
+                (s.name_width_dual, s.note_width_dual) = (0, 0);
+                s.column_widths_dual.clear();
+            } else {
+                (s.name_width, s.note_width) = (0, 0);
+                s.column_widths.clear();
+            }
+        });
     }
 
     /// 改目前版面的名稱欄寬度（0 是回到自動）並存進設定
@@ -1156,7 +1240,7 @@ impl App {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
         let selected = self.list_selected_indices(self.lists[side.index()]);
         let index = feather_core::view::next_unselected(&selected, tab.row_count())?;
-        tab.row(index).map(Entry::full_path)
+        tab.row(tab.item_beside(index, false)?).map(Entry::full_path)
     }
 
     /// 若分頁目前顯示在清單上，回傳選取項目的路徑（重新整理後用來還原選取）。
@@ -1239,7 +1323,7 @@ impl App {
         let Some((id, old)) = self.renaming.clone() else { return };
         self.rename_next = self.tabs.get(&id).and_then(|t| {
             let i = (0..t.row_count()).find(|&i| t.row(i).is_some_and(|e| paths::same_path(&e.full_path(), &old)))?;
-            let j = if back { i.checked_sub(1)? } else { i + 1 };
+            let j = if back { (0..i).rev().find(|&j| t.row(j).is_some())? } else { (i + 1..t.row_count()).find(|&j| t.row(j).is_some())? };
             t.row(j).map(Entry::full_path)
         });
         self.focus_list(side);
@@ -1253,6 +1337,7 @@ impl App {
     /// 放的是算出來、可以直接用的名稱時用 [`App::edit_row_with`]
     pub(super) fn edit_row(&mut self, tab: TabId, path: &str, text: Option<&str>) {
         let Some(side) = self.ws.side_of(tab).filter(|s| self.bound[s.index()] == Some(tab)) else { return };
+        self.reveal_path(tab, path);
         let Some(t) = self.tabs.get(&tab).filter(|t| !t.working()) else { return };
         let Some((index, is_dir)) = (0..t.row_count()).find_map(|i| t.row(i).filter(|e| paths::same_path(&e.full_path(), path)).map(|e| (i, e.is_dir))) else { return };
         if side != self.active_side() {
@@ -1342,10 +1427,11 @@ impl App {
             Ok(()) => {
                 self.record_rename(old, &target);
                 self.sizes_renamed(&[(old.to_string(), target.clone())]);
-                self.notes_moved(&[(old.to_string(), target.clone())]);
                 self.follow_renames(&[(old.to_string(), target.clone())]);
                 // 搜尋結果直接更新那一列（別的分頁、另一欄的搜尋結果也是）
                 self.rename_search_rows(&[(old.to_string(), target.clone())]);
+                // 放在更新列之後：「專案」頁照新的路徑認得同一列，選取留著
+                self.notes_moved(&[(old.to_string(), target.clone())]);
                 if self.tabs.get(&tab).is_some_and(|t| t.search_mode) {
                     if let Some(next) = next {
                         // 下一列在剛改名的資料夾裡時，它的路徑也跟著換了
@@ -1433,6 +1519,8 @@ impl App {
                         let text = match col {
                             Some(sorting::COL_NAME) => e.display_name(show_ext).to_string(),
                             // 資料夾大小（選項打開時的詳細資料檢視，見 app/sizecol.rs）
+                            // 「專案」頁還沒讀到、找不到的：大小先空著
+                            Some(sorting::COL_SIZE) if tab.projects && e.modified == 0 => String::new(),
                             Some(sorting::COL_SIZE) if e.is_dir && sizes_shown => self.sizes.cell(tab, e),
                             Some(sorting::COL_SIZE) => format_size(e.size()),
                             Some(sorting::COL_TYPE) => super::network::listed(e).map_or_else(|| e.type_label(), |i| i.kind.to_string()),
@@ -1549,7 +1637,8 @@ impl App {
                 LVN_BEGINLABELEDITW => {
                     let info = &*(lparam as *const NMLVDISPINFOW);
                     let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return 1 };
-                    if tab.working() || tab.recycle.is_some() || info.item.iItem < 0 {
+                    let gone = !tab.gone.is_empty() && tab.row(info.item.iItem.max(0) as usize).is_some_and(|e| tab.gone.contains(&paths::path_key(&e.full_path())));
+                    if tab.working() || tab.recycle.is_some() || info.item.iItem < 0 || gone {
                         return 1;
                     }
                     let Some(e) = tab.row(info.item.iItem as usize) else { return 1 };
@@ -1612,6 +1701,14 @@ impl App {
         self.file_icons.marks(owner, e)
     }
 
+    /// 這一列要標的雲端同步狀態：只有雲端同步資料夾裡的項目有（和其他圖示標記用同一個設定開關）
+    fn row_cloud(&self, side: Side, index: usize) -> Option<CloudState> {
+        let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
+        let e = tab.row(index)?;
+        let shown = self.settings.icon_marks && tab.recycle.is_none() && feather_core::sidebar::in_cloud(&e.dir, super::tree::cloud_roots());
+        shown.then_some(e.cloud)
+    }
+
     /// 清單列：選取與懸停改畫成圓角膠囊（淡陶土橘），取代系統的藍色反白；
     /// 選取與懸停的變化以短動畫淡入淡出。
     unsafe fn list_custom_draw(&mut self, side: Side, lparam: LPARAM) -> LRESULT {
@@ -1636,6 +1733,9 @@ impl App {
             }
             CDDS_ITEMPREPAINT => {
                 let index = cd.nmcd.dwItemSpec;
+                if self.draw_group_header(side, cd.nmcd.hdc, index) {
+                    return CDRF_SKIPDEFAULT;
+                }
                 let p = self.theme.pal;
                 let selected = send(list, LVM_GETITEMSTATE, index, LVIS_SELECTED as LPARAM) as u32 & LVIS_SELECTED != 0;
                 // 詳細資料檢視：滑鼠在這一列旁邊的空白處時不算懸停（見 marquee.rs）
@@ -1664,12 +1764,12 @@ impl App {
                     }
                 }
                 cd.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_HOT | CDIS_FOCUS);
-                let dim = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).is_some_and(|e| self.dimmed(e));
+                let dim = self.row_dimmed(side, index);
                 cd.clrText = if dim { theme::blend(p.ink, p.surface, 0.55) } else { p.ink };
                 cd.clrTextBk = CLR_NONE;
                 // 圖示類的檢視：有縮圖就在最後畫上去，還沒有就排進佇列
                 let mut result = CDRF_DODEFAULT;
-                if !self.row_marks(side, index).is_empty() {
+                if !self.row_marks(side, index).is_empty() || self.row_cloud(side, index).is_some() {
                     result = CDRF_NOTIFYPOSTPAINT;
                 }
                 // 詳細資料檢視、設了狀態的列：狀態格畫圓角標籤、到期格換顏色（其他列照清單原本的畫法）
@@ -1705,7 +1805,7 @@ impl App {
                 let index = cd.nmcd.dwItemSpec;
                 let p = self.theme.pal;
                 let Some(mark) = self.row_status(side, index) else { return CDRF_DODEFAULT };
-                let dim = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).is_some_and(|e| self.dimmed(e));
+                let dim = self.row_dimmed(side, index);
                 cd.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_HOT | CDIS_FOCUS);
                 let col = cd.iSubItem.max(0) as usize;
                 if col == STATUS_COL && send(list, LVM_GETCOLUMNWIDTH, col, 0) > 0 {
@@ -1749,7 +1849,18 @@ impl App {
                         self.icons.draw_marks(cd.nmcd.hdc, RECT { left, top, right: left + edge, bottom: top + edge }, marks);
                     }
                 }
-                if self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).is_some_and(|e| self.dimmed(e)) {
+                // 雲端資料夾裡的同步狀態（圖示右下角；覆蓋圖示在左下、鎖頭在右上）
+                if let Some(state) = self.row_cloud(side, index) {
+                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
+                    if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
+                        let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
+                        let size = (edge * 9 / 16).clamp(self.s(9).min(edge), self.s(18));
+                        let right = r.left + (r.width() - edge) / 2 + edge;
+                        let bottom = r.top + (r.height() - edge) / 2 + edge;
+                        draw_cloud_state(cd.nmcd.hdc, &self.theme.pal, RECT { left: right - size, top: bottom - size, right, bottom }, state);
+                    }
+                }
+                if self.row_dimmed(side, index) {
                     let mut r = RECT { left: LVIR_ICON, ..Default::default() };
                     if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
                         let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
@@ -1922,6 +2033,8 @@ impl App {
     /// 讓狀態列、快速預覽、選擇器的檔名跟上這一欄的選取（還沒跟上時）
     pub(super) fn flush_selection(&mut self, side: Side) {
         let si = side.index();
+        // 分組標題列不能是選取的項目（Ctrl+A、Shift 選取、框選會掃到）
+        self.deselect_headers(side);
         if !std::mem::replace(&mut self.selection_dirty[si], false) {
             return;
         }
@@ -1959,6 +2072,11 @@ impl App {
             }
             pt = p;
         }
+        // 「專案」頁上找不到的項目：只能從專案移除
+        if self.selection_gone(side) {
+            self.gone_menu(side, pt);
+            return;
+        }
         // 資源回收筒：只有還原、預覽和開原始位置
         if self.active_in_recycle() {
             self.recycle_menu(side, pt);
@@ -1973,7 +2091,8 @@ impl App {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
         let tab_search = tab.is_some_and(|t| t.search_mode);
         let folder = tab.map(|t| t.path.clone()).unwrap_or_default();
-        let can_paste = super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content();
+        // 「專案」頁不是資料夾：不能貼上
+        let can_paste = !tab.is_some_and(|t| t.projects) && (super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content());
         // 手機等裝置上的資料夾：不能開 PowerShell、釘選、加備註、移到新資料夾、批次改名
         let device = paths::is_device_path(&folder) || entries.iter().any(|e| paths::is_device_path(&e.full_path()));
         // 選取的資料夾中，哪些已釘選在常用位置、哪些還沒有
@@ -1997,6 +2116,10 @@ impl App {
         }
         if !pinned.is_empty() {
             organize.push(Cmd::new(id::REMOVE_FAVORITE, unpin_text, glyph::UNPIN));
+        }
+        // 只選了一個程式或捷徑
+        if !device && matches!(entries.as_slice(), [e] if !e.is_dir && matches!(paths::extension_lower(&e.name).as_str(), "exe" | "lnk")) {
+            organize.push(Cmd::new(id::ADD_TO_START, tr!("加到開始功能表", "Add to Start menu", "スタートメニューに追加"), glyph::ADD));
         }
         // 「狀態 ▸」排在「整理」那一段最上面
         let status = self.status_menu(&entries);
@@ -2272,17 +2395,24 @@ impl App {
             return;
         }
         self.hover.label_tips = Some(want);
-        for list in self.lists {
-            if list == 0 {
-                continue;
-            }
-            send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_LABELTIP as usize, if want { LVS_EX_LABELTIP as LPARAM } else { 0 });
-            if !want {
-                // 已經顯示出來的提示立刻收起
-                let tip = send(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
-                if tip != 0 {
-                    send(tip, TTM_POP, 0, 0);
-                }
+        self.apply_label_tip_style(Side::Left);
+        self.apply_label_tip_style(Side::Right);
+    }
+
+    /// 清單內建的名稱提示（LVS_EX_LABELTIP）只給詳細資料以外的檢視：詳細資料的名稱提示由 Stillfeather
+    /// 自己顯示（location_tip_target）。內建的那個在滾輪捲動後約半秒，會讓游標下那一列只剩底色、沒有圖示和文字。
+    pub(super) fn apply_label_tip_style(&self, side: Side) {
+        let list = self.lists[side.index()];
+        if list == 0 {
+            return;
+        }
+        let on = self.hover.label_tips == Some(true) && self.view[side.index()] != ViewMode::Details;
+        send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_LABELTIP as usize, if on { LVS_EX_LABELTIP as LPARAM } else { 0 });
+        if !on {
+            // 已經顯示出來的提示立刻收起
+            let tip = send(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+            if tip != 0 {
+                send(tip, TTM_POP, 0, 0);
             }
         }
     }
@@ -2850,6 +2980,56 @@ pub(super) struct Hover {
     label_tips: Option<bool>,
 }
 
+/// 點在分隔線右半邊時，Windows 會當成要拉開右邊那個寬度 0 的欄位（沒有到期日時的「到期」、不在搜尋時的
+/// 「所在位置」），那些欄位又不讓拉，結果左邊看得到的欄（狀態、備註、修改日期）拉不動。
+/// 碰到這種位置時回傳分隔線左側的 x，讓拉到的是左邊那一欄。
+fn visible_divider(header: HWND, x: i32, y: i32) -> Option<i32> {
+    let hit = |x: i32| {
+        let mut info = HDHITTESTINFO { pt: POINT { x, y }, flags: 0, iItem: -1 };
+        send(header, HDM_HITTEST, 0, &mut info as *mut HDHITTESTINFO as LPARAM);
+        info
+    };
+    let item = |index: i32| {
+        let mut r: RECT = unsafe { std::mem::zeroed() };
+        send(header, HDM_GETITEMRECT, index as usize, &mut r as *mut RECT as LPARAM);
+        r
+    };
+    let at = hit(x);
+    if at.iItem < 0 || at.flags & (HHT_ONDIVIDER | HHT_ONDIVOPEN) == 0 {
+        return None;
+    }
+    let hidden = item(at.iItem);
+    if hidden.right > hidden.left {
+        return None;
+    }
+    // 寬度 0 的欄位左緣就是那條分隔線
+    (1..=8).map(|d| hidden.left - d).find(|&x| {
+        let h = hit(x);
+        h.iItem >= 0 && h.flags & HHT_ONDIVIDER != 0 && item(h.iItem).right > item(h.iItem).left
+    })
+}
+
+unsafe extern "system" fn header_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, mut lparam: LPARAM, _sub_id: usize, _data: usize) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = ((lparam & 0xFFFF) as i16 as i32, ((lparam >> 16) & 0xFFFF) as i16 as i32);
+            if let Some(x) = visible_divider(hwnd, x, y) {
+                lparam = ((y as u32 & 0xFFFF) << 16 | (x as u32 & 0xFFFF)) as LPARAM;
+            }
+        }
+        // 游標照實際會拉到的欄位顯示
+        WM_SETCURSOR if wparam as HWND == hwnd => {
+            let pt = cursor_in(hwnd);
+            if visible_divider(hwnd, pt.x, pt.y).is_some() {
+                SetCursor(load_cursor(IDC_SIZEWE));
+                return 1;
+            }
+        }
+        _ => {}
+    }
+    (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
+}
+
 unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, sub_id: usize, _data: usize) -> LRESULT {
     let side = Side::from_index(sub_id);
     if let Some(a) = app::app_opt() {
@@ -2871,6 +3051,16 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
                 return result;
             }
+            // 方向鍵停到分組標題上時，再往同一個方向走到項目
+            WM_KEYDOWN if a.grouped(side) && matches!(wparam as u32, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END) => {
+                a.hide_location_tip();
+                let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+                a.skip_group_header(side, wparam as u16);
+                a.drop_native_hot(side);
+                a.refresh_list_hot(side);
+                stop_list_animations(hwnd);
+                return result;
+            }
             // 捲動、按鍵：格子換了位置，所在位置的提示收起（滑鼠再動一下才重新判斷）
             WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN => a.hide_location_tip(),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -2879,6 +3069,10 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 a.hide_location_tip();
                 a.cancel_hover();
                 a.activate(side);
+                // 分組標題列：收合、選整組（清單不處理）
+                if a.group_header_press(side, msg, wparam, lparam) {
+                    return 0;
+                }
                 // 清單空著時中間的「清除篩選」
                 if let (WM_LBUTTONDOWN, Some(button)) = (msg, a.empty_clear_hit(side, lparam)) {
                     match button {
@@ -2899,6 +3093,9 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             }
             WM_RBUTTONUP => {
+                if a.group_header_rrelease(side, lparam) {
+                    return 0;
+                }
                 if a.blank_rrelease(side, lparam) {
                     return 0;
                 }
@@ -2909,6 +3106,8 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             }
             WM_XBUTTONDOWN => a.cancel_hover(),
+            // 詳細資料檢視的懸停自己追蹤：清單捲動後自己排的「滑鼠停住」處理不需要（用不到停住就選取）
+            WM_MOUSEHOVER if a.view[side.index()] == ViewMode::Details => return 0,
             WM_MOUSEMOVE => {
                 if a.marquee_move(side, lparam) {
                     return 0;
@@ -2969,19 +3168,19 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                         return 0;
                     }
                 }
-                // 使用者拉了名稱欄或備註欄的分隔線（或雙擊讓它貼齊內容）：清單先處理完，再記下寬度
+                // 使用者拉了欄位的分隔線（或雙擊讓它貼齊內容）：清單先處理完，再記下寬度
                 if hdr.hwndFrom == header_of(hwnd) && matches!(hdr.code, HDN_ENDTRACKA | HDN_ENDTRACKW | HDN_DIVIDERDBLCLICKA | HDN_DIVIDERDBLCLICKW) {
                     let nm = &*(lparam as *const NMHEADERW);
                     let col = nm.iItem;
-                    if col == 0 || col == NOTE_COL as i32 {
+                    if col >= 0 {
                         let dragged = (matches!(hdr.code, HDN_ENDTRACKA | HDN_ENDTRACKW) && !nm.pitem.is_null() && (*nm.pitem).mask & HDI_WIDTH != 0).then(|| (*nm.pitem).cxy);
                         let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
                         let width = dragged.unwrap_or_else(|| send(hwnd, LVM_GETCOLUMNWIDTH, col as usize, 0) as i32);
                         if let Some(a) = app::app_opt() {
-                            if col == 0 {
-                                a.remember_name_width(width);
-                            } else {
-                                a.remember_note_width(width);
+                            match col as usize {
+                                0 => a.remember_name_width(width),
+                                NOTE_COL => a.remember_note_width(width),
+                                i => a.remember_column_width(i, width),
                             }
                         }
                         return result;

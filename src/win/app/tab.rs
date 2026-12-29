@@ -2,6 +2,25 @@
 //! 和視窗無關的部分都在這裡，主視窗（`App`）以 `TabId` 管理多個分頁。
 
 use super::*;
+use feather_core::grouping::{self, GroupBy};
+
+/// 日期分組的分界（今天、昨天、這週……的開始）
+fn date_bounds() -> grouping::DateBounds {
+    let today = local_today();
+    let week = today.add_days(-(((today.weekday() + 7 - crate::win::util::first_day_of_week()) % 7) as i64));
+    let month = today.first_of_month();
+    let at = crate::win::util::local_midnight;
+    grouping::DateBounds {
+        tomorrow: at(today.add_days(1)),
+        today: at(today),
+        yesterday: at(today.add_days(-1)),
+        week: at(week),
+        last_week: at(week.add_days(-7)),
+        month: at(month),
+        last_month: at(month.add_days(-1).first_of_month()),
+        year: at(feather_core::searchquery::Ymd { y: today.y, m: 1, d: 1 }),
+    }
+}
 
 /// 這次搜尋在搜尋執行緒裡就套用的篩選籤條件（其他的條件在介面執行緒上篩選現有結果）
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -58,6 +77,14 @@ pub(in crate::win) struct Tab {
     pub entries: Vec<Entry>,
     /// 套用類型篩選後顯示的列；None 表示全部顯示
     pub rows: Option<Vec<u32>>,
+    /// 詳細資料檢視的分組方式（None 表示不分組）。分組時 `rows` 裡夾著標題列（見 feather_core::grouping）
+    pub group: Option<(GroupBy, bool)>,
+    pub groups: Vec<grouping::Group>,
+    /// 收合著的組；換了資料夾（`group_key`）就全部展開
+    pub collapsed: std::collections::HashSet<String>,
+    pub group_key: String,
+    /// 依大小分組時，算出來的資料夾大小（[`paths::path_key`] → 位元組）。只有「資料夾大小」打開時有
+    pub dir_sizes: HashMap<String, u64>,
     pub filter: Category,
     /// 篩選籤的修改日期條件（與換算好的時間範圍）
     pub date: Option<(DateSpec, TimeRange)>,
@@ -95,6 +122,10 @@ pub(in crate::win) struct Tab {
     pub search_global: bool,
     /// 顯示的是「最近使用的檔案」（`search_mode` 也是 true，用搜尋結果的清單顯示；見 search.rs 的 `show_recent`）
     pub recent: bool,
+    /// 顯示的是「專案」頁（設了狀態的項目，同樣借用搜尋結果的清單；見 projects.rs）。相關性分數放的是「到期順序」
+    pub projects: bool,
+    /// 「專案」頁上找不到的項目（[`paths::path_key`]）：淡色顯示
+    pub gone: std::collections::HashSet<String>,
     /// 顯示的是「資源回收筒」（同樣借用搜尋結果的清單，`search_mode` 也是 true；見 search.rs 的 `show_recycle`）。
     /// 清單裡每一項的紀錄在這裡，用項目「資料夾」欄的記號對應（見 feather_core::recyclebin）
     pub recycle: Option<std::sync::Arc<Vec<feather_core::recyclebin::BinItem>>>,
@@ -137,6 +168,11 @@ impl Tab {
             forward: Vec::new(),
             entries: Vec::new(),
             rows: None,
+            group: None,
+            groups: Vec::new(),
+            collapsed: Default::default(),
+            group_key: String::new(),
+            dir_sizes: Default::default(),
             filter: Category::All,
             date: None,
             size: None,
@@ -161,6 +197,8 @@ impl Tab {
             recursive: true,
             search_global: false,
             recent: false,
+            projects: false,
+            gone: Default::default(),
             recycle: None,
             status: tr!("選擇資料夾開始瀏覽", "Select a folder to start browsing", "フォルダーを選択して表示を開始").into(),
             generation: 0,
@@ -248,6 +286,55 @@ impl Tab {
         } else {
             Some(self.entries.iter().enumerate().filter(|(_, e)| self.shows(e)).map(|(i, _)| i as u32).collect())
         };
+        self.groups.clear();
+        if let Some((by, desc)) = self.group {
+            let shown = self.rows.take().unwrap_or_else(|| (0..self.entries.len() as u32).collect());
+            let (groups, rows) = grouping::build(&self.entries, shown.into_iter(), by, desc, &date_bounds(), &self.collapsed, &|e| self.dir_size(e));
+            self.groups = groups;
+            self.rows = Some(rows);
+        }
+    }
+
+    /// 依大小分組用的資料夾大小（還不知道是 None）
+    pub fn dir_size(&self, e: &Entry) -> Option<u64> {
+        if self.dir_sizes.is_empty() {
+            return None;
+        }
+        self.dir_sizes.get(&paths::path_key(&e.full_path())).copied()
+    }
+
+    /// 第 i 列是分組標題時，回傳那一組
+    pub fn header(&self, i: usize) -> Option<&grouping::Group> {
+        self.group?;
+        self.groups.get(grouping::header_of(*self.rows.as_ref()?.get(i)?)?)
+    }
+
+    /// 清單上的項目數：分組時不算標題列，收合起來的也算
+    pub fn item_count(&self) -> usize {
+        if self.group.is_some() { self.groups.iter().map(|g| g.count).sum() } else { self.row_count() }
+    }
+
+    /// 從第 i 列起找最近的項目列（不是標題）：先往 `up` 的方向，找不到再往另一邊
+    pub fn item_beside(&self, i: usize, up: bool) -> Option<usize> {
+        let n = self.row_count();
+        let above = || (0..=i.min(n.saturating_sub(1))).rev().find(|&k| self.row(k).is_some());
+        let below = || (i..n).find(|&k| self.row(k).is_some());
+        if up { above().or_else(below) } else { below().or_else(above) }
+    }
+
+    /// 展開含有指定項目的組（要選取、改名收合組裡的項目之前）
+    pub fn reveal(&mut self, mut wanted: impl FnMut(&Entry) -> bool) {
+        let Some((by, _)) = self.group else { return };
+        if !self.groups.iter().any(|g| g.collapsed) {
+            return;
+        }
+        let bounds = date_bounds();
+        let open: std::collections::HashSet<String> = self.entries.iter().filter(|e| self.shows(e) && wanted(e)).map(|e| grouping::key_of(e, by, &bounds, &|e| self.dir_size(e))).collect();
+        let before = self.collapsed.len();
+        self.collapsed.retain(|k| !open.contains(k));
+        if self.collapsed.len() != before {
+            self.refilter();
+        }
     }
 
     /// 符合篩選籤的日期、大小、狀態條件、搜尋框邊打邊篩的條件（不看類型）
@@ -349,12 +436,24 @@ impl Tab {
         if let Some(scorer) = self.scorer.as_ref().filter(|_| self.scores.len() != self.entries.len()) {
             self.scores = self.entries.iter().map(|e| scorer.score(&e.name, e.is_dir, &e.dir)).collect();
         }
+        // 專案頁：資料夾和檔案混在一起
+        if self.projects && self.scores.len() == self.entries.len() {
+            sorting::sort_mixed(&mut self.entries, &mut self.scores, self.sort_col, self.desc);
+            return;
+        }
         sorting::sort_scored(&mut self.entries, &mut self.scores, self.sort_col, self.desc, folders_on_top);
+    }
+
+    /// 借用搜尋結果清單的固定頁面（最近使用的檔案、專案）：打字是篩選、不會重新搜尋
+    pub fn page_list(&self) -> bool {
+        self.recent || self.projects
     }
 
     /// 離開搜尋結果（改顯示資料夾）：相關性分數不再需要，排序換回搜尋前的
     pub(super) fn leave_search(&mut self) {
         self.recent = false;
+        self.projects = false;
+        self.gone = Default::default();
         self.recycle = None;
         self.scores = Vec::new();
         self.scorer = None;

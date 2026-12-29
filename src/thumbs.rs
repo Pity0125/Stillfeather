@@ -275,7 +275,7 @@ mod tests {
     use std::sync::Arc;
 
     fn entry(name: &str, is_dir: bool) -> Entry {
-        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, is_link: false, hidden: false, media: None, note: None, status: None }
+        Entry { name: name.into(), dir: Arc::from("C:\\Photos"), is_dir, size: 100, modified: 5, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None }
     }
 
     #[test]

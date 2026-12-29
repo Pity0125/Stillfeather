@@ -205,11 +205,13 @@ struct Item<'a> {
     name: OnceCell<Vec<u8>>,
     /// 目前排序欄位的第二段文字（所在位置、備註）的鍵
     extra: OnceCell<Vec<u8>>,
+    /// 資料夾和檔案混在一起排（專案頁）
+    mixed: bool,
 }
 
 impl<'a> Item<'a> {
     fn new(e: &'a Entry, score: u32) -> Self {
-        Item { e, score, name: OnceCell::new(), extra: OnceCell::new() }
+        Item { e, score, name: OnceCell::new(), extra: OnceCell::new(), mixed: false }
     }
 
     fn cmp_name(&self, other: &Item, key: Option<NameKey>) -> Ordering {
@@ -219,7 +221,7 @@ impl<'a> Item<'a> {
 
 fn compare_items(a: &Item, b: &Item, column: usize, descending: bool, folders_on_top: bool, key: Option<NameKey>) -> Ordering {
     let (x, y) = (a.e, b.e);
-    if x.is_dir != y.is_dir {
+    if x.is_dir != y.is_dir && !a.mixed {
         let folders_first = if x.is_dir { Ordering::Less } else { Ordering::Greater };
         return if descending && !folders_on_top { folders_first.reverse() } else { folders_first };
     }
@@ -353,6 +355,29 @@ fn sort_scored_with(key: Option<NameKey>, entries: &mut [Entry], scores: &mut Ve
     apply_order(scores, &order);
 }
 
+/// 專案頁的排序：資料夾和檔案混在一起。`column` 是 [`COL_RELEVANCE`] 時依 `ranks`（小的在前，同分依名稱、
+/// 位置），其他欄位和清單一樣、只是不分資料夾。`ranks` 和 `entries` 一一對齊，一起重排
+pub fn sort_mixed(entries: &mut [Entry], ranks: &mut [u32], column: usize, descending: bool) {
+    sort_mixed_with(name_key(), entries, ranks, column, descending);
+}
+
+fn sort_mixed_with(key: Option<NameKey>, entries: &mut [Entry], ranks: &mut [u32], column: usize, descending: bool) {
+    debug_assert_eq!(entries.len(), ranks.len());
+    let order = {
+        let items: Vec<Item> = entries.iter().zip(ranks.iter()).map(|(e, &s)| Item { mixed: true, ..Item::new(e, s) }).collect();
+        sorted_order(items.len(), |i, j| {
+            let (a, b) = (&items[i], &items[j]);
+            if column == COL_RELEVANCE {
+                a.score.cmp(&b.score).then_with(|| a.cmp_name(b, key)).then_with(|| cmp_text(key, &a.e.dir, &a.extra, &b.e.dir, &b.extra))
+            } else {
+                compare_items(a, b, column, descending, false, key)
+            }
+        })
+    };
+    apply_order(entries, &order);
+    apply_order(ranks, &order);
+}
+
 /// 把一批新的搜尋結果併進已經排好的結果（同一個順序），不必整個重排：先排好這一批，再用二分搜尋找
 /// 每一個要插在哪裡（原本的項目只有比到的那幾個需要算排序鍵）。
 pub fn merge_scored(entries: &mut Vec<Entry>, scores: &mut Vec<u32>, batch: Vec<Entry>, batch_scores: Vec<u32>, column: usize, descending: bool, folders_on_top: bool) {
@@ -409,6 +434,20 @@ fn merge_scored_with(key: Option<NameKey>, entries: &mut Vec<Entry>, scores: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_page_mixes_folders_and_files() {
+        let mut entries = vec![sample("b資料夾", true, 0, 1), sample("a.txt", false, 5, 2), sample("c.txt", false, 1, 3)];
+        let mut ranks = vec![2, 3, 1];
+        sort_mixed_with(None, &mut entries, &mut ranks, COL_RELEVANCE, false);
+        let names = |e: &[Entry]| e.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&entries), ["c.txt", "b資料夾", "a.txt"]);
+        assert_eq!(ranks, [1, 2, 3]);
+        sort_mixed_with(None, &mut entries, &mut ranks, COL_NAME, false);
+        assert_eq!(names(&entries), ["a.txt", "b資料夾", "c.txt"]);
+        sort_mixed_with(None, &mut entries, &mut ranks, COL_MODIFIED, true);
+        assert_eq!(names(&entries), ["c.txt", "a.txt", "b資料夾"]);
+    }
 
     #[test]
     fn media_columns_put_missing_values_last() {

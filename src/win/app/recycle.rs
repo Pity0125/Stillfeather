@@ -24,6 +24,8 @@ impl App {
             tab.desc = true;
             tab.search_mode = true;
             tab.recent = false;
+            tab.projects = false;
+            tab.gone.clear();
             tab.recycle = Some(Default::default());
             tab.search_global = true;
             tab.query.clear();

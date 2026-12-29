@@ -330,6 +330,21 @@ pub const OPTIONAL_COLUMNS: [usize; 10] = [
 /// 名稱欄手動拉過的寬度的合理範圍（邏輯像素）
 pub const NAME_WIDTH_MIN: i32 = 80;
 pub const NAME_WIDTH_MAX: i32 = 4000;
+/// 名稱、備註以外的欄位手動拉過的寬度最窄（邏輯像素）
+pub const COLUMN_WIDTH_MIN: i32 = 40;
+
+/// 手動拉過的欄寬：（欄位, 邏輯像素）。名稱和備註另外記在 `name_width`、`note_width`
+pub type ColumnWidths = Vec<(usize, i32)>;
+
+/// 整理手動拉過的欄寬：只留名稱、備註以外的清單欄位，照欄位順序、每欄一個、寬度在合理範圍
+pub fn clean_column_widths(widths: impl IntoIterator<Item = (usize, i32)>) -> ColumnWidths {
+    let chosen: ColumnWidths = widths.into_iter().collect();
+    OPTIONAL_COLUMNS
+        .iter()
+        .filter(|&&c| c != sorting::COL_NOTE)
+        .filter_map(|&c| chosen.iter().find(|(col, w)| *col == c && *w > 0).map(|&(col, w)| (col, w.clamp(COLUMN_WIDTH_MIN, NAME_WIDTH_MAX))))
+        .collect()
+}
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -441,6 +456,9 @@ pub struct Settings {
     /// 備註欄手動拉過的寬度（和名稱欄一樣的記法；0 是自動）
     pub note_width: i32,
     pub note_width_dual: i32,
+    /// 其他欄手動拉過的寬度（單欄、雙欄分開記）
+    pub column_widths: ColumnWidths,
+    pub column_widths_dual: ColumnWidths,
     /// 側欄左上角顯示圖示與程式名稱（Rust 版專用）；關掉時資料夾樹往上補滿，說明按鈕移到右上角
     pub show_brand: bool,
     /// 側欄的圖示換成自己的圖片（存在設定檔旁的 `brand::FILE_NAME`；Rust 版專用）
@@ -460,6 +478,8 @@ pub struct Settings {
     /// 預設的資料夾（使用者、桌面、文件、下載、圖片、音樂、影片、OneDrive）已經加進 `favorites`（Rust 版專用；
     /// 見 sidebar::seed_pins）。沒有這一項時（全新安裝、舊的設定檔）開啟時加一次，之後可以自由排序、取消釘選
     pub default_pins: bool,
+    /// iCloud 雲碟已經加進過常用位置（之後取消釘選就不再加回來）
+    pub icloud_pinned: bool,
 }
 
 impl Default for Settings {
@@ -522,6 +542,8 @@ impl Default for Settings {
             hidden_columns: Vec::new(),
             note_width: 0,
             note_width_dual: 0,
+            column_widths: Vec::new(),
+            column_widths_dual: Vec::new(),
             show_brand: true,
             custom_logo: false,
             show_brand_name: true,
@@ -531,6 +553,7 @@ impl Default for Settings {
             last_version: None,
             welcome_tips: true,
             default_pins: false,
+            icloud_pinned: false,
         }
     }
 }
@@ -874,6 +897,7 @@ impl Settings {
         // 沒有這一項（舊的設定檔）：已經在用的人，不再顯示小技巧
         s.welcome_tips = matches!(root.get("WelcomeTips"), Some(Value::Bool(true)));
         s.default_pins = matches!(root.get("DefaultPins"), Some(Value::Bool(true)));
+        s.icloud_pinned = matches!(root.get("ICloudPinned"), Some(Value::Bool(true)));
         // 側欄圖示的名稱、大小與位置：只是外觀，看不懂就用預設值，超出範圍的收進範圍內
         if let Some(Value::Bool(b)) = root.get("ShowBrandName") {
             s.show_brand_name = *b;
@@ -893,6 +917,15 @@ impl Settings {
         s.name_width_dual = name_width("NameWidthDual");
         s.note_width = name_width("NoteWidth");
         s.note_width_dual = name_width("NoteWidthDual");
+        let column_widths = |key| match root.get(key) {
+            Some(Value::Obj(items)) => clean_column_widths(items.iter().filter_map(|(k, v)| match v {
+                Value::Num(n) => sorting::column_from_key(k).map(|c| (c, *n as i32)),
+                _ => None,
+            })),
+            _ => Vec::new(),
+        };
+        s.column_widths = column_widths("ColumnWidths");
+        s.column_widths_dual = column_widths("ColumnWidthsDual");
         // 不顯示的欄位只是外觀：看不懂的略過
         if let Some(Value::Arr(items)) = root.get("HiddenColumns") {
             s.hidden_columns = clean_hidden_columns(items.iter().filter_map(|v| match v {
@@ -985,6 +1018,7 @@ impl Settings {
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let views = format!("[{}]", self.status_views.iter().map(|m| json::quote(m.as_str())).collect::<Vec<_>>().join(", "));
+        let columns = |w: &ColumnWidths| format!("{{{}}}", w.iter().filter_map(|&(c, w)| sorting::column_key(c).map(|k| format!("{}: {w}", json::quote(k)))).collect::<Vec<_>>().join(", "));
         let hidden = format!("[{}]", self.hidden_columns.iter().filter_map(|c| sorting::column_key(*c)).map(json::quote).collect::<Vec<_>>().join(", "));
         let pane_hidden = format!("[{}]", self.preview_pane_hidden.iter().map(|i| json::quote(i.as_str())).collect::<Vec<_>>().join(", "));
         let opt = |v: &Option<String>| v.as_deref().map(json::quote).unwrap_or_else(|| "null".to_string());
@@ -995,7 +1029,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -1045,6 +1079,8 @@ impl Settings {
             hidden,
             self.note_width,
             self.note_width_dual,
+            columns(&self.column_widths),
+            columns(&self.column_widths_dual),
             self.show_brand,
             self.custom_logo,
             self.show_brand_name,
@@ -1054,6 +1090,7 @@ impl Settings {
             opt(&self.last_version),
             self.welcome_tips,
             self.default_pins,
+            self.icloud_pinned,
             encode_lists(&self.bookmark_groups),
             sidebar_order,
             collapsed,
@@ -1226,6 +1263,8 @@ mod tests {
             hidden_columns: vec![sorting::COL_SIZE, sorting::COL_NOTE],
             note_width: 220,
             note_width_dual: 0,
+            column_widths: vec![(sorting::COL_SIZE, 96), (sorting::COL_STATUS, 150)],
+            column_widths_dual: vec![(sorting::COL_DUE, 88)],
             show_brand: false,
             custom_logo: true,
             show_brand_name: false,
@@ -1235,10 +1274,19 @@ mod tests {
             last_version: Some("0.1.9".into()),
             welcome_tips: false,
             default_pins: true,
+            icloud_pinned: true,
         };
         let text = s.to_json();
         assert!(text.contains("專案"));
         assert_eq!(Settings::from_json(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn column_widths_keep_only_real_ones() {
+        let s = Settings::from_json("{\"ColumnWidths\": {\"status\": 5, \"Name\": 300, \"Note\": 300, \"Bogus\": 90, \"Size\": \"wide\", \"Due\": 0, \"Type\": 999999}}").unwrap();
+        assert_eq!(s.column_widths, [(sorting::COL_TYPE, NAME_WIDTH_MAX), (sorting::COL_STATUS, COLUMN_WIDTH_MIN)]);
+        assert!(s.column_widths_dual.is_empty());
+        assert!(Settings::from_json("{\"ColumnWidths\": [1]}").unwrap().column_widths.is_empty());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="Download for Windows"></a>
 </p>
-<p align="center">Windows 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">Windows 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">The small things File Explorer can't do, in a quiet, good-looking and very light window.<br>It takes over <b>Win+E</b> and double-clicked folders as soon as it's installed. To go back, untick one box.</p>
 
@@ -95,11 +95,10 @@ It only changes the current user's registry (HKCU), needs no administrator right
 
 ### WPS “Open file location” shows a permission error
 
-The message is “Windows cannot access the specified device, path, or file”. The likely cause: WPS's protection only lets it start programs installed in places such as `Program Files` or `Windows`, while Stillfeather installs into your user folder by default. To move it to `Program Files`:
+The message is “Windows cannot access the specified device, path, or file”. The likely cause: WPS's protection only lets it start programs installed in places such as `Program Files` or `Windows`. Stillfeather now installs into `Program Files` by default. If your copy is still in your user folder, the next update (or running the latest installer yourself) asks whether to move it:
 
-1. Close Stillfeather.
-2. Run the latest installer and change the install location to `C:\Program Files\Stillfeather` (it asks for administrator permission, and will again for updates).
-3. Your settings are kept; you can delete the old `%LOCALAPPDATA%\Programs\Stillfeather` folder.
+- **Move it**: installs into `C:\Program Files\Stillfeather` and removes the old program files. Settings and notes are kept. Windows integration (default file manager, Open and Save dialogs) is turned off; turn it back on in Settings. The install, and every later update, asks for administrator permission.
+- **Keep it here**: updates won't ask again. Run the installer yourself if you change your mind.
 
 If you'd rather not reinstall, turn off “Set as default file manager” in Settings, and WPS opens File Explorer as usual.
 
@@ -193,7 +192,7 @@ Your folders, drives and recently used files on the left, grouped the way you li
 | Right-click a pin › **Move to another section…** | Moves it |
 | Drag a sidebar folder to the list, File Explorer, the desktop or another program | Copies or moves the actual folder |
 
-User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive are pinned to start with, and you can reorder, move or unpin them like your own.
+User folder, Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive and iCloud Drive are pinned to start with (iCloud Drive is added even if you install it later), and you can reorder, move or unpin them like your own.
 
 ### Your own sections (say "Work" or "Photos")
 
@@ -206,6 +205,8 @@ User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive
 | Drag a heading, or right-click › **Move up** / **Move down** | Reorders sections (Favorites and Drives too) |
 | Click a heading | Collapses or expands it; a "›" marks a closed one, and it stays that way |
 
+![Dragging one pin onto another and naming it to make a new section](docs/tag-en.gif)
+
 ### The folder tree
 
 - Pinned folders and drives expand to show subfolders, and the highlight follows the folder you're in
@@ -217,6 +218,7 @@ User folder, Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive
 | Entry | What it is |
 |---|---|
 | Recent files | Files any program opened lately, as Windows records them, newest first, up to 150 |
+| Projects | Appears once something has a status: marked files and folders from every drive in one list (see [Status and due dates](#list)) |
 | Recycle Bin | Browse and restore deleted items; right-click to empty it (see [section 10](#files)) |
 | Drives | Named as in File Explorer ("Windows (C:)"), with a usage bar and free space that turns red under 10%; updated every 3 seconds while the window is in front. In a narrow sidebar the name comes first and the free space is shortened or left out; turn off **Show drive space in the sidebar** in **Settings › Sidebar** to list just the names |
 | This PC | Sidebar drives and phones sit under it, and its arrow tucks them away. Click it for one page with every drive and its usage; going up from a drive's root or typing "This PC" in the path bar gets there too, and it can be your start folder |
@@ -361,7 +363,11 @@ Notes show in the **Notes** column (which you can sort by), under the name in Ti
 | **Status › Due date…** | Give them a date; anything not marked yet becomes In progress |
 | **Status › Clear status** | Removes the status and the due date |
 
+![Right-clicking to set a status and a due date, then seeing them all under "Projects" in the sidebar](docs/status-en.gif)
+
 **Status** and **Due** columns appear only in lists that have something marked (you can turn them off in **Settings › List columns**), so other folders look as before. Due dates read "Today" or "Tomorrow", and past ones show in red, like "3 days overdue" (never for Done). Sort by either column, or use **Status** above the list to see only what isn't done or is overdue. Tiles and Content views show it under the name, and so do the status bar and preview pane. Statuses live only in Stillfeather's own data, so **your files aren't changed**; renaming, moving, or deleting and undoing in Stillfeather takes them along (copies start without one). On local NTFS drives they also follow files you rename or move in File Explorer or other programs, as long as they stay on the same drive.
+
+Once something has a status, **Projects** appears in the sidebar and lists those items from all drives on one page: overdue first, then due soon, then undated, with Done at the bottom. Items on unplugged drives or deleted since are dimmed; right-click › **Remove from Projects** forgets the record without touching files.
 
 ### Views and sorting
 
@@ -372,8 +378,11 @@ Notes show in the **Notes** column (which you can sort by), under the name in Ti
 | Each folder | Remembers its own view and sorting; Downloads starts with the newest on top |
 | **View › Apply to all folders** | Makes them all use the current view |
 | Sort button or column headings | Name, date modified, size, type, date taken, dimensions, length, status, due date or notes; either direction, folders always first |
+| Sort › Group by | Details view grouped by name, date modified, type, size or date created, as in File Explorer; click the arrow or double-click a heading to collapse it, click a heading to select the group; remembered per folder |
 | **Settings › List columns** | Choose the columns in Details view (Name always shows) |
-| Drag the right edge of the Name or Notes column | Resize and remember; the View menu can reset the widths |
+| Drag the right edge of a column header | Resize any column and remember it; the View menu can reset the widths |
+
+![Choosing "Group by" from the right-click menu and grouping the list by date modified](docs/group-en.gif)
 
 ### Folder sizes and more
 
@@ -386,6 +395,7 @@ Notes show in the **Notes** column (which you can sort by), under the name in Ti
 | Thumbnails | Images and videos, plus PDF and PSD when a handler is installed |
 | Archives | Without an archive program they get Stillfeather’s own icon, so they don’t look like folders; with Bandizip, 7-Zip and the like installed, theirs is shown |
 | Icon marks | Marks that encryption software, OneDrive and others put on icons show as in File Explorer, and Windows-encrypted (EFS) files get a lock at the top right, so you can tell which files are encrypted; turn it off in **Settings › Browsing** |
+| Cloud sync status | Items in OneDrive and iCloud Drive show it at the bottom right of the icon: a blue cloud for online only, a check for on this PC, a solid green check for always kept on this device; same switch as icon marks |
 
 ### Display and selection
 
@@ -423,13 +433,15 @@ Rest the pointer on a file and a preview appears beside it, without opening anyt
 | CSV, TSV | Shown as a table |
 | PDF | The first page and the page count (the preview pane shows the whole file) |
 | Text and code | Line numbers, syntax highlighting for 20+ languages (UTF-8, UTF-16, Big5) |
-| Images and video | A large picture (WebP and HEIC need a codec); videos show resolution and length |
+| Images and video | A large picture (WebP and HEIC need a codec); animated GIFs play; videos show resolution and length |
 
 Quick preview reads Office documents for text and tables only; macros never run. Cloud files that aren't downloaded yet aren't downloaded just to preview them. If you'd rather not have previews pop up on hover, choose **Preview with a key** under **Settings › Preview** (only while the key is held), or turn them off. The preview key is Space by default; change it under **Settings › Keyboard shortcuts**.
 
 ### Preview pane
 
 To keep the contents in view, press the **Preview pane** button at the top right, or **Alt+P**: the selected item's contents and details stay to the right of the list, like in File Explorer.
+
+![Opening the preview pane from the toolbar and clicking files to see inside; GIFs play](docs/pane-en.gif)
 
 - Drag its left edge to resize it; in dual-pane mode it follows the active pane
 - Where Windows has a preview component for the file (from Office, the built-in PDF one and so on), PDF, Word, Excel, PowerPoint and RTF files show with their real layout, every page; so do other types whose apps install one. Without one, the simple preview above is used
@@ -511,6 +523,8 @@ Renamed, deleted or created the wrong thing? One **Ctrl+Z** usually takes it bac
 | Select several and press F2, or right-click › **Rename all…** | Find and replace (match case, include extensions), or add numbers before or after names (start, digits, separator) |
 | Select folders, right-click › **Name from files inside** | Names each folder after what its file names share (SpringCafe_menu.ai + SpringCafe_quote.xlsx → SpringCafe). One folder: the name is filled in, and Enter or a click elsewhere applies it (Esc keeps the old name); several: a table you can edit first, and one Ctrl+Z undoes it all |
 
+![Right-clicking folders and choosing "Name from files inside": the shared name is filled in](docs/name-en.gif)
+
 Batch rename shows every name before and after as you type, flags duplicates and invalid names in orange and leaves them alone, and one Ctrl+Z restores all the old names. Rename a folder and its sidebar pins and remembered view follow it.
 
 ### Delete and undo
@@ -536,7 +550,10 @@ Batch rename shows every name before and after as you type, flags duplicates and
 - Windows' items and ones added by other programs (7-Zip, Git, Send to…) sit in the same menu by default, with no "Show more options"
 - **Want it shorter?** Settings › Right-click menu › "Use the compact right-click menu" shows only the items you check (common ones are pre-checked, and other programs' items can be checked too). "Show more options" at the bottom opens the full menu; Shift+right-click goes straight to it
 - **Open PowerShell window here** (PowerShell 7 if you have it)
+- Programs and shortcuts have **Add to Start menu**; once added, right-click it in the Start menu to pin it (only File Explorer is allowed to “Pin to Start” directly)
 - Alt+Enter opens Properties; Shift+F10 opens the menu from the keyboard
+
+![The compact right-click menu with only common items; view, sort and group on empty space](docs/menu-en.gif)
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
@@ -653,7 +670,7 @@ The first results show up within 0.1–0.3 s, more arrive as they're found, and 
 **Requirements**: Windows 11, 64-bit (x64). No .NET, Office, Visual C++ Redistributable or other runtime needed.
 
 1. Download `StillfeatherSetup.exe` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest). It's a single file and needs no network to install.
-2. Run it and choose a location. The default is `%LOCALAPPDATA%\Programs\Stillfeather`, for the current user only, with no administrator rights needed.
+2. Run it and choose a location. The default is `C:\Program Files\Stillfeather`, which asks for administrator permission when installing and updating. Without that permission, pick a folder of your own. Settings and shortcuts are always for the current user only.
 3. Tick what you want (default file manager, Open and Save dialogs, desktop shortcut, Start menu) and click **Install**. To try it without replacing File Explorer, untick **Set as default file manager**.
 
 Installing over an existing copy upgrades it and keeps your settings and pinned folders.
@@ -757,6 +774,7 @@ Press `F1` to see your current keys (during a search, `F1` opens the syntax guid
 
 Stillfeather checks for new versions in the background (at most once every 20 hours) and shows what changed, with **Update**, **Skip this version** or **Later**. You can turn the reminders off under Settings › About & updates.
 
+- If your copy is installed outside `Program Files`, updating first asks whether to move it there (see [WPS](#wps)).
 - A release is only accepted if it carries Stillfeather's signature, made with a key that's kept offline rather than on GitHub, and a downloaded installer only runs if its size and SHA-256 match exactly.
 - To uninstall, go to Windows **Settings › Apps › Installed apps** and find Stillfeather. It restores your File Explorer settings and removes the program, shortcuts and its own settings and logs. **Your files are never touched.**
 

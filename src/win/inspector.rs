@@ -514,6 +514,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             return 0;
         }
+        WM_TIMER if wparam == preview::ANIM_TIMER => {
+            if let Some(a) = app::app_opt() {
+                preview::animate(&mut a.inspector.state, hwnd);
+            }
+            return 0;
+        }
         previewhandler::WM_APP_HANDLER => {
             if let Some(a) = app::app_opt() {
                 a.inspector.on_handler(wparam as u64, lparam);
@@ -624,7 +630,7 @@ fn paint(i: &mut Inspector, hwnd: HWND, dc: HDC) {
             placeholder(dc, &inner, *mark, title, detail);
         }
         View::Item { name, rows } => {
-            item(dc, &inner, name, rows, state, body, (*icon, *g), pending.is_some(), *native, *notice);
+            item(hwnd, dc, &inner, name, rows, state, body, (*icon, *g), pending.is_some(), *native, *notice);
             // 窗格大小、資訊列變了：預覽元件跟著搬
             if *native != Native::Off {
                 host.set_rect(*body);
@@ -703,7 +709,7 @@ fn layout(dc: HDC, inner: &RECT, name: &str, rows: &[Row], shape: Shape, caption
 
 /// 一個項目：內容（或大圖示）、名稱、資訊列
 #[allow(clippy::too_many_arguments)]
-fn item(dc: HDC, inner: &RECT, name: &str, rows: &[Row], state: &mut preview::State, body: &mut RECT, (icon, g): (HICON, char), loading: bool, native: Native, notice: Option<&str>) {
+fn item(hwnd: HWND, dc: HDC, inner: &RECT, name: &str, rows: &[Row], state: &mut preview::State, body: &mut RECT, (icon, g): (HICON, char), loading: bool, native: Native, notice: Option<&str>) {
     let t = app::theme();
     let p = &t.pal;
     let f = &t.fonts;
@@ -737,7 +743,7 @@ fn item(dc: HDC, inner: &RECT, name: &str, rows: &[Row], state: &mut preview::St
             }
         }
     } else {
-        let caption = preview::paint_content(state, dc, &area);
+        let caption = preview::paint_content(state, hwnd, dc, &area);
         if caption_h > 0 {
             let r = RECT { left: inner.left, top: y + s(4), right: inner.right, bottom: y + caption_h };
             theme::draw_text(dc, &caption, &r, f.body_small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

@@ -60,6 +60,19 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
             settings = seeded;
         }
     }
+    // iCloud 雲碟和 OneDrive 一樣自動出現在常用位置；之後才裝的也會加一次，取消釘選就不再加回來
+    if settings_error.is_none() && !settings.icloud_pinned && pick.is_none() {
+        if let Some(icloud) = crate::win::tree::icloud_dir() {
+            let onedrive = crate::win::fs::known_folder(&crate::win::fs::FOLDERID_SKYDRIVE);
+            let mut pinned = settings.clone();
+            pinned.favorites = feather_core::sidebar::add_pin(&settings.favorites, icloud, onedrive.as_deref(), feather_core::settings::MAX_FAVORITES);
+            // 常用位置滿了就下次再試
+            pinned.icloud_pinned = pinned.favorites.iter().any(|f| feather_core::paths::eq_ignore_case(f, icloud));
+            if pinned.icloud_pinned && write_settings(&pinned).is_ok() {
+                settings = pinned;
+            }
+        }
+    }
     let dpi = unsafe { GetDpiForSystem() };
     let keymap = keymap::Keymap::with_overrides(&settings.shortcuts).0;
     let theme = Theme::new(&settings, dpi);

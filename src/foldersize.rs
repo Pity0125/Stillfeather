@@ -6,7 +6,7 @@
 use crate::format::{format_size, group_digits};
 use crate::paths;
 use crate::thumbs::Cache;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -287,6 +287,10 @@ impl Affected {
 
     /// `key`（[`paths::path_key`]）和改動的路徑有沒有關係
     pub fn touches(&self, key: &str) -> bool {
+        // 多數時候什麼都沒改：不必逐層往上找（佇列裡每一個工作都會問一次）
+        if self.paths.is_empty() && self.ancestors.is_empty() {
+            return false;
+        }
         if self.ancestors.contains(key) {
             return true;
         }
@@ -433,22 +437,26 @@ pub struct Scheduler {
 impl Scheduler {
     /// 畫面上要算的資料夾換了（依顯示順序，作用中的那一欄在前）：捲走的拿掉（正在算的取消）
     pub fn set_wanted(&mut self, wants: &[Want]) {
-        let wanted: HashSet<&str> = wants.iter().map(|w| w.key.as_str()).collect();
+        // 鍵 → 清單上的修改時間（兩欄開著同一個資料夾時用前面那一欄的）。依大小分組時要算的可能上萬個，查表不要整串找
+        let mut wanted: HashMap<&str, u64> = HashMap::with_capacity(wants.len());
+        for w in wants {
+            wanted.entry(w.key.as_str()).or_insert(w.modified);
+        }
         for r in &mut self.running {
             if r.status {
                 continue;
             }
-            match wants.iter().find(|w| w.key == r.key) {
-                Some(w) => r.modified = w.modified,
+            match wanted.get(r.key.as_str()) {
+                Some(&modified) => r.modified = modified,
                 None => r.cancel.store(true, Ordering::Relaxed),
             }
         }
-        self.parked.retain(|j| wanted.contains(j.key.as_str()));
+        self.parked.retain(|j| wanted.contains_key(j.key.as_str()));
         let live = self.running.iter().filter(|r| !r.cancel.load(Ordering::Relaxed)).map(|r| &r.key);
         let mut taken: HashSet<String> = live.chain(&self.delivering).cloned().collect();
         for j in &mut self.parked {
-            if let Some(w) = wants.iter().find(|w| w.key == j.key) {
-                j.modified = w.modified;
+            if let Some(&modified) = wanted.get(j.key.as_str()) {
+                j.modified = modified;
             }
             taken.insert(j.key.clone());
         }
@@ -476,6 +484,9 @@ impl Scheduler {
     pub fn waiting(&self) -> usize {
         if self.paused > 0 {
             return 0;
+        }
+        if self.blocked.paths.is_empty() && self.blocked.ancestors.is_empty() {
+            return self.fresh.len() + self.parked.len();
         }
         self.fresh.iter().chain(self.parked.iter()).filter(|j| !self.blocked.touches(&j.key)).count()
     }
@@ -574,6 +585,12 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_at_a_drive_root_touches_everything_below() {
+        assert!(Affected::new(["C:\\"]).touches(&paths::path_key("C:\\a\\b")));
+        assert!(!Affected::default().touches("c:\\a"));
+    }
     use std::collections::HashMap;
 
     /// 假的檔案系統：資料夾路徑 → 內容；`broken` 裡的列舉到一半出錯，沒有列在 `dirs` 的開不了

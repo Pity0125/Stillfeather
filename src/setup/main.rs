@@ -1,8 +1,9 @@
 //! Stillfeather 安裝程式（StillfeatherSetup.exe）；安裝後同一個檔案也複製成解除安裝程式（Uninstall.exe）。
 //!
-//! - 安裝：選擇位置（預設 %LOCALAPPDATA%\Programs\Stillfeather，不需要系統管理員權限）與選項 →
+//! - 安裝：選擇位置（預設 C:\Program Files\Stillfeather）與選項 →
 //!   寫入 Stillfeather（內嵌在安裝程式裡）、解除安裝程式、捷徑與「已安裝的應用程式」項目 → 需要時設為預設檔案總管。
-//!   裝到需要權限的位置（例如 Program Files）時，以系統管理員身分重新執行自己做那一步。
+//!   裝到需要權限的位置時，只有寫入檔案那一步以系統管理員身分重新執行自己（`--files-only`）。
+//!   已經裝在 Program Files 外面的，先建議搬進去（見 ops::move_offer）。
 //! - 解除安裝：在「設定 › 應用程式 › 已安裝的應用程式」按解除安裝時執行 Uninstall.exe：先把自己複製到暫存資料夾再執行，
 //!   接著改回 Windows 檔案總管與 Windows 的開啟檔案視窗、刪除捷徑、程式檔案、設定與記錄（%LOCALAPPDATA%\Stillfeather）和登錄，
 //!   最後刪掉暫存的自己。

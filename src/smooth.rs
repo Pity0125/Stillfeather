@@ -180,6 +180,49 @@ pub fn tab(span: i32, height: i32, corner: i32, flare: i32, outline: bool) -> Ma
     })
 }
 
+/// 雲朵：寬 `w`、高 `h`，一大一小兩個圓加下面的長圓底。`stroke` 是 0 時是實心的，大於 0 時只留這麼粗的外框
+///（側欄的 OneDrive 是實心、iCloud 是空心；清單上「只在雲端」的記號也用它）。
+pub fn cloud(w: i32, h: i32, stroke: f32) -> Mask {
+    let (wf, hf) = (w as f32, h as f32);
+    // 以寬 1、高 0.66 的形狀放大
+    let (sx, sy) = (wf, hf / 0.66);
+    let k = sx.min(sy);
+    let base = Rounded { l: 0.0, t: 0.34 * sy, r: wf, b: hf, rx: 0.16 * k, ry: 0.16 * k };
+    let filled = move |x: f32, y: f32| {
+        base.contains(x, y) || within(x - 0.56 * sx, y - 0.28 * sy, 0.27 * k) || within(x - 0.29 * sx, y - 0.39 * sy, 0.18 * k)
+    };
+    // 外框：在形狀裡、但往某個方向走 `stroke` 就出去了
+    let ring = move |x: f32, y: f32| {
+        filled(x, y)
+            && (0..16).any(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 16.0;
+                !filled(x + stroke * a.cos(), y + stroke * a.sin())
+            })
+    };
+    Mask::new(w, h, |x, y| {
+        let c = if stroke > 0.0 { coverage(x, y, ring) } else { coverage(x, y, filled) };
+        (c, c)
+    })
+}
+
+/// 打勾：`size` 見方，筆畫粗 `stroke`，兩端和轉角是圓的
+pub fn check(size: i32, stroke: f32) -> Mask {
+    let s = size as f32;
+    let points = [(0.26 * s, 0.52 * s), (0.43 * s, 0.69 * s), (0.75 * s, 0.34 * s)];
+    let near = move |x: f32, y: f32| {
+        points.windows(2).any(|p| {
+            let ((ax, ay), (bx, by)) = (p[0], p[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            within(x - (ax + t * dx), y - (ay + t * dy), stroke / 2.0)
+        })
+    };
+    Mask::new(size, size, |x, y| {
+        let c = coverage(x, y, near);
+        (c, c)
+    })
+}
+
 /// 照覆蓋率上色，回傳預乘 alpha 的 0xAARRGGBB。`fill`、`border` 是 0x00RRGGBB。
 pub fn pixel((outer, inner): (u8, u8), fill: Option<u32>, border: Option<u32>) -> u32 {
     let (o, i) = (outer as u32, inner.min(outer) as u32);
@@ -220,6 +263,26 @@ pub fn glyph_alpha(pixel: u32, light: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clouds_are_solid_or_hollow_and_checks_are_drawn() {
+        let solid = cloud(32, 21, 0.0);
+        let hollow = cloud(32, 21, 2.0);
+        // 中間：實心蓋滿、空心是透的；角落兩種都沒蓋到
+        assert_eq!(solid.at(17, 12).0, 255);
+        assert_eq!(hollow.at(17, 12).0, 0);
+        assert_eq!(solid.at(0, 0).0, 0);
+        assert_eq!(hollow.at(31, 0).0, 0);
+        // 底邊：兩種都有
+        assert_eq!(solid.at(16, 20).0, 255);
+        assert_eq!(hollow.at(16, 20).0, 255);
+        // 左右不超出、空心的一定比實心的少
+        let sum = |m: &Mask| m.px.iter().map(|p| p.0 as u32).sum::<u32>();
+        assert!(sum(&hollow) < sum(&solid) && sum(&hollow) > 0);
+        let tick = check(16, 2.0);
+        assert!(tick.at(6, 10).0 > 200, "轉角");
+        assert_eq!(tick.at(0, 0).0, 0);
+    }
 
     #[test]
     fn icon_glyphs_are_single_private_use_characters() {

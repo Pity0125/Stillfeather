@@ -223,9 +223,14 @@ impl Finder {
         ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64
     }
 
+    fn created(&self) -> u64 {
+        let t = &self.data.ftCreationTime;
+        ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64
+    }
+
     fn entry(&self, dir: &Arc<str>) -> Entry {
         let a = self.attrs();
-        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, media: None, note: None, status: None }
+        Entry { name: self.name(), dir: dir.clone(), is_dir: a & FILE_ATTRIBUTE_DIRECTORY != 0, size: self.size(), modified: self.modified(), created: self.created(), is_link: self.is_link(), hidden: a & FILE_ATTRIBUTE_HIDDEN != 0, cloud: feather_core::entry::cloud_state(a, a & FILE_ATTRIBUTE_DIRECTORY != 0), media: None, note: None, status: None }
     }
 }
 
@@ -374,7 +379,7 @@ pub fn list_shares(server: &str, show_hidden: bool, sort_col: usize, desc: bool,
                 }
                 let name = unsafe { from_wide_ptr(it.shi1_netname) };
                 if !name.is_empty() {
-                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None, status: None });
+                    entries.push(Entry { name, dir: dir.clone(), is_dir: true, size: 0, modified: 0, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None });
                 }
             }
             unsafe {
@@ -942,7 +947,7 @@ pub fn menu_folders(path: &str, show_hidden: bool, sort_col: usize, desc: bool, 
     // 麵包屑的「網路」那一段：列出找到的電腦
     if path == paths::NETWORK_PAGE {
         let folders = super::network::computers(cancel)?.folders.into_iter().take(MENU_MAX_FOLDERS);
-        let entries = folders.map(|f| Entry { name: f.name, dir: Arc::from("\\\\"), is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None, status: None });
+        let entries = folders.map(|f| Entry { name: f.name, dir: Arc::from("\\\\"), is_dir: true, size: 0, modified: 0, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None });
         return Ok(MenuFolders { folders: entries.collect(), truncated: false });
     }
     // 麵包屑的電腦那一段（`\\nas`）：列出它分享的資料夾
@@ -1010,6 +1015,8 @@ pub const FOLDERID_PICTURES: GUID = GUID::from_u128(0x33E28130_4E1E_4676_835A_98
 pub const FOLDERID_MUSIC: GUID = GUID::from_u128(0x4BD8D571_6D19_48D3_BE97_422220080E43);
 pub const FOLDERID_VIDEOS: GUID = GUID::from_u128(0x18989B1D_99B5_455B_841C_AB7C74E4DDFC);
 pub const FOLDERID_SKYDRIVE: GUID = GUID::from_u128(0xA52BBA46_E9E1_435F_B3D9_28DAA648C0F6);
+/// 目前使用者的「開始功能表 › 程式集」
+pub const FOLDERID_PROGRAMS: GUID = GUID::from_u128(0xA77F5D77_2E2B_44C3_A6A2_ABA601054A51);
 
 pub fn known_folder(id: &GUID) -> Option<String> {
     unsafe {

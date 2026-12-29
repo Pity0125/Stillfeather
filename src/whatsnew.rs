@@ -15,6 +15,51 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.8",
+        items: &[
+            (
+                "詳細資料檢視可以像檔案總管一樣分組：「排序 › 分組方式」。",
+                "Details view can group files like File Explorer: Sort › Group by.",
+                "詳細表示で、エクスプローラーと同じようにファイルをグループ化できます（並べ替え › グループで表示）。",
+            ),
+            (
+                "側欄多了「專案」：各磁碟上標了狀態的檔案和資料夾列在同一頁，逾期的排最上面（有標狀態時才出現）。",
+                "New Projects page in the sidebar: everything with a status, from all drives, with overdue items on top (appears once something has a status).",
+                "サイドバーに「プロジェクト」が追加されました。すべてのドライブの状態付き項目が一覧になり、期限切れが一番上に表示されます（状態を付けた項目があるときだけ表示）。",
+            ),
+            (
+                "快速預覽和預覽窗格會播放 GIF 動畫。",
+                "Animated GIFs now play in quick preview and the preview pane.",
+                "クイックプレビューとプレビュー ウィンドウで GIF アニメーションが再生されます。",
+            ),
+            (
+                "iCloud 雲碟會和 OneDrive 一樣自動出現在「常用位置」。",
+                "iCloud Drive now appears in Favorites automatically, like OneDrive.",
+                "iCloud Drive が OneDrive と同じように自動でお気に入りに表示されます。",
+            ),
+            (
+                "雲端資料夾裡的項目會標出同步狀態，OneDrive 和 iCloud 雲碟的圖示也分得出來了。",
+                "Items in cloud folders now show their sync status, and OneDrive and iCloud Drive have their own icons.",
+                "クラウド フォルダー内の項目に同期状態が表示され、OneDrive と iCloud Drive のアイコンも区別できるようになりました。",
+            ),
+            (
+                "詳細資料檢視的每一欄都能拉寬並記住。",
+                "Every column in Details view can be resized and keeps its width.",
+                "詳細表示のすべての列で、幅を変更すると記憶されます。",
+            ),
+            (
+                "選日期改用新的日曆：可以直接打日期，點標題就能跳到任何年月。",
+                "Picking a date uses a new calendar: type the date, or click the title to jump to any year and month.",
+                "日付の選択が新しいカレンダーになりました。日付を直接入力でき、見出しをクリックすれば好きな年月に移動できます。",
+            ),
+            (
+                "安裝程式預設裝到 C:\\Program Files\\Stillfeather；裝在別處的，更新時會詢問要不要搬過去。",
+                "The installer now uses C:\\Program Files\\Stillfeather by default; if Stillfeather is installed elsewhere, updating asks whether to move it.",
+                "インストール先の初期設定が C:\\Program Files\\Stillfeather になりました。別の場所にある場合は、更新時に移動するか確認します。",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.7.1",
         items: &[
             (

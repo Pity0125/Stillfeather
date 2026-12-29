@@ -62,6 +62,7 @@ mod keys;
 mod mediacols;
 mod nav;
 mod network;
+mod projects;
 pub(super) use network::computer_names;
 mod notes;
 mod sizecol;
@@ -251,6 +252,10 @@ pub mod id {
     /// 右鍵選單的「移到新資料夾…」
     pub const MOVE_TO_NEW_FOLDER: u16 = 209;
     pub const NAME_FROM_FILES: u16 = 218;
+    /// 右鍵「加到開始功能表」（程式、捷徑）
+    pub const ADD_TO_START: u16 = 219;
+    /// 「專案」頁上找不到的項目：清掉它的狀態
+    pub const REMOVE_PROJECT: u16 = 279;
     /// 右鍵「狀態 ▸」：進行中、等待中、未開始、完成（STATUS_FIRST + 0～3，順序同 feather_core::status::State）、
     /// 到期日…、清除狀態
     pub const STATUS_FIRST: u16 = 226;
@@ -299,6 +304,10 @@ pub mod id {
     pub const SORT_NOTE: u16 = 276;
     pub const SORT_STATUS: u16 = 277;
     pub const SORT_DUE: u16 = 278;
+    /// 分組方式（GroupBy::ALL 的順序，310…315）與方向
+    pub const GROUP_FIRST: u16 = 310;
+    pub const GROUP_ASC: u16 = 316;
+    pub const GROUP_DESC: u16 = 317;
     /// 篩選籤「日期」選單：不限、DATE_PRESETS（281…）、自訂範圍
     pub const DATE_ANY: u16 = 280;
     pub const DATE_FIRST: u16 = 281;
@@ -311,7 +320,7 @@ pub mod id {
     pub const SHOW_EXTENSIONS: u16 = 261;
     /// 把目前的檢視設為所有資料夾的檢視（清掉個別資料夾的記錄）
     pub const VIEW_APPLY_ALL: u16 = 262;
-    /// 「檢視 › 名稱欄回到自動寬度」
+    /// 「檢視 › 欄寬回到自動」
     pub const NAME_WIDTH_AUTO: u16 = 210;
     /// 「檢視 › 顯示 › 相片資料夾用大圖示」
     pub const SHOW_MEDIA_ICONS: u16 = 263;
@@ -437,6 +446,8 @@ pub enum WorkerMsg {
     SearchDone { tab: TabId, generation: u64, result: Result<SearchSummary, FsError> },
     /// 最近使用的檔案讀好了（由新到舊，見 recent.rs）
     Recent { tab: TabId, generation: u64, entries: Vec<Entry> },
+    /// 「專案」頁上一批項目讀到的大小、修改時間（見 projects.rs）
+    Projects { tab: TabId, generation: u64, found: Vec<projects::Found> },
     /// 資源回收筒讀好了（見 recyclebin.rs）：清單項目、每一項的紀錄、是否超過上限
     Recycle { tab: TabId, generation: u64, entries: Vec<Entry>, items: Vec<BinItem>, truncated: bool },
     /// 資源回收筒自動重新讀取的結果（有變才換掉清單，見 watch.rs）
@@ -486,6 +497,7 @@ pub fn tab_model(side: Side) -> tabs::Model {
             .map(|id| match a.tabs.get(id) {
                 Some(t) if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").to_string(),
                 Some(t) if t.recent => tr!("最近使用", "Recent", "最近").to_string(),
+                Some(t) if t.projects => tr!("專案", "Projects", "プロジェクト").to_string(),
                 Some(t) => a.location_title(&t.display_path()),
                 None => String::new(),
             })
@@ -523,6 +535,7 @@ fn tab_icon(tab: Option<&Tab>, windows: bool) -> tabs::TabIcon {
         Some(t) if t.display_path() == paths::NETWORK_PAGE && !t.search_mode => (glyph::NETWORK, Some(Place::Network)),
         Some(t) if paths::unc_server(&t.display_path()).is_some() && !t.search_mode => (glyph::MONITOR, Some(Place::Computer)),
         Some(t) if t.recent => (glyph::HISTORY, Some(Place::Recent)),
+        Some(t) if t.projects => (glyph::STATUS, Some(Place::Projects)),
         Some(t) if t.recycle.is_some() => (glyph::DELETE, Some(Place::RecycleBin)),
         // 搜尋結果不是某個位置：兩種樣式都是放大鏡
         Some(t) if t.search_mode => (glyph::SEARCH, None),
@@ -572,6 +585,8 @@ pub(super) enum NodeKind {
     Header,
     Favorite { custom: bool },
     Drive,
+    /// 「專案」（有項目設了狀態才有）
+    Projects,
     /// 手機等沒有磁碟代號的裝置（見 win/device.rs）
     Device,
     Folder,
@@ -1285,9 +1300,11 @@ impl App {
         let share_list = paths::is_virtual_list(path);
         let selected = send(self.lists[side.index()], LVM_GETSELECTEDCOUNT, 0, 0) > 0;
         // 剪貼簿有檔案，或可以貼成檔案的圖片、文字
-        let paste = !share_list && !path.is_empty() && (super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content());
+        // 「專案」頁不是資料夾：不能新增、貼上
+        let projects = self.active_tab().is_some_and(|t| t.projects);
+        let paste = !share_list && !projects && !path.is_empty() && (super::clipboard::has_files() || super::clipboard::has_shell_items() || super::clipboard::has_content());
         // 順序同 create_children：新增資料夾、剪下、複製、貼上、重新命名、刪除、複製到另一欄、內容
-        let states = [!share_list && !path.is_empty(), selected && !share_list, selected && !share_list, paste, selected && !share_list, selected && !share_list, selected && !share_list, selected];
+        let states = [!share_list && !projects && !path.is_empty(), selected && !share_list, selected && !share_list, paste, selected && !share_list, selected && !share_list, selected && !share_list, selected];
         // 資源回收筒：只有「刪除」能按（永久刪除選取的項目），「新增資料夾」換成「清空回收筒」；還原在右鍵選單
         let recycle = self.active_in_recycle();
         for (i, (b, on)) in self.action_buttons.iter().zip(states).enumerate() {
@@ -1535,12 +1552,14 @@ impl App {
                 }
             }
             c if (id::SORT_NAME..=id::SORT_DESC).contains(&c) => self.sort_command(c),
+            c if (id::GROUP_FIRST..=id::GROUP_DESC).contains(&c) => self.group_command(c),
             id::NEW_FOLDER => self.new_folder(),
             id::EMPTY_BIN => self.empty_recycle_bin(),
             id::EDIT_NOTE => self.edit_note(),
             c if (id::STATUS_FIRST..=id::STATUS_CLEAR).contains(&c) => self.status_command(c),
             id::MOVE_TO_NEW_FOLDER => self.move_to_new_folder(),
             id::NAME_FROM_FILES => self.name_from_files(),
+            id::ADD_TO_START => self.add_to_start_menu(),
             id::CUT => self.clipboard_files(true),
             id::COPY => self.clipboard_files(false),
             id::PASTE => self.paste(),

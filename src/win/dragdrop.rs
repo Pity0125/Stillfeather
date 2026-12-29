@@ -691,6 +691,10 @@ impl App {
                 unsafe {
                     ScreenToClient(list, &mut p);
                 }
+                // 「專案」頁不接受拖放
+                if tab.projects {
+                    return Zone::None;
+                }
                 let mut ht = LVHITTESTINFO { pt: p, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
                 let index = send(list, LVM_HITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM);
                 let row = (index >= 0 && ht.flags & LVHT_ONITEM != 0).then(|| tab.row(index as usize)).flatten().filter(|_| tab.recycle.is_none());
@@ -724,7 +728,7 @@ impl App {
                             None => Zone::None,
                         },
                         // 最近使用的檔案不是資料夾，不能放東西進去
-                        NodeKind::Recent | NodeKind::Recycle | NodeKind::ThisPc | NodeKind::Network => Zone::None,
+                        NodeKind::Recent | NodeKind::Projects | NodeKind::Recycle | NodeKind::ThisPc | NodeKind::Network => Zone::None,
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }

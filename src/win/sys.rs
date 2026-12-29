@@ -863,6 +863,7 @@ pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_MOUSEHWHEEL: u32 = 0x020E;
 pub const WM_CAPTURECHANGED: u32 = 0x0215;
 pub const WM_DEVICECHANGE: u32 = 0x0219;
+pub const WM_MOUSEHOVER: u32 = 0x02A1;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_DPICHANGED: u32 = 0x02E0;
 pub const WM_THEMECHANGED: u32 = 0x031A;
@@ -966,6 +967,7 @@ pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 pub const VK_ESCAPE: u32 = 0x1B;
 pub const VK_SPACE: u32 = 0x20;
 pub const VK_DELETE: u32 = 0x2E;
+pub const VK_BACK: u32 = 0x08;
 /// 輸入法（例如注音）先處理了這個按鍵；原本的按鍵用 ImmGetVirtualKey 取回
 pub const VK_PROCESSKEY: u32 = 0xE5;
 pub const GCS_COMPSTR: u32 = 0x0008;
@@ -1283,16 +1285,8 @@ pub const ICC_TREEVIEW_CLASSES: u32 = 0x2;
 pub const ICC_BAR_CLASSES: u32 = 0x4;
 pub const ICC_TAB_CLASSES: u32 = 0x8;
 pub const ICC_STANDARD_CLASSES: u32 = 0x4000;
-pub const ICC_DATE_CLASSES: u32 = 0x100;
 /// 一週的第一天：「0」是星期一……「6」是星期日
 pub const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x100C;
-pub const DATETIMEPICK_CLASS: &str = "SysDateTimePick32";
-pub const DTS_SHORTDATEFORMAT: u32 = 0x0;
-pub const DTS_SHOWNONE: u32 = 0x2;
-pub const DTM_GETSYSTEMTIME: u32 = 0x1001;
-pub const DTM_SETSYSTEMTIME: u32 = 0x1002;
-pub const GDT_VALID: usize = 0;
-pub const GDT_NONE: usize = 1;
 
 pub const ILC_MASK: u32 = 0x1;
 pub const ILC_COLOR32: u32 = 0x20;
@@ -1354,6 +1348,7 @@ pub const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
 pub const LVM_GETTOOLTIPS: u32 = 0x104E;
 pub const LVM_SETHOTITEM: u32 = 0x103C;
 pub const LVM_GETHOTITEM: u32 = 0x103D;
+pub const LVM_GETSELECTIONMARK: u32 = 0x1042;
 pub const LVM_SETSELECTIONMARK: u32 = 0x1043;
 pub const LVM_INSERTCOLUMNW: u32 = 0x1061;
 pub const LVM_EDITLABELW: u32 = 0x1076;
@@ -1454,6 +1449,17 @@ pub const CLR_NONE: COLORREF = 0xFFFF_FFFF;
 pub const ILD_TRANSPARENT: u32 = 0x1;
 pub const HDM_GETITEMCOUNT: u32 = 0x1200;
 pub const HDM_GETITEMRECT: u32 = 0x1207;
+pub const HDM_HITTEST: u32 = 0x1206;
+pub const HHT_ONDIVIDER: u32 = 0x0004;
+pub const HHT_ONDIVOPEN: u32 = 0x0008;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HDHITTESTINFO {
+    pub pt: POINT,
+    pub flags: u32,
+    pub iItem: i32,
+}
 
 // Tree-view
 pub const TVS_HASBUTTONS: u32 = 0x0001;
@@ -2168,4 +2174,10 @@ mod layout_tests {
         assert_eq!(g.data3, 0x442f);
         assert_eq!(g.data4, [0x80, 0xc4, 0x8a, 0x59, 0xc3, 0x0c, 0x46, 0x3b]);
     }
+}
+
+#[link(name = "imm32")]
+extern "system" {
+    /// `himc` 傳 0 是拿掉這個視窗的輸入法（日期欄打數字時不要變成注音）
+    pub fn ImmAssociateContext(hwnd: HWND, himc: isize) -> isize;
 }

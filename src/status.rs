@@ -386,6 +386,32 @@ impl Statuses {
     }
 }
 
+/// 專案頁的「到期順序」（小的在前）：逾期 → 有到期日（近的在前）→ 沒有到期日 → 完成
+pub fn project_rank(mark: Mark, today: Ymd) -> u32 {
+    // 1601-01-01 到最晚的日期（9999-12-31）不到 2^22 天
+    const SPAN: u32 = 1 << 24;
+    let day = |d: Ymd| (d.days() + 200_000) as u32;
+    match (mark.state(), mark.due()) {
+        (State::Done, due) => 3 * SPAN + due.map_or(0, day),
+        (_, None) => 2 * SPAN,
+        (_, Some(due)) if mark.overdue(today).is_some() => day(due),
+        (_, Some(due)) => SPAN + day(due),
+    }
+}
+
+/// 專案頁的一列：只用記下來的路徑（大小、修改時間、還在不在之後在背景讀）。資料夾或檔案先看有沒有副檔名猜。
+/// 磁碟根目錄等沒有上一層的路徑回傳 None
+pub fn project_entry(path: &str, dirs: &mut std::collections::HashMap<String, std::sync::Arc<str>>) -> Option<Entry> {
+    let dir = paths::parent(path)?;
+    let name = paths::file_name(path);
+    if name.is_empty() {
+        return None;
+    }
+    let dir = dirs.entry(dir).or_insert_with_key(|d| std::sync::Arc::from(d.as_str())).clone();
+    let is_dir = paths::extension_lower(name).is_empty();
+    Some(Entry { name: name.into(), dir, is_dir, size: 0, modified: 0, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None })
+}
+
 /// `2026-12-31`
 fn parse_date(text: &str) -> Option<Ymd> {
     let mut parts = text.split('-');
@@ -407,6 +433,36 @@ mod tests {
 
     fn mark(state: State, due: Option<Ymd>) -> Mark {
         Mark::new(state, due)
+    }
+
+    #[test]
+    fn projects_are_ordered_overdue_then_soon_then_undated_then_done() {
+        let today = day(2026, 12, 29);
+        let order = [
+            mark(State::Doing, Some(day(2026, 11, 1))),
+            mark(State::Waiting, Some(day(2026, 12, 28))),
+            mark(State::Todo, Some(day(2026, 12, 29))),
+            mark(State::Doing, Some(day(2027, 3, 1))),
+            mark(State::Doing, None),
+            mark(State::Done, None),
+            mark(State::Done, Some(day(2020, 1, 1))),
+            mark(State::Done, Some(day(9999, 12, 31))),
+        ];
+        let ranks: Vec<u32> = order.iter().map(|m| project_rank(*m, today)).collect();
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+        // 1970 以前的日期也排得對
+        assert!(project_rank(mark(State::Doing, Some(day(1601, 1, 1))), today) < ranks[0]);
+    }
+
+    #[test]
+    fn project_rows_come_from_the_recorded_path() {
+        let mut dirs = std::collections::HashMap::new();
+        let folder = project_entry("C:\\work\\春日咖啡", &mut dirs).unwrap();
+        let file = project_entry("C:\\work\\報價.xlsx", &mut dirs).unwrap();
+        assert!(folder.is_dir && !file.is_dir);
+        assert_eq!(folder.full_path(), "C:\\work\\春日咖啡");
+        assert!(std::sync::Arc::ptr_eq(&folder.dir, &file.dir));
+        assert!(project_entry("D:\\", &mut dirs).is_none());
     }
 
     #[test]

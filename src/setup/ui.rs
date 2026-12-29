@@ -19,6 +19,8 @@ const PRIMARY: u16 = 1;
 const CANCEL: u16 = 2;
 const BROWSE: u16 = 3;
 const PATH: u16 = 4;
+/// 建議搬到 Program Files 時的「留在原位置」
+const KEEP: u16 = 5;
 const CHK_DEFAULT: u16 = 10;
 const CHK_DESKTOP: u16 = 11;
 const CHK_START: u16 = 12;
@@ -30,6 +32,10 @@ static ICO: &[u8] = include_bytes!("../../assets/FeatherFiles.ico");
 const BASE_W: i32 = 560;
 /// 更新完成後自動重新開啟 Stillfeather 的計時器
 const DONE_TIMER: usize = 1;
+/// WM_APP_DONE 的 wParam：這次搬了家／Windows 整合被關掉了／舊位置有檔案刪不掉
+const MOVED: usize = 1;
+const TURNED_OFF: usize = 2;
+const LEFTOVER: usize = 4;
 const BASE_H: i32 = 466;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +48,8 @@ pub enum Flow {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    /// 目前裝在 Program Files 外面：先問要不要搬進去
+    Offer,
     Start,
     Working,
     Done,
@@ -146,6 +154,12 @@ struct Wizard {
     edit_brush: HBRUSH,
     args: SetupArgs,
     dir: String,
+    /// 原本的安裝位置（只有建議搬家時有）
+    old_dir: String,
+    /// 使用者選了搬到 Program Files
+    moving: bool,
+    /// 搬家的結果（WM_APP_DONE 的旗標）
+    moved: usize,
     default_fm: bool,
     /// 其他程式開啟或儲存檔案時也用 Stillfeather（預設不勾；已經選過的照原本的選擇）
     picker: bool,
@@ -240,18 +254,30 @@ fn run(flow: Flow, args: SetupArgs, dir: String, default_fm: bool, desktop: bool
         let edit = CreateWindowExW(0, edit_class.as_ptr(), text.as_ptr(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd, EDIT_ID as HMENU, hinst, std::ptr::null());
         SendMessageW(edit, WM_SETFONT, fonts.body as WPARAM, 1);
         let was_running = flow == Flow::Uninstall && ops::app_running();
+        // 已經裝在 Program Files 外面：先建議搬進去（安裝畫面指定了別的位置時不問）
+        let old_dir = match flow {
+            Flow::Update => Some(dir.clone()),
+            Flow::Install if args.dir.is_none() => ops::installed_at(),
+            _ => None,
+        }
+        .filter(|d| ops::move_offer(d, matches!(flow, Flow::Install)));
+        let page = if old_dir.is_some() { Page::Offer } else { Page::Start };
+        let old_dir = old_dir.unwrap_or_default();
         let picker = args.file_picker.unwrap_or_else(ops::picker_choice);
         let wiz = Box::new(Wizard {
             hwnd,
             edit,
             flow,
-            page: Page::Start,
+            page,
             dpi,
             edit_brush: CreateSolidBrush(pal.surface),
             pal,
             fonts,
             args,
             dir,
+            old_dir,
+            moving: false,
+            moved: 0,
             default_fm,
             picker,
             desktop,
@@ -282,7 +308,7 @@ fn run(flow: Flow, args: SetupArgs, dir: String, default_fm: bool, desktop: bool
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
-        if flow == Flow::Update {
+        if flow == Flow::Update && page == Page::Start {
             wiz.start();
         }
 
@@ -470,6 +496,11 @@ impl Wizard {
                 w.push(button(PRIMARY, primary_rect, tr!("解除安裝", "Uninstall", "アンインストール"), true));
             }
             (Flow::Update, Page::Start) => {}
+            (_, Page::Offer) => {
+                let keep_w = self.s(160);
+                w.push(button(KEEP, RECT::new(primary_rect.left - self.s(10) - keep_w, by, keep_w, bh), tr!("留在原位置", "Keep it here", "今の場所のままにする"), false));
+                w.push(button(PRIMARY, primary_rect, tr!("搬過去", "Move it", "移動する"), true));
+            }
             (_, Page::Working) => {}
             (flow, Page::Done) => {
                 let ok = matches!(self.outcome, Some(Ok(_)));
@@ -522,8 +553,27 @@ impl Wizard {
         let footer_top = c.height() - self.s(60);
         let ok = matches!(self.outcome, Some(Ok(_)));
         let (title, body): (String, String) = match (self.flow, self.page) {
+            (_, Page::Offer) => (
+                tr!("建議搬到 Program Files", "Move to Program Files?", "Program Filesへの移動をおすすめします").into(),
+                trf!(
+                    "WPS 等程式只能啟動裝在 Program Files 的程式，裝在目前的位置時，它們的「開啟檔案所在位置」會跳錯。\n\n目前位置：{}\n\n搬過去會重新安裝到 Program Files 並刪掉舊的程式檔案，設定和備註都保留。\nWindows 整合（預設檔案總管、開啟／儲存視窗）會關掉，要到設定重新打開。\n安裝和以後每次更新，都要按一次系統管理員確認。",
+                    "Programs such as WPS can only start programs installed in Program Files, so their “Open file location” fails while Stillfeather is where it is.\n\nCurrent location: {}\n\nMoving reinstalls it to Program Files and deletes the old program files. Settings and notes are kept.\nWindows integration (default file manager, Open and Save dialogs) is turned off; turn it back on in Settings.\nInstalling and every later update ask for administrator permission.",
+                    "WPSなどのプログラムはProgram Files内のプログラムしか起動できないため、今の場所では「ファイルの場所を開く」がエラーになります。\n\n今の場所：{}\n\n移動するとProgram Filesに再インストールし、古いプログラムファイルを削除します。設定とメモは残ります。\nWindowsとの統合（既定のファイルマネージャー、開く・保存ダイアログ）はオフになるので、設定でオンに戻してください。\nインストールと今後の更新では管理者の許可が必要です。",
+                    self.old_dir
+                ),
+            ),
             (Flow::Install, Page::Start) => (tr!("選擇安裝位置", "Choose where to install", "インストール先を選択").into(), String::new()),
             (Flow::Install, Page::Working) => (tr!("正在安裝…", "Installing…", "インストールしています…").into(), String::new()),
+            (Flow::Install | Flow::Update, Page::Done) if ok && self.moved & MOVED != 0 => {
+                let mut b = trf!("Stillfeather 現在裝在\n{}", "Stillfeather is now installed in\n{}", "Stillfeatherのインストール先\n{}", self.dir);
+                if self.moved & TURNED_OFF != 0 {
+                    b.push_str(tr!("\n\n已把 Windows 整合（預設檔案總管、開啟／儲存視窗）關掉了。要使用的話，開啟 Stillfeather 後到「設定」重新打開。", "\n\nWindows integration (default file manager, Open and Save dialogs) has been turned off. To use it again, open Stillfeather and turn it on in Settings.", "\n\nWindowsとの統合（既定のファイルマネージャー、開く・保存ダイアログ）はオフになりました。使う場合は、Stillfeatherを開いて「設定」でオンに戻してください。"));
+                }
+                if self.moved & LEFTOVER != 0 {
+                    b.push_str(&trf!("\n\n舊資料夾裡有檔案刪不掉，可以自己刪除：\n{}", "\n\nSome files in the old folder couldn't be deleted; you can delete it yourself:\n{}", "\n\n古いフォルダーに削除できないファイルがあります。手動で削除できます：\n{}", self.old_dir));
+                }
+                (tr!("已搬到 Program Files", "Moved to Program Files", "Program Filesに移動しました").into(), b)
+            }
             (Flow::Install, Page::Done) if ok => {
                 let mut b = trf!("Stillfeather 已安裝到\n{}", "Stillfeather was installed to\n{}", "Stillfeatherは次の場所にインストールされました\n{}", self.dir);
                 if self.default_fm {
@@ -557,12 +607,13 @@ impl Wizard {
         if !body.is_empty() {
             // 下方有「立即開啟」勾選時留出位置
             let bottom = if self.widgets.iter().any(|w| w.id == CHK_LAUNCH) { self.s(346) } else { footer_top - self.s(12) };
-            text(dc, &body, &body_rect(self.s(140), bottom), self.fonts.body, p.ink, DT_LEFT | DT_WORDBREAK);
+            let top = if self.page == Page::Offer { self.s(136) } else { self.s(140) };
+            text(dc, &body, &body_rect(top, bottom), self.fonts.body, p.ink, DT_LEFT | DT_WORDBREAK);
         }
         match self.page {
             Page::Start if self.flow == Flow::Install => {
                 text(dc, tr!("安裝位置", "Install location", "インストール先"), &body_rect(self.s(132), self.s(152)), self.fonts.small, p.muted, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-                let note = tr!("預設裝在你的使用者資料夾，不需要系統管理員權限；選 Program Files 等位置時會請你允許。", "Installs to your user folder by default, so no administrator permission is needed; you'll be asked to allow it if you pick a location such as Program Files.", "既定ではユーザーフォルダーにインストールするため、管理者権限は不要です。\nProgram Filesなどの場所を選んだ場合は、許可を求められます。");
+                let note = tr!("裝在 Program Files 需要系統管理員確認；沒有權限可以改選使用者資料夾。", "Program Files needs administrator permission, or pick a folder of your own.", "Program Filesには管理者の許可が必要です。\n権限がない場合はユーザーフォルダーを選んでください。");
                 // 日文比較長，分兩行寫（勾選框從 232 開始）
                 if feather_core::i18n::lang() == feather_core::i18n::Lang::Japanese {
                     text(dc, note, &body_rect(self.s(198), self.s(232)), self.fonts.small, p.muted, DT_LEFT | DT_WORDBREAK);
@@ -678,7 +729,11 @@ impl Wizard {
                 true
             }
             VK_ESCAPE => {
-                if self.page != Page::Working {
+                if self.page == Page::Offer {
+                    unsafe {
+                        PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+                    }
+                } else if self.page != Page::Working {
                     if self.widgets.iter().any(|w| w.id == CANCEL) {
                         self.activate(CANCEL);
                     } else {
@@ -709,12 +764,32 @@ impl Wizard {
                 DestroyWindow(self.hwnd);
                 return;
             },
+            KEEP => {
+                ops::keep_current_dir();
+                self.page = Page::Start;
+                if self.flow == Flow::Update {
+                    self.start();
+                } else {
+                    self.layout();
+                }
+                return;
+            }
             PRIMARY => match self.page {
+                Page::Offer => {
+                    self.moving = true;
+                    self.dir = ops::program_files_install_dir();
+                    self.start();
+                    return;
+                }
                 Page::Start => self.start(),
                 Page::Done => {
                     // 更新：不論成功與否都重新開啟 Stillfeather（失敗時開的是原本那一版）
                     let ok = matches!(self.outcome, Some(Ok(_)));
                     if (self.flow == Flow::Install && ok && self.launch) || self.flow == Flow::Update {
+                        // 搬家沒成功：開原本那一份
+                        if !ok && self.moving {
+                            self.dir = self.old_dir.clone();
+                        }
                         ops::launch_app(&self.dir);
                     }
                     unsafe {
@@ -802,13 +877,32 @@ impl Wizard {
                 drop(Box::from_raw(b));
             }
         };
-        let post_done = move |r: Result<Vec<String>, String>| unsafe {
+        let post_done = move |r: Result<Vec<String>, String>, moved: usize| unsafe {
             let b = Box::into_raw(Box::new(r));
-            if PostMessageW(hwnd, WM_APP_DONE, 0, b as LPARAM) == 0 {
+            if PostMessageW(hwnd, WM_APP_DONE, moved, b as LPARAM) == 0 {
                 drop(Box::from_raw(b));
             }
         };
+        let post_installed = move |r: Result<Option<ops::Moved>, String>| {
+            let flags = match &r {
+                Ok(Some(m)) => MOVED | if m.turned_off { TURNED_OFF } else { 0 } | if m.leftover { LEFTOVER } else { 0 },
+                _ => 0,
+            };
+            post_done(r.map(|_| Vec::new()), flags);
+        };
+        // 搬家和更新都沒有選項畫面：沒指定的捷徑照舊，整合選項見 ops::move_install
+        let install_as_is = |dir: String| {
+            let opts = InstallOptions { dir, default_fm: None, picker: None, desktop: None, start_menu: None };
+            std::thread::spawn(move || {
+                unsafe {
+                    CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);
+                }
+                let mut progress = post_progress;
+                post_installed(ops::install_with_elevation(&opts, elevated, &mut progress));
+            });
+        };
         match self.flow {
+            _ if self.moving => install_as_is(self.dir.clone()),
             Flow::Install => {
                 let prot = ops::protected_dirs();
                 let prot: Vec<&str> = prot.iter().map(String::as_str).collect();
@@ -827,22 +921,11 @@ impl Wizard {
                         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);
                     }
                     let mut progress = post_progress;
-                    let r = ops::install_with_elevation(&opts, elevated, &mut progress).map(|_| Vec::new());
-                    post_done(r);
+                    post_installed(ops::install_with_elevation(&opts, elevated, &mut progress));
                 });
             }
-            Flow::Update => {
-                // 維持原本的預設檔案總管設定與捷徑
-                let opts = InstallOptions { dir: self.dir.clone(), default_fm: None, picker: None, desktop: None, start_menu: None };
-                std::thread::spawn(move || {
-                    unsafe {
-                        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);
-                    }
-                    let mut progress = post_progress;
-                    let r = ops::install_with_elevation(&opts, elevated, &mut progress).map(|_| Vec::new());
-                    post_done(r);
-                });
-            }
+            // 維持原本的預設檔案總管設定與捷徑
+            Flow::Update => install_as_is(self.dir.clone()),
             Flow::Uninstall => {
                 let dir = self.dir.clone();
                 std::thread::spawn(move || {
@@ -850,7 +933,7 @@ impl Wizard {
                         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);
                     }
                     let mut progress = post_progress;
-                    post_done(ops::uninstall_with_elevation(&dir, elevated, &mut progress));
+                    post_done(ops::uninstall_with_elevation(&dir, elevated, &mut progress), 0);
                 });
             }
         }
@@ -1053,11 +1136,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             wz.exit_code = if result.is_ok() { 0 } else { 1 };
             let ok = result.is_ok();
             wz.outcome = Some(*result);
+            wz.moved = wparam;
             wz.page = Page::Done;
             wz.layout();
             SetForegroundWindow(hwnd);
             // 更新成功：顯示一下「已更新」就自動重新開啟 Stillfeather
-            if ok && wz.flow == Flow::Update {
+            // 搬了家要讓使用者看到說明，按「完成」才開啟
+            if ok && wz.flow == Flow::Update && wz.moved & MOVED == 0 {
                 SetTimer(hwnd, DONE_TIMER, 250, std::ptr::null());
             }
             0
@@ -1085,6 +1170,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_CLOSE => {
             // 安裝或解除安裝進行中不能關閉
             if wz.page != Page::Working {
+                // 更新時在建議畫面就關掉：不更新，重新開啟原本的 Stillfeather
+                if wz.page == Page::Offer && wz.flow == Flow::Update {
+                    ops::launch_app(&wz.dir);
+                }
                 DestroyWindow(hwnd);
             }
             0

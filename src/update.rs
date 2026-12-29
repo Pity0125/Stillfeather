@@ -206,13 +206,18 @@ pub struct Manifest {
     pub notes: String,
     /// 英文的更新說明（`notes_en`，可以沒有）。0.1.2 以前的版本不認得這個欄位，會直接略過
     pub notes_en: String,
+    /// 日文的更新說明（`notes_ja`，可以沒有）。0.2.7.1 以前的版本不認得這個欄位，日文介面看到的是英文的
+    pub notes_ja: String,
 }
 
 impl Manifest {
     /// 要顯示的更新說明：依介面語言選，那個語言沒有寫就用另一個。简体中文由繁體的說明轉換。
-    /// 日本語の說明はないので英文を優先する。
+    /// 日文介面先用日文的，沒有時用英文的。
     pub fn notes_for(&self, lang: crate::i18n::Lang) -> String {
         use crate::i18n::Lang;
+        if lang == Lang::Japanese && !self.notes_ja.is_empty() {
+            return self.notes_ja.clone();
+        }
         let english_first = matches!(lang, Lang::English | Lang::Japanese);
         let (first, other) = if english_first { (&self.notes_en, &self.notes) } else { (&self.notes, &self.notes_en) };
         let (text, chinese) = if first.is_empty() { (other, english_first) } else { (first, !english_first) };
@@ -225,7 +230,7 @@ impl Manifest {
 }
 
 /// 解析並檢查 update.json：
-/// `{"version":"0.2.0","url":"https://…/StillfeatherSetup.exe","sha256":"<64 個十六進位字元>","size":1773056,"notes":"…","notes_en":"…"}`
+/// `{"version":"0.2.0","url":"https://…/StillfeatherSetup.exe","sha256":"<64 個十六進位字元>","size":1773056,"notes":"…","notes_en":"…","notes_ja":"…"}`
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     let bad = |what: &str| trf!("更新資訊格式不正確：{what}。", "The update information is invalid: {what}.", "更新情報が無効です: {what}。");
     if text.len() as u64 > MAX_MANIFEST_BYTES {
@@ -256,7 +261,8 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     };
     let notes = text_field("notes")?;
     let notes_en = text_field("notes_en")?;
-    Ok(Manifest { version, url, sha256, size, notes, notes_en })
+    let notes_ja = text_field("notes_ja")?;
+    Ok(Manifest { version, url, sha256, size, notes, notes_en, notes_ja })
 }
 
 /// 更新說明：統一換行、去掉控制字元，太長就截斷
@@ -530,6 +536,15 @@ mod tests {
         let m = parse_manifest(&both).unwrap();
         assert_eq!(m.notes_for(Lang::Traditional), "新增 Office 預覽");
         assert_eq!(m.notes_for(Lang::English), "Office preview\nWin+E fix");
+        // 沒有日文說明：日文介面顯示英文的
+        assert_eq!(m.notes_ja, "");
+        assert_eq!(m.notes_for(Lang::Japanese), "Office preview\nWin+E fix");
+        // 有日文說明：只有日文介面用它
+        let three = manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes":"新增 Office 預覽","notes_en":"Office preview","notes_ja":"Officeのプレビュー\r\nWin+Eの修正""#);
+        let m = parse_manifest(&three).unwrap();
+        assert_eq!(m.notes_for(Lang::Japanese), "Officeのプレビュー\nWin+Eの修正");
+        assert_eq!(m.notes_for(Lang::English), "Office preview");
+        assert_eq!(m.notes_for(Lang::Traditional), "新增 Office 預覽");
         // 只有英文說明：中文介面也顯示英文的（總比沒有好）
         let en_only = parse_manifest(&manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes_en":"Office preview""#)).unwrap();
         assert_eq!(en_only.notes_for(Lang::Traditional), "Office preview");
@@ -545,6 +560,7 @@ mod tests {
             manifest_json("0.2.0", "https://a/b", SHA, "999999999999", ""),
             manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes":5"#),
             manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes_en":["x"]"#),
+            manifest_json("0.2.0", "https://a/b", SHA, "1", r#","notes_ja":1"#),
             r#"{"version":"0.2.0"}"#.to_string(),
             "not json".to_string(),
             "x".repeat(70_000),

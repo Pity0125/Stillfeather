@@ -5,6 +5,35 @@ use crate::paths;
 use crate::status::Mark;
 use std::sync::Arc;
 
+/// 雲端同步資料夾（OneDrive、iCloud 雲碟）裡的項目在這台電腦上的狀態，由檔案屬性判斷，和檔案總管的「狀態」相同
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloudState {
+    /// 內容在這台電腦上（空間不夠時 Windows 可以再收回雲端）
+    #[default]
+    Local,
+    /// 只在雲端，打開時才下載
+    Online,
+    /// 設成「永遠保留在此裝置上」
+    Pinned,
+}
+
+/// `attrs` 是 Win32 的 FILE_ATTRIBUTE_*。只有在雲端同步資料夾裡的項目才用這個結果（見 sidebar::in_cloud）
+pub fn cloud_state(attrs: u32, is_dir: bool) -> CloudState {
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const PINNED: u32 = 0x8_0000;
+    const UNPINNED: u32 = 0x10_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    if attrs & PINNED != 0 {
+        CloudState::Pinned
+    } else if attrs & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 || (is_dir && attrs & UNPINNED != 0) {
+        // 「釋出空間」的資料夾只帶 UNPINNED；檔案帶 UNPINNED 但內容還在時仍算在電腦上
+        CloudState::Online
+    } else {
+        CloudState::Local
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub name: String,
@@ -14,10 +43,14 @@ pub struct Entry {
     pub size: u64,
     /// FILETIME（100 奈秒，UTC，自 1601 年起）。
     pub modified: u64,
+    /// 建立時間（FILETIME）；只有分組用到，拿不到時是 0
+    pub created: u64,
     /// 重新解析點（符號連結、junction、部分雲端位置）。
     pub is_link: bool,
     /// 隱藏的項目（清單上圖示和名稱淡一點，和檔案總管相同）
     pub hidden: bool,
+    /// 雲端同步的狀態（只有雲端資料夾裡的項目畫出來）
+    pub cloud: CloudState,
     /// 圖片、影片與音樂的屬性（拍攝日期、尺寸、長度）：在背景讀到後才補上；讀過但沒有資料時各欄是 0（見 media.rs）
     pub media: Option<Arc<Media>>,
     /// 使用者寫的備註（見 notes.rs）；清單讀好後才掛上
@@ -88,12 +121,23 @@ pub fn is_listed(attrs: u32, show_hidden: bool, show_protected: bool) -> bool {
 
 #[cfg(test)]
 pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entry {
-    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, is_link: false, hidden: false, media: None, note: None, status: None }
+    Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_state_reads_the_sync_attributes() {
+        const ARCHIVE: u32 = 0x20;
+        assert_eq!(cloud_state(ARCHIVE, false), CloudState::Local);
+        assert_eq!(cloud_state(ARCHIVE | 0x40_0000, false), CloudState::Online);
+        assert_eq!(cloud_state(0x10 | 0x10_0000, true), CloudState::Online);
+        // 檔案設了釋出空間但內容還在
+        assert_eq!(cloud_state(ARCHIVE | 0x10_0000, false), CloudState::Local);
+        assert_eq!(cloud_state(ARCHIVE | 0x8_0000, false), CloudState::Pinned);
+    }
 
     #[test]
     fn protected_system_files_stay_hidden() {

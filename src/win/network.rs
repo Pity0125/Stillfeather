@@ -95,7 +95,7 @@ fn enumerate(cancel: &AtomicBool) -> Result<Vec<Entry>, FsError> {
                     (name, device_dir.clone(), kind)
                 }
             };
-            let entry = Entry { name, dir, is_dir: true, size: 0, modified: 0, is_link: false, hidden: false, media: None, note: None, status: None };
+            let entry = Entry { name, dir, is_dir: true, size: 0, modified: 0, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None };
             let icon = icon_index(&pidl);
             found.insert(paths::path_key(&entry.full_path()), Info { kind, icon, computer, pidl: pidl.into() });
             out.push(entry);

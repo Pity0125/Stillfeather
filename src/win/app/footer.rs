@@ -39,6 +39,7 @@ impl App {
             let q = t.query.trim();
             let title = match (t.search_global, q.is_empty()) {
                 _ if t.recent => tr!("最近使用的檔案", "Recent files", "最近使用したファイル").into(),
+                _ if t.projects => tr!("專案", "Projects", "プロジェクト").into(),
                 _ if t.recycle.is_some() => tr!("資源回收筒", "Recycle Bin", "ごみ箱").into(),
                 (true, false) => trf!("在整台電腦搜尋「{}」", "Searching the whole PC for “{}”", "PC全体で「{}」を検索中", q),
                 (false, false) => trf!("搜尋「{}」", "Search “{}”", "「{}」を検索", q),
@@ -47,7 +48,7 @@ impl App {
             };
             // 搜尋完成、有篩選條件：「找到 86 個 · 篩選：文件、本週、> 10 MB · 清除篩選」
             if filtered && !t.searching && !feather_core::i18n::is_problem_status(&t.status) {
-                let n = t.row_count();
+                let n = t.item_count();
                 let mut parts =
                     vec![if n == 0 { tr!("找不到符合的項目", "Nothing matches", "一致するものはありません").to_string() } else { trn!(n; "找到 {} 個", "Found {}", "Found {}", "{}件見つかりました", group_digits(n as u64)) }];
                 if t.truncated {
@@ -55,6 +56,10 @@ impl App {
                 }
                 parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
                 return (title, parts.join(" · "), true);
+            }
+            // 「專案」頁：直接寫幾個、幾個逾期
+            if t.projects {
+                return (t.status.clone(), String::new(), false);
             }
             return (title, t.status.clone(), false);
         }
@@ -79,7 +84,7 @@ impl App {
             parts.push(trf!("{} 個無法讀取", "{} unreadable", "{} 件を読み取れません", group_digits(t.skipped as u64)));
         }
         if filtered {
-            let n = t.row_count();
+            let n = t.item_count();
             parts.push(trf!("篩選：{}", "Filters: {}", "フィルター: {}", t.condition_text()));
             parts.push(if n == 0 { tr!("沒有符合的項目", "Nothing matches", "一致するものはありません").into() } else { trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(n as u64)) });
             // 邊打邊篩時提示 Enter 會搜尋到哪裡
@@ -96,7 +101,7 @@ impl App {
         }
         if t.pick.as_ref().is_some_and(|p| !p.is_all()) {
             // 選擇器的檔案類型藏起了一些檔案
-            parts.push(trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(t.row_count() as u64)));
+            parts.push(trf!("顯示 {} 項", "Showing {}", "{} を表示中", group_digits(t.item_count() as u64)));
         }
         (title, parts.join(" · "), false)
     }
@@ -157,7 +162,14 @@ impl App {
             return self.network_footer(side, count);
         }
         if count == 1 {
+            let gone = self.selection_gone(side);
             if let Some(e) = self.selected_entries(side).into_iter().next() {
+                // 「專案」頁上找不到的：沒有大小和日期可寫
+                if gone {
+                    let mut parts = vec![e.name.clone(), tr!("找不到這個位置", "Location not found", "場所が見つかりません").to_string()];
+                    parts.extend(e.status.map(|mark| feather_core::status::summary_with_date(mark, local_today())));
+                    return FooterInfo { title: tr!("已選取 1 個項目", "1 item selected", "1個の項目を選択中").to_string(), detail: parts.join(" · "), link: false };
+                }
                 let mut parts = vec![e.name.clone(), e.type_label()];
                 // 資源回收筒的資料夾：大小用刪除時記下的（裡面的不再重算）
                 if !e.is_dir || (self.active_in_recycle() && e.size > 0) {

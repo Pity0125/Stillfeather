@@ -107,7 +107,7 @@ impl App {
     pub(in crate::win) fn crumb_context_menu(&mut self, pt: POINT) {
         self.close_crumb_menu();
         // 「最近使用的檔案」「資源回收筒」沒有資料夾路徑
-        if self.active_tab().is_none_or(|t| t.recent || t.recycle.is_some()) {
+        if self.active_tab().is_none_or(|t| t.page_list() || t.recycle.is_some()) {
             return;
         }
         let segments = crumb_model();

@@ -355,12 +355,14 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
     let min_w = t.st(88);
     let max_w = t.st(220);
     let n = model.titles.len();
+    let avail = (right - left - plus_w - t.s(4)).max(min_w);
+    // 分頁少的時候短名稱（2025、2026…）也給寬一點，點得到分頁又不會誤按到 ×；分頁多了跟著縮回最窄
+    let roomy = (avail / n.max(1) as i32).clamp(min_w, t.st(160));
     let natural: Vec<i32> = model
         .titles
         .iter()
-        .map(|title| (theme::text_width(hdc, title, t.fonts.body) + t.st(12) + icon_width() + t.s(6 + 18 + 8)).clamp(min_w, max_w))
+        .map(|title| (theme::text_width(hdc, title, t.fonts.body) + t.st(12) + icon_width() + t.s(6 + 18 + 8)).clamp(min_w, max_w).max(roomy))
         .collect();
-    let avail = (right - left - plus_w - t.s(4)).max(min_w);
     let total: i32 = natural.iter().sum();
     let close_box = |tab: &RECT| {
         let size = t.s(18);

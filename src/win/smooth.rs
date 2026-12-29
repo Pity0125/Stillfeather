@@ -17,6 +17,9 @@ use super::theme::fill;
 enum Key {
     Rect { w: i32, h: i32, ew: i32, eh: i32, border: bool },
     Tab { span: i32, height: i32, corner: i32, flare: i32, outline: bool },
+    /// `stroke` 是百分之一像素
+    Cloud { w: i32, h: i32, stroke: i32 },
+    Check { size: i32 },
 }
 
 /// 覆蓋率最多快取幾種大小（拖著改視窗寬度時，分頁的寬度一直在變）
@@ -76,6 +79,8 @@ fn mask(key: Key) -> Rc<Mask> {
         let mask = Rc::new(match key {
             Key::Rect { w, h, ew, eh, border } => shape::round_rect(w, h, ew, eh, border),
             Key::Tab { span, height, corner, flare, outline } => shape::tab(span, height, corner, flare, outline),
+            Key::Cloud { w, h, stroke } => shape::cloud(w, h, stroke as f32 / 100.0),
+            Key::Check { size } => shape::check(size, (size as f32 * 0.15).max(1.2)),
         });
         if m.len() >= CACHED {
             m.remove(0);
@@ -224,4 +229,25 @@ pub fn tab(hdc: HDC, r: &RECT, corner: i32, flare: i32, fill_color: COLORREF, ou
     let m = mask(Key::Tab { span: r.width(), height: r.height(), corner, flare, outline: outline.is_some() });
     let to = RECT { left: r.left - flare, top: r.top, right: r.left - flare + m.w, bottom: r.top + m.h };
     painted(&m, Some(fill_color), outline, |src| blend(hdc, to, src, (0, 0)));
+}
+
+/// 寬 `width` 的雲朵畫在 `area` 中央；`stroke` 是外框粗細（相對於寬度，0 是實心）
+pub fn cloud(hdc: HDC, area: &RECT, width: i32, stroke: f32, color: COLORREF) {
+    let w = width.max(4);
+    let h = (w * 2 / 3).max(3);
+    let stroke = if stroke > 0.0 { (w as f32 * stroke).max(1.3) } else { 0.0 };
+    let m = mask(Key::Cloud { w, h, stroke: (stroke * 100.0) as i32 });
+    let left = area.left + (area.width() - w) / 2;
+    let top = area.top + (area.height() - h) / 2;
+    painted(&m, Some(color), None, |src| blend(hdc, RECT { left, top, right: left + w, bottom: top + h }, src, (0, 0)));
+}
+
+/// 打勾，畫滿 `area`（正方形）
+pub fn check(hdc: HDC, area: &RECT, color: COLORREF) {
+    let size = area.width();
+    if size <= 0 {
+        return;
+    }
+    let m = mask(Key::Check { size });
+    painted(&m, Some(color), None, |src| blend(hdc, *area, src, (0, 0)));
 }

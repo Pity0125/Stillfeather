@@ -6,7 +6,7 @@
 //! Ctrl+C 複製對話方塊文字（與 MessageBox 相同）。
 //! 開啟與關閉沿用 Windows 視窗原生的淡入縮放動畫。
 //!
-//! 也可以帶輸入欄位（[`Field`]：日期用 Windows 內建的日期挑選器，文字用單行編輯框，勾選方塊用自繪的 Toggle），
+//! 也可以帶輸入欄位（[`Field`]：日期用自己畫的日曆（`datepick.rs`），文字用單行編輯框，勾選方塊用自繪的 Toggle），
 //! 以 [`Spec::show_form`] 開啟；
 //! 焦點在欄位裡時按鍵交給欄位（Enter 確認、Esc 取消、Tab 切換欄位與按鈕照常）。
 //!
@@ -18,6 +18,7 @@ use super::anim;
 use super::app;
 use super::clipboard;
 use super::controls::{self, Kind, Surface};
+use super::datepick;
 use super::sys::*;
 use super::theme::{self, glyph, Buffered, Theme};
 use super::util::*;
@@ -63,8 +64,10 @@ impl Button {
 
 /// 對話方塊裡的輸入欄位
 pub enum Field {
-    /// 日期（Windows 內建的日期挑選器）。`optional`：前面有勾選框，不勾是「不限」
-    Date { label: String, value: Option<Ymd>, optional: bool },
+    /// 日期（日曆）。`clear` 是清掉日期那顆鈕的字
+    Date { label: String, value: Option<Ymd>, clear: String },
+    /// 起訖兩個日期（同一個日曆）；None 是不限
+    DateRange { label: String, from: Option<Ymd>, to: Option<Ymd> },
     /// 一行文字；`cue` 是空著時顯示的淡色提示
     Text { label: String, value: String, cue: String },
     /// 勾選方塊（佔滿一整列，文字在方塊右邊）；`enabled` 為 false 時灰色、不能改
@@ -74,8 +77,13 @@ pub enum Field {
 impl Field {
     fn label(&self) -> &str {
         match self {
-            Field::Date { label, .. } | Field::Text { label, .. } | Field::Check { label, .. } => label,
+            Field::Date { label, .. } | Field::DateRange { label, .. } | Field::Text { label, .. } | Field::Check { label, .. } => label,
         }
+    }
+
+    /// 日曆佔滿整列，標題已經說明是什麼，不另外畫欄位名稱
+    fn is_calendar(&self) -> bool {
+        matches!(self, Field::Date { .. } | Field::DateRange { .. })
     }
 
     fn is_check(&self) -> bool {
@@ -87,6 +95,7 @@ impl Field {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
     Date(Option<Ymd>),
+    DateRange(Option<Ymd>, Option<Ymd>),
     Text(String),
     Check(bool),
 }
@@ -276,6 +285,10 @@ impl DlgFonts {
         scale(v * self.percent as i32 / 100, self.dpi)
     }
 
+    fn calendar(&self) -> datepick::Style {
+        datepick::Style { body: self.body, bold: self.body_bold, small: self.small, icon: self.icon, line: self.line, percent: self.percent, dpi: self.dpi }
+    }
+
     fn destroy(&mut self) {
         for f in [self.heading, self.body, self.body_bold, self.small, self.small_bold, self.icon] {
             if f != 0 {
@@ -316,6 +329,7 @@ struct State {
 
 pub fn register(hinst: HINSTANCE) {
     register_class(hinst, CLASS, CS_HREDRAW | CS_VREDRAW, dialog_proc, IDC_ARROW);
+    datepick::register(hinst);
 }
 
 fn icon_style(icon: Icon, t: &Theme) -> (char, COLORREF) {
@@ -375,7 +389,7 @@ fn compute_layout(spec: &Spec, f: &DlgFonts, hdc: HDC) -> Layout {
     }
     if !spec.fields.is_empty() {
         y += s(16);
-        let label_w = (spec.fields.iter().filter(|fd| !fd.is_check()).map(|fd| theme::text_width(hdc, fd.label(), f.body)).max().unwrap_or(0) + s(14)).min(tw / 2);
+        let label_w = (spec.fields.iter().filter(|fd| !fd.is_check() && !fd.is_calendar()).map(|fd| theme::text_width(hdc, fd.label(), f.body)).max().unwrap_or(0) + s(14)).min(tw / 2);
         let row_h = s(42).max(f.line + s(20));
         let frame_h = s(34).max(f.line + s(14));
         let check_h = s(34).max(f.line + s(12));
@@ -387,17 +401,17 @@ fn compute_layout(spec: &Spec, f: &DlgFonts, hdc: HDC) -> Layout {
                 y += check_h;
                 continue;
             }
+            if fd.is_calendar() {
+                let r = RECT::new(x0, y, tw, f.calendar().height());
+                l.fields.push((RECT { left: x0, top: y, right: x0, bottom: y }, r, r));
+                y = r.bottom;
+                continue;
+            }
             let label = RECT { left: x0, top: y, right: x0 + label_w, bottom: y + row_h };
             let frame = RECT { left: x0 + label_w, top: y + (row_h - frame_h) / 2, right: x0 + tw, bottom: y + (row_h - frame_h) / 2 + frame_h };
-            let control = match fd {
-                // 日期挑選器自己有框線，填滿外框（勾選方塊在上面另外排，不會到這裡）
-                Field::Date { .. } | Field::Check { .. } => frame,
-                // 編輯框沒有框線：放在外框裡、垂直置中，框線由這裡畫
-                Field::Text { .. } => {
-                    let eh = f.line + s(2);
-                    RECT { left: frame.left + s(10), top: frame.top + (frame_h - eh) / 2, right: frame.right - s(10), bottom: frame.top + (frame_h - eh) / 2 + eh }
-                }
-            };
+            // 剩下的只有文字欄（勾選方塊和日曆在上面排過了）。編輯框沒有框線：放在外框裡、垂直置中，框線由這裡畫
+            let eh = f.line + s(2);
+            let control = RECT { left: frame.left + s(10), top: frame.top + (frame_h - eh) / 2, right: frame.right - s(10), bottom: frame.top + (frame_h - eh) / 2 + eh };
             l.fields.push((label, frame, control));
             y += row_h;
         }
@@ -452,85 +466,74 @@ unsafe fn state<'a>(hwnd: HWND) -> Option<&'a mut State> {
     (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State).as_mut()
 }
 
-fn ymd_to_systemtime(d: Ymd) -> SYSTEMTIME {
-    SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDayOfWeek: 0, wDay: d.d as u16, wHour: 0, wMinute: 0, wSecond: 0, wMilliseconds: 0 }
-}
-
 /// 建立欄位的控制項並填入初始值
-unsafe fn create_field(dlg: HWND, i: usize, field: &Field, r: RECT, fonts: &DlgFonts, dark: bool) -> HWND {
-    let (class, style) = match field {
-        Field::Date { optional, .. } => (DATETIMEPICK_CLASS, DTS_SHORTDATEFORMAT | if *optional { DTS_SHOWNONE } else { 0 }),
-        Field::Text { .. } => ("Edit", ES_AUTOHSCROLL),
+unsafe fn create_field(dlg: HWND, i: usize, field: &Field, r: RECT, fonts: &DlgFonts) -> HWND {
+    let id = FIRST_FIELD_ID + i as u16;
+    match field {
+        Field::Date { label, value, clear } => datepick::create(dlg, id, r, datepick::Mode::Single { clear: clear.clone() }, label, *value, None, fonts.calendar()),
+        Field::DateRange { label, from, to } => datepick::create(dlg, id, r, datepick::Mode::Range, label, *from, *to, fonts.calendar()),
         Field::Check { label, checked, enabled } => {
-            let h = controls::create(dlg, FIRST_FIELD_ID + i as u16, Kind::Toggle, label, Surface::Card, true);
+            let h = controls::create(dlg, id, Kind::Toggle, label, Surface::Card, true);
             controls::set_fonts(h, fonts.body, fonts.body_bold);
             controls::set_checked(h, *checked);
             controls::set_enabled(h, *enabled);
             move_window(h, r);
-            return h;
-        }
-    };
-    let class = wide(class);
-    let h = CreateWindowExW(
-        0,
-        class.as_ptr(),
-        std::ptr::null(),
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
-        r.left,
-        r.top,
-        r.width(),
-        r.height(),
-        dlg,
-        (FIRST_FIELD_ID + i as u16) as HMENU,
-        GetModuleHandleW(std::ptr::null()),
-        std::ptr::null(),
-    );
-    if h == 0 {
-        return 0;
-    }
-    SendMessageW(h, WM_SETFONT, fonts.body as WPARAM, 1);
-    match field {
-        Field::Date { value, .. } => {
-            theme::apply_explorer_theme(h, dark);
-            match value {
-                Some(d) => {
-                    let st = ymd_to_systemtime(*d);
-                    SendMessageW(h, DTM_SETSYSTEMTIME, GDT_VALID, &st as *const SYSTEMTIME as LPARAM);
-                }
-                None => {
-                    SendMessageW(h, DTM_SETSYSTEMTIME, GDT_NONE, 0);
-                }
-            }
+            h
         }
         Field::Text { value, cue, .. } => {
-            set_window_text(h, value);
-            if !cue.is_empty() {
-                let w = wide(cue);
-                SendMessageW(h, EM_SETCUEBANNER, 1, w.as_ptr() as LPARAM);
+            let class = wide("Edit");
+            let h = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                dlg,
+                id as HMENU,
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            if h != 0 {
+                SendMessageW(h, WM_SETFONT, fonts.body as WPARAM, 1);
+                set_window_text(h, value);
+                if !cue.is_empty() {
+                    let w = wide(cue);
+                    SendMessageW(h, EM_SETCUEBANNER, 1, w.as_ptr() as LPARAM);
+                }
             }
+            h
         }
-        Field::Check { .. } => {}
     }
-    h
 }
 
 /// 欄位目前的內容
 unsafe fn field_value(field: &Field, h: HWND) -> FieldValue {
     match field {
-        Field::Date { value, .. } => {
-            if h == 0 {
-                return FieldValue::Date(*value);
-            }
-            let mut st = SYSTEMTIME::default();
-            let r = SendMessageW(h, DTM_GETSYSTEMTIME, 0, &mut st as *mut SYSTEMTIME as LPARAM);
-            FieldValue::Date(if r as usize == GDT_VALID { Ymd::new(st.wYear as i32, st.wMonth as u32, st.wDay as u32) } else { None })
+        Field::Date { value, .. } => FieldValue::Date(datepick::value(h).map_or(*value, |v| v.0)),
+        Field::DateRange { from, to, .. } => {
+            let (from, to) = datepick::value(h).unwrap_or((*from, *to));
+            FieldValue::DateRange(from, to)
         }
         Field::Text { value, .. } => FieldValue::Text(if h == 0 { value.clone() } else { window_text(h) }),
         Field::Check { checked, .. } => FieldValue::Check(if h == 0 { *checked } else { controls::is_checked(h) }),
     }
 }
 
-/// `h` 是輸入欄位（或欄位裡的子視窗，例如日期挑選器的勾選框）
+/// 焦點移到某個輸入欄位：文字欄全選，日曆停在它的第一格（`back`：倒著移回來時停在最後面）
+unsafe fn focus_field(st: &State, h: HWND, back: bool) {
+    let calendar = st.spec.fields.iter().zip(&st.inputs).any(|(f, i)| *i == h && f.is_calendar());
+    if calendar {
+        datepick::enter(h, back);
+    } else {
+        SetFocus(h);
+        SendMessageW(h, EM_SETSEL, 0, -1);
+    }
+}
+
+/// `h` 是輸入欄位（或欄位裡的子視窗）
 unsafe fn input_index(st: &State, h: HWND) -> Option<usize> {
     st.inputs.iter().position(|i| *i != 0 && (*i == h || IsChild(*i, h) != 0))
 }
@@ -625,7 +628,7 @@ fn show(owner: HWND, spec: Spec) -> (i32, Vec<FieldValue>) {
             move_window(h, layout.buttons[i]);
             buttons.push(h);
         }
-        let inputs: Vec<HWND> = spec.fields.iter().enumerate().map(|(i, f)| create_field(dlg, i, f, layout.fields[i].2, &fonts, t.pal.dark)).collect();
+        let inputs: Vec<HWND> = spec.fields.iter().enumerate().map(|(i, f)| create_field(dlg, i, f, layout.fields[i].2, &fonts)).collect();
         // 螢幕閱讀器：標題、內文都是自己畫的，讀不到；把完整的文字設成工作區的名稱，角色設成對話方塊
         access::set_role(dlg, access::ROLE_DIALOG);
         access::set_name(dlg, &spec.plain_text());
@@ -649,15 +652,24 @@ fn show(owner: HWND, spec: Spec) -> (i32, Vec<FieldValue>) {
         let default_button = (&*raw).buttons.get(default_index).copied();
         // 有輸入欄位時焦點在第一個欄位（文字欄全選，直接打字就取代）
         if let Some(h) = first_input {
-            SetFocus(h);
-            SendMessageW(h, EM_SETSEL, 0, -1);
+            focus_field(&*raw, h, false);
         } else if let Some(b) = default_button {
             SetFocus(b);
         }
 
         let mut msg: MSG = std::mem::zeroed();
         let mut quit = None;
-        while !std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)) {
+        loop {
+            if std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)) {
+                // 按了確定但日期欄的字看不懂：留著視窗讓使用者改
+                let st = &mut *raw;
+                let confirmed = st.spec.buttons.iter().any(|b| b.primary && b.id == st.result);
+                let rejected = confirmed && st.spec.fields.iter().zip(&st.inputs).any(|(f, h)| f.is_calendar() && datepick::reject_invalid(*h));
+                if !rejected {
+                    break;
+                }
+                st.done = false;
+            }
             let r = GetMessageW(&mut msg, 0, 0, 0);
             if r <= 0 {
                 quit = Some(msg.wParam as i32);
@@ -706,12 +718,16 @@ unsafe fn handle_key(dlg: HWND, st: &mut State, msg: &MSG) -> bool {
                 return true;
             }
             WM_KEYDOWN if vk == VK_TAB => {
+                let back = key_down(VK_SHIFT);
+                // 日曆裡面自己還有下一格（輸入框 → 日曆）
+                if st.spec.fields[index].is_calendar() && datepick::tab(st.inputs[index], GetFocus(), back) {
+                    return true;
+                }
                 let order: Vec<HWND> = st.inputs.iter().chain(st.buttons.iter()).copied().filter(|h| *h != 0).collect();
                 let cur = order.iter().position(|h| *h == st.inputs[index]).unwrap_or(0) as isize;
-                let step = if key_down(VK_SHIFT) { -1 } else { 1 };
+                let step = if back { -1 } else { 1 };
                 if let Some(next) = order.get((cur + step).rem_euclid(order.len().max(1) as isize) as usize) {
-                    SetFocus(*next);
-                    SendMessageW(*next, EM_SETSEL, 0, -1);
+                    focus_field(st, *next, back);
                 }
                 return true;
             }
@@ -750,9 +766,9 @@ unsafe fn handle_key(dlg: HWND, st: &mut State, msg: &MSG) -> bool {
                     let order: Vec<HWND> = st.inputs.iter().chain(st.buttons.iter()).copied().filter(|h| *h != 0).collect();
                     if order.len() > st.buttons.len() {
                         let cur = order.iter().position(|h| *h == focus).unwrap_or(0) as isize;
-                        let next = order[(cur + if key_down(VK_SHIFT) { -1 } else { 1 }).rem_euclid(order.len() as isize) as usize];
-                        SetFocus(next);
-                        SendMessageW(next, EM_SETSEL, 0, -1);
+                        let back = key_down(VK_SHIFT);
+                        let next = order[(cur + if back { -1 } else { 1 }).rem_euclid(order.len() as isize) as usize];
+                        focus_field(st, next, back);
                     } else {
                         step = if key_down(VK_SHIFT) { -1 } else { 1 };
                     }
@@ -878,8 +894,8 @@ unsafe fn paint(hwnd: HWND, st: &State) {
         }
         let focus = GetFocus();
         for (i, ((label, frame, _), field)) in l.fields.iter().zip(&st.spec.fields).enumerate() {
-            // 勾選方塊的文字由方塊自己畫
-            if field.is_check() {
+            // 勾選方塊的文字由方塊自己畫；日曆不另外寫欄位名稱
+            if field.is_check() || field.is_calendar() {
                 continue;
             }
             theme::draw_text(dc, field.label(), label, f.body, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

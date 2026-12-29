@@ -999,6 +999,7 @@ fn builtin_label(key: &str) -> &'static str {
         "namefrom" => tr!("用裡面的檔名命名", "Name from files inside", "中のファイル名から名前を付ける"),
         "delete" => tr!("刪除", "Delete", "削除"),
         "pin" => tr!("加入／移出常用位置", "Add to / remove from Favorites", "お気に入りに追加／お気に入りから削除"),
+        "startmenu" => tr!("加到開始功能表", "Add to Start menu", "スタートメニューに追加"),
         "note" => tr!("備註", "Note", "メモ"),
         "status" => tr!("狀態", "Status", "状態"),
         "tofolder" => tr!("移到新資料夾", "Move to new folder", "新しいフォルダーへ移動"),

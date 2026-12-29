@@ -63,12 +63,50 @@ pub fn local_app_data() -> Option<String> {
     known_folder(&FOLDERID_LOCAL_APP_DATA).or_else(|| std::env::var("LOCALAPPDATA").ok())
 }
 
-/// 預設安裝位置：之前裝過就用原本的位置，否則 %LOCALAPPDATA%\Programs\Stillfeather
+/// 登記過的安裝位置
+fn registered_dir() -> Option<String> {
+    shellreg::read_string(install::APP_KEY, "InstallDir").filter(|d| !d.trim().is_empty())
+}
+
+/// 預設安裝位置：之前裝過就用原本的位置，否則 C:\Program Files\Stillfeather
 pub fn default_install_dir() -> String {
-    if let Some(dir) = shellreg::read_string(install::APP_KEY, "InstallDir").filter(|d| !d.trim().is_empty()) {
-        return dir;
-    }
-    install::default_install_dir(&local_app_data().unwrap_or_else(|| r"C:\Users\Public".into()))
+    registered_dir().unwrap_or_else(program_files_install_dir)
+}
+
+fn program_files_dirs() -> Vec<String> {
+    let env = |name: &str| std::env::var(name).ok();
+    let main = known_folder(&FOLDERID_PROGRAM_FILES).or_else(|| env("ProgramFiles")).unwrap_or_else(|| r"C:\Program Files".into());
+    let x86 = known_folder(&FOLDERID_PROGRAM_FILES_X86).or_else(|| env("ProgramFiles(x86)"));
+    std::iter::once(main).chain(x86).collect()
+}
+
+/// C:\Program Files\Stillfeather
+pub fn program_files_install_dir() -> String {
+    install::default_install_dir(&program_files_dirs()[0])
+}
+
+/// 裝在 `dir` 的 Stillfeather 要不要先問使用者搬到 Program Files：真的是安裝好的一份、不在 Program Files 裡。
+/// `ask_again`：使用者自己執行安裝程式時，之前選過「留在原位置」也再問（可以反悔）；更新時不再問。
+pub fn move_offer(dir: &str, ask_again: bool) -> bool {
+    let installed = [install::EXE_NAME, install::UNINSTALLER_NAME].iter().all(|n| std::path::Path::new(&paths::join(dir, n)).is_file());
+    installed && install::outside_program_files(dir, &program_files_dirs()) && (ask_again || shellreg::read_string(install::APP_KEY, install::KEEP_DIR_VALUE).as_deref() != Some("1"))
+}
+
+/// 原本裝在別處、這次要裝進 Program Files（或反過來留在原處時給畫面預填）：目前安裝的位置
+pub fn installed_at() -> Option<String> {
+    registered_dir().filter(|d| std::path::Path::new(&paths::join(d, install::EXE_NAME)).is_file())
+}
+
+/// 使用者選了留在原位置：之後更新不再問
+pub fn keep_current_dir() {
+    let _ = shellreg::set_string(install::APP_KEY, install::KEEP_DIR_VALUE, "1");
+}
+
+/// 這次是把裝在 Program Files 外面的 Stillfeather 搬進去：回傳原本的位置
+fn moving_from(dir: &str) -> Option<String> {
+    let old = installed_at()?;
+    let program_files = program_files_dirs();
+    (!install::same_path(&old, dir) && install::outside_program_files(&old, &program_files) && !install::outside_program_files(dir, &program_files)).then_some(old)
 }
 
 /// 不能安裝進去的資料夾
@@ -284,9 +322,8 @@ fn today() -> String {
 
 // ---------------------------------------------------------------- 安裝
 
-/// 在這個行程裡安裝（呼叫前已確認資料夾可以寫入）。
-pub fn install(opts: &InstallOptions, progress: Progress) -> Result<(), String> {
-    let dir = &opts.dir;
+/// 寫入程式檔案（呼叫前已確認資料夾可以寫入）。裝到需要權限的位置時只有這一步以系統管理員身分執行。
+fn write_files(dir: &str, progress: Progress) -> Result<(), String> {
     let exe = paths::join(dir, install::EXE_NAME);
     progress(5, tr!("準備安裝資料夾…", "Preparing the install folder…", "インストールフォルダーを準備しています…"));
     std::fs::create_dir_all(dir).map_err(|e| trf!("無法建立安裝資料夾：{e}", "Couldn't create the install folder: {e}", "インストールフォルダーを作成できませんでした：{e}"))?;
@@ -331,7 +368,14 @@ pub fn install(opts: &InstallOptions, progress: Progress) -> Result<(), String> 
         }
         replace_file(&tmp, &uninstaller)?;
     }
+    Ok(())
+}
 
+/// 寫入目前使用者的登錄、捷徑與 Windows 整合（不需要系統管理員權限）。
+fn register(opts: &InstallOptions, progress: Progress) -> Result<(), String> {
+    let dir = &opts.dir;
+    let exe = paths::join(dir, install::EXE_NAME);
+    let me = own_exe().ok_or(tr!("找不到安裝程式本身的位置。", "Can't find where the installer itself is.", "インストーラー自体の場所が見つかりません。"))?;
     progress(55, tr!("登記到「已安裝的應用程式」…", "Registering in “Installed apps”…", "「インストールされているアプリ」に登録しています…"));
     let size_kb = ((PAYLOAD.len() + PICKER_PAYLOAD.len() + std::fs::metadata(&me).map(|m| m.len() as usize).unwrap_or(0)) / 1024) as u32;
     let entry = install::uninstall_entry(dir, VERSION, size_kb, &today());
@@ -418,44 +462,149 @@ pub fn start_win_e() {
     }
 }
 
-/// 依權限決定在這個行程安裝，或以系統管理員身分重新執行自己來安裝。
-pub fn install_with_elevation(opts: &InstallOptions, elevated: bool, progress: Progress) -> Result<(), String> {
-    let result = install_in_place_or_elevated(opts, elevated, progress);
-    if result.is_ok() {
-        start_win_e();
-    }
-    result
+/// 搬到 Program Files 的結果
+#[derive(Clone, Copy, Default)]
+pub struct Moved {
+    /// 原本開著的 Windows 整合（預設檔案總管、開啟／儲存視窗）關掉了
+    pub turned_off: bool,
+    /// 舊位置還有刪不掉的檔案
+    pub leftover: bool,
 }
 
-fn install_in_place_or_elevated(opts: &InstallOptions, elevated: bool, progress: Progress) -> Result<(), String> {
-    match check_writable(&opts.dir) {
-        Access::Ok => install(opts, progress),
+/// 安裝。需要系統管理員權限的位置只把寫檔案交給提升權限的那一份；原本裝在 Program Files 外面、
+/// 這次裝進去時一併搬家（回傳 Some）。
+pub fn install_with_elevation(opts: &InstallOptions, elevated: bool, progress: Progress) -> Result<Option<Moved>, String> {
+    let moved = match moving_from(&opts.dir) {
+        Some(old) => Some(move_install(&old, opts, elevated, progress)?),
+        None => {
+            write_files_with_elevation(&opts.dir, elevated, progress)?;
+            register(opts, progress)?;
+            None
+        }
+    };
+    start_win_e();
+    Ok(moved)
+}
+
+fn write_files_with_elevation(dir: &str, elevated: bool, progress: Progress) -> Result<(), String> {
+    match check_writable(dir) {
+        Access::Ok => write_files(dir, progress),
         Access::Failed(e) => Err(e),
         Access::NeedsAdmin if elevated || is_elevated() => Err(tr!("沒有權限寫入這個資料夾。", "You don't have permission to write to this folder.", "このフォルダーに書き込む権限がありません。").into()),
         Access::NeedsAdmin => {
             progress(10, tr!("這個位置需要系統管理員權限，請在 Windows 的提示中允許…", "This location needs administrator permission. Allow it in the Windows prompt…", "この場所には管理者権限が必要です。Windowsの確認画面で許可してください…"));
-            let flag = |on: bool, yes: &str, no: &str| if on { yes.to_string() } else { no.to_string() };
-            let mut args = vec!["--elevated".to_string(), "/S".to_string(), "--dir".to_string(), opts.dir.clone()];
-            if let Some(d) = opts.default_fm {
-                args.push(flag(d, "--default-explorer", "--no-default-explorer"));
+            // 提升權限的那一份可能是另一個帳戶，找不到這裡的視窗：鎖住 exe 的先在這裡關掉
+            if std::path::Path::new(&paths::join(dir, install::EXE_NAME)).exists() {
+                shellreg::stop_win_e(5000);
+                close_app()?;
             }
-            if let Some(p) = opts.picker {
-                args.push(flag(p, "--file-picker", "--no-file-picker"));
-            }
-            // 沒有指定的捷徑維持原狀（--update 讓靜默模式不套用預設值）
-            if opts.desktop.is_none() || opts.start_menu.is_none() {
-                args.push("--update".into());
-            }
-            if let Some(d) = opts.desktop {
-                args.push(flag(d, "--desktop", "--no-desktop"));
-            }
-            if let Some(m) = opts.start_menu {
-                args.push(flag(m, "--start-menu", "--no-start-menu"));
-            }
-            args.push("--no-launch".into());
-            run_elevated(args)
+            run_elevated(["--files-only", "--elevated", "/S", "--no-launch", "--dir", dir].map(String::from).into())
         }
     }
+}
+
+/// 從使用者資料夾等位置搬進 Program Files。順序：先把新的檔案寫好（取消系統管理員提示的話什麼都沒變）→
+/// 把指向舊位置的 Windows 整合改回來 → 登記新位置 → 刪掉舊的程式檔案。
+/// 設定、備註、資料夾檢視記錄在 %LOCALAPPDATA%\Stillfeather，不受影響。
+/// 沒有指定的整合選項（從更新或建議畫面搬的）一律關閉，由使用者到設定重新打開。
+fn move_install(old: &str, opts: &InstallOptions, elevated: bool, progress: Progress) -> Result<Moved, String> {
+    let (start, desktop) = shortcut_paths();
+    let exists = |p: &Option<String>| p.as_deref().is_some_and(|p| std::path::Path::new(p).exists());
+    let opts = InstallOptions {
+        dir: opts.dir.clone(),
+        default_fm: opts.default_fm.or(Some(false)),
+        picker: opts.picker.or(Some(false)),
+        desktop: opts.desktop.or(Some(exists(&desktop))),
+        start_menu: opts.start_menu.or(Some(exists(&start))),
+    };
+    let turned_off = (shellreg::default_fm_program().is_some() && opts.default_fm == Some(false)) || ((shellreg::picker_enabled() || shellreg::picker_save_enabled()) && opts.picker == Some(false));
+    shellreg::stop_win_e(5000);
+    close_app()?;
+    write_files_with_elevation(&opts.dir, elevated, progress)?;
+    // 舊的檔案刪掉之後，登錄裡不能還有東西指向它
+    shellreg::restore_default_file_manager()?;
+    shellreg::disable_picker()?;
+    let _ = shellreg::set_win_e_autorun(None);
+    register(&opts, progress)?;
+    retarget_taskbar_pins(&paths::join(old, install::EXE_NAME), &paths::join(&opts.dir, install::EXE_NAME));
+    let (later, errors) = remove_program_files(old);
+    Ok(Moved { turned_off, leftover: !later.is_empty() || !errors.is_empty() })
+}
+
+/// 釘在工作列、指向舊位置的捷徑改指向新的（不然搬家後那個圖示就打不開了）
+fn retarget_taskbar_pins(old_exe: &str, new_exe: &str) {
+    let Ok(roaming) = std::env::var("APPDATA") else { return };
+    let pinned = paths::join(&roaming, r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    let Ok(entries) = std::fs::read_dir(pinned) else { return };
+    for entry in entries.flatten() {
+        let lnk = entry.path().to_string_lossy().to_string();
+        if paths::extension_lower(paths::file_name(&lnk)) == "lnk" {
+            retarget_shortcut(&lnk, old_exe, new_exe);
+        }
+    }
+}
+
+/// 指向 `old_exe` 的捷徑改指向 `new_exe`
+fn retarget_shortcut(lnk: &str, old_exe: &str, new_exe: &str) {
+    unsafe {
+        let mut link: *mut c_void = std::ptr::null_mut();
+        if CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link) < 0 || link.is_null() {
+            return;
+        }
+        let v = vtbl::<IShellLinkWVtbl>(link);
+        let mut file: *mut c_void = std::ptr::null_mut();
+        if (v.base.QueryInterface)(link, &IID_IPERSIST_FILE, &mut file) >= 0 && !file.is_null() {
+            let f = vtbl::<IPersistFileVtbl>(file);
+            let l = w(lnk);
+            let mut target = vec![0u16; 1024];
+            if (f.Load)(file, l.as_ptr(), 0 /* STGM_READ */) >= 0 && (v.GetPath)(link, target.as_mut_ptr(), target.len() as i32, std::ptr::null_mut(), 0) == 0 {
+                let n = target.iter().position(|c| *c == 0).unwrap_or(target.len());
+                if install::same_path(&String::from_utf16_lossy(&target[..n]), old_exe) {
+                    let (t, d) = (w(new_exe), w(&paths::parent(new_exe).unwrap_or_default()));
+                    (v.SetPath)(link, t.as_ptr());
+                    (v.SetWorkingDirectory)(link, d.as_ptr());
+                    (v.SetIconLocation)(link, t.as_ptr(), 0);
+                    (f.Save)(file, l.as_ptr(), 1);
+                }
+            }
+            release(file);
+        }
+        release(link);
+    }
+}
+
+/// 刪掉安裝資料夾裡 Stillfeather 自己的檔案，資料夾空了就一起刪。
+/// 回傳（程式結束後才刪得掉的檔案, 錯誤訊息）。
+fn remove_program_files(dir: &str) -> (Vec<String>, Vec<String>) {
+    let (mut later, mut errors) = (Vec::new(), Vec::new());
+    let exe = paths::join(dir, install::EXE_NAME);
+    // 還在執行的（例如其他程式裡開著的 Stillfeather 選擇器）刪不掉：移到暫存資料夾
+    if !delete_or_move_to_temp(&exe) {
+        errors.push(trf!("無法刪除 {exe}。", "Couldn't delete {exe}.", "{exe}を削除できませんでした。"));
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if install::is_old_exe_name(&e.file_name().to_string_lossy()) {
+                delete_or_move_to_temp(&e.path().to_string_lossy());
+            }
+        }
+    }
+    for name in install::GENERATED_FILES {
+        delete_file(&paths::join(dir, name));
+    }
+    let _ = std::fs::remove_file(paths::join(dir, &format!("{}.new", install::EXE_NAME)));
+    delete_file(&paths::join(dir, feather_core::picker::DLL_NAME));
+    let uninstaller = paths::join(dir, install::UNINSTALLER_NAME);
+    if !delete_file(&uninstaller) {
+        later.push(uninstaller);
+    }
+    if later.is_empty() {
+        let d = w(dir);
+        unsafe {
+            RemoveDirectoryW(d.as_ptr());
+        }
+    }
+    (later, errors)
 }
 
 // ---------------------------------------------------------------- 解除安裝
@@ -480,7 +629,6 @@ pub fn uninstall(dir: &str, progress: Progress) -> Result<Vec<String>, String> {
 
     progress(35, tr!("刪除捷徑…", "Deleting shortcuts…", "ショートカットを削除しています…"));
     let (start, desktop) = shortcut_paths();
-    let exe = paths::join(dir, install::EXE_NAME);
     for lnk in [start, desktop].into_iter().flatten() {
         delete_file(&lnk);
     }
@@ -509,38 +657,13 @@ pub fn uninstall(dir: &str, progress: Progress) -> Result<Vec<String>, String> {
     }
 
     progress(70, tr!("刪除程式檔案…", "Deleting program files…", "プログラムファイルを削除しています…"));
-    let mut later = Vec::new();
-    // 還在執行的（例如其他程式裡開著的 Stillfeather 選擇器）刪不掉：移到暫存資料夾
-    if !delete_or_move_to_temp(&exe) {
-        errors.push(trf!("無法刪除 {exe}。", "Couldn't delete {exe}.", "{exe}を削除できませんでした。"));
-    }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            if install::is_old_exe_name(&e.file_name().to_string_lossy()) {
-                delete_or_move_to_temp(&e.path().to_string_lossy());
-            }
-        }
-    }
-    for name in install::GENERATED_FILES {
-        delete_file(&paths::join(dir, name));
-    }
-    let _ = std::fs::remove_file(paths::join(dir, &format!("{}.new", install::EXE_NAME)));
-    delete_file(&paths::join(dir, feather_core::picker::DLL_NAME));
-    let uninstaller = paths::join(dir, install::UNINSTALLER_NAME);
-    if !delete_file(&uninstaller) {
-        later.push(uninstaller);
-    }
+    let (later, file_errors) = remove_program_files(dir);
+    errors.extend(file_errors);
 
     progress(85, tr!("移除登錄項目…", "Removing registry entries…", "レジストリエントリを削除しています…"));
     for key in [install::UNINSTALL_KEY, install::APP_KEY] {
         if let Err(e) = shellreg::delete_tree(key) {
             errors.push(e);
-        }
-    }
-    if later.is_empty() {
-        let d = w(dir);
-        unsafe {
-            RemoveDirectoryW(d.as_ptr());
         }
     }
     progress(100, tr!("完成", "Done", "完了"));
@@ -571,8 +694,10 @@ pub fn uninstall_with_elevation(dir: &str, elevated: bool, progress: Progress) -
     let needs_admin = std::path::Path::new(dir).exists() && matches!(check_writable(dir), Access::NeedsAdmin);
     if needs_admin && !elevated && !is_elevated() {
         progress(10, tr!("需要系統管理員權限才能刪除程式檔案，請在 Windows 的提示中允許…", "Administrator permission is needed to delete the program files. Allow it in the Windows prompt…", "プログラムファイルを削除するには管理者権限が必要です。Windowsのプロンプトで許可してください…"));
-        run_elevated(vec!["--uninstall".into(), "--elevated".into(), "/S".into(), "--dir".into(), dir.to_string()])?;
-        return Ok(Vec::new());
+        close_app()?;
+        shellreg::stop_win_e(5000);
+        run_elevated(["--uninstall", "--files-only", "--elevated", "/S", "--dir", dir].map(String::from).into())?;
+        // 登錄、捷徑、設定屬於目前的使用者：在這裡做（程式檔案已經刪掉了）
     }
     uninstall(dir, progress)
 }
@@ -732,10 +857,18 @@ pub fn launch_app(dir: &str) {
 /// 加上 `--update` 時沒有指定的選項一律維持原狀，並在完成後開啟 Stillfeather（除非 `--no-launch`）。
 pub fn silent_install(a: &SetupArgs) -> i32 {
     let result = (|| {
-        let raw = a.dir.clone().unwrap_or_else(default_install_dir);
+        // 沒有指定位置的全新靜默安裝：沒有系統管理員權限時裝在使用者資料夾，不跳出權限提示
+        let raw = a.dir.clone().unwrap_or_else(|| match registered_dir() {
+            Some(dir) => dir,
+            None if is_elevated() => program_files_install_dir(),
+            None => install::user_install_dir(&local_app_data().unwrap_or_else(|| r"C:\Users\Public".into())),
+        });
         let prot = protected_dirs();
         let prot: Vec<&str> = prot.iter().map(String::as_str).collect();
         let dir = install::normalize_install_dir(&raw, &prot)?;
+        if a.files_only {
+            return write_files(&dir, &mut |_, _| {});
+        }
         let opts = if a.update {
             InstallOptions { dir: dir.clone(), default_fm: a.default_fm, picker: a.file_picker, desktop: a.desktop, start_menu: a.start_menu }
         } else {
@@ -756,7 +889,16 @@ pub fn silent_install(a: &SetupArgs) -> i32 {
 }
 
 pub fn silent_uninstall(a: &SetupArgs, dir: &str) -> i32 {
-    let result = uninstall_with_elevation(dir, a.elevated, &mut |_, _| {});
+    let result = if a.files_only {
+        let (later, errors) = remove_program_files(dir);
+        if errors.is_empty() {
+            Ok(later)
+        } else {
+            Err(errors.join("\n"))
+        }
+    } else {
+        uninstall_with_elevation(dir, a.elevated, &mut |_, _| {})
+    };
     let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
     write_result(a, &outcome);
     if let Ok(later) = &result {

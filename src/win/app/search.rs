@@ -160,7 +160,7 @@ impl App {
         }
         // 已經有搜尋（或正在搜尋）就用新的範圍重新搜尋（最近使用的檔案不是搜尋）
         let rerun = before != Some(choice)
-            && self.active_tab().is_some_and(|t| (t.search_mode || t.searching) && !t.recent && t.recycle.is_none() && (!window_text(self.query).trim().is_empty() || t.has_chip_conditions()));
+            && self.active_tab().is_some_and(|t| (t.search_mode || t.searching) && !t.page_list() && t.recycle.is_none() && (!window_text(self.query).trim().is_empty() || t.has_chip_conditions()));
         if rerun {
             self.start_search();
         }
@@ -364,7 +364,7 @@ impl App {
         // 搜尋框空著也可以搜尋，只要有篩選條件（在「下載」選「文件」「本週」後按 Enter：列出本週的文件）
         if query.is_empty() && !tab.has_chip_conditions() {
             // 正在看搜尋結果時清空搜尋框再按 Enter（或拿掉最後一個條件）：什麼都不搜了，回到原本的資料夾
-            if tab.search_mode && !tab.recent {
+            if tab.search_mode && !tab.page_list() {
                 self.exit_search(id);
                 return;
             }
@@ -385,6 +385,8 @@ impl App {
         let filter = Filter::new(&query, query_time(&query)).with_taken(query_taken(&query)).and(baked.size, baked.time);
         let recursive = tab.recursive;
         tab.recent = false;
+        tab.projects = false;
+        tab.gone.clear();
         tab.recycle = None;
         tab.query = text;
         tab.search_global = global;
@@ -454,6 +456,8 @@ impl App {
         tab.desc = false;
         tab.search_mode = true;
         tab.recent = true;
+        tab.projects = false;
+        tab.gone.clear();
         tab.recycle = None;
         tab.search_global = true;
         tab.query.clear();
@@ -614,7 +618,7 @@ impl App {
             self.remember_search(id, true);
         }
         let Some(tab) = self.tabs.get(&id) else { return };
-        if tab.search_mode && !tab.recent && tab.recycle.is_none() && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
+        if tab.search_mode && !tab.page_list() && tab.recycle.is_none() && !tab.loading && (tab.truncated || !tab.baked.covers(tab.filter, tab.size, tab.date.map(|d| d.1))) {
             let only_filters = Query::parse(&tab.query).is_ok_and(|q| q.is_empty());
             if only_filters && !tab.has_chip_conditions() {
                 // 只靠篩選條件搜尋，條件又全部清掉了：回到資料夾
@@ -796,7 +800,7 @@ impl App {
         }
     }
 
-    /// 「日期 › 自訂範圍…」：兩個日期挑選器（不勾是不限）。取消時回傳 None；兩邊都不限時是 Some(None)。
+    /// 「日期 › 自訂範圍…」：在日曆上選起訖兩天（可以不限）。取消時回傳 None；兩邊都不限時是 Some(None)。
     fn custom_date_dialog(&self, current: Option<DateSpec>) -> Option<Option<DateSpec>> {
         let today = local_today();
         let (from, to) = match current {
@@ -810,22 +814,19 @@ impl App {
         };
         let (button, values) = dialog::Spec::new(Icon::Info, tr!("自訂日期範圍", "Custom date range", "カスタムの日付範囲"))
             .body(tr!("只顯示這段期間修改過的項目（頭尾兩天都包含在內）。", "Show only items modified in this period (both days included).", "この期間に更新された項目のみ表示します（開始日と終了日の両方を含みます）。"))
-            .fields(vec![
-                dialog::Field::Date { label: tr!("從", "From", "開始日").into(), value: from, optional: true },
-                dialog::Field::Date { label: tr!("到", "To", "終了日").into(), value: to, optional: true },
-            ])
-            .footnote(tr!("取消勾選表示不限。也可以在搜尋框輸入 dm:2026-11-01..2026-11-20。", "Clear a check box for no limit. You can also type dm:2026-11-01..2026-11-20 in the search box.", "チェックボックスをオフにすると制限なしになります。検索ボックスにdm:2026-11-01..2026-11-20と入力することもできます。"))
+            .fields(vec![dialog::Field::DateRange { label: tr!("日期範圍", "Date range", "日付範囲").into(), from, to }])
+            .footnote(tr!("上面兩格可以直接打日期；空著表示那一端沒有限制。也可以在搜尋框輸入 dm:2026-11-01..2026-11-20。", "You can type the dates above; leave one empty for no limit on that end. You can also type dm:2026-11-01..2026-11-20 in the search box.", "上の欄に日付を直接入力できます。空欄の側は制限なしになります。検索ボックスにdm:2026-11-01..2026-11-20と入力することもできます。"))
             .buttons(vec![dialog::Button::primary(1, tr!("套用", "Apply", "適用")), dialog::Button::normal(0, tr!("取消", "Cancel", "キャンセル"))], 0)
             .show_form(self.hwnd);
         if button != 1 {
             return None;
         }
-        let date = |i: usize| match values.get(i) {
-            Some(dialog::FieldValue::Date(d)) => *d,
-            _ => None,
+        let (from, to) = match values.first() {
+            Some(dialog::FieldValue::DateRange(from, to)) => (*from, *to),
+            _ => (None, None),
         };
-        // 「從」比「到」晚：對調（篩選籤上的文字才不會寫反）
-        let (from, to) = match (date(0), date(1)) {
+        // 「從」比「到」晚（原本的條件就寫反時）：對調，篩選籤上的文字才不會寫反
+        let (from, to) = match (from, to) {
             (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
             other => other,
         };
@@ -881,7 +882,7 @@ impl App {
         let id = self.active_tab_id();
         let Some(t) = self.tabs.get_mut(&id) else { return };
         // 搜尋結果不邊打邊篩；「本機」頁沒有清單可以篩（按 Enter 搜尋整台電腦）
-        if (t.search_mode && !t.recent && t.recycle.is_none()) || (t.drives && !t.search_mode) {
+        if (t.search_mode && !t.page_list() && t.recycle.is_none()) || (t.drives && !t.search_mode) {
             return;
         }
         // 條件還沒打完（例如「size:」）：先照前一個字篩選

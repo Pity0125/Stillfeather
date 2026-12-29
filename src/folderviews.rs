@@ -6,6 +6,7 @@
 //! - 搜尋結果的檢視用 [`SEARCH_KEY`] 另外記一份（搜尋結果的排序不記）。
 //! - 副檔名、隱藏項目等顯示選項是整體設定，不在這裡。
 
+use crate::grouping::GroupBy;
 use crate::json::{self, Value};
 use crate::paths;
 use crate::sorting;
@@ -14,6 +15,8 @@ use std::collections::HashMap;
 
 /// 排序：欄位（`sorting::COL_*`）與是否遞減
 pub type Sort = (usize, bool);
+/// 分組方式與是否遞減
+pub type Group = (GroupBy, bool);
 
 pub const MAX_FOLDERS: usize = 5_000;
 /// 搜尋結果的檢視
@@ -27,6 +30,7 @@ struct Record {
     path: String,
     view: Option<ViewMode>,
     sort: Option<Sort>,
+    group: Option<Group>,
     /// 最後修改的順序
     n: u64,
 }
@@ -76,6 +80,20 @@ impl FolderViews {
         self.map.get(&key(path)).and_then(|r| r.sort)
     }
 
+    /// 這個資料夾記住的分組方式；沒有分組時回傳 None
+    pub fn group(&self, path: &str) -> Option<Group> {
+        if path.trim().is_empty() {
+            return None;
+        }
+        self.map.get(&key(path)).and_then(|r| r.group)
+    }
+
+    /// 記下資料夾的分組方式；不分組就不記。回傳內容是否有變。
+    pub fn set_group(&mut self, path: &str, group: Group) -> bool {
+        let group = (group.0 != GroupBy::None).then_some(group);
+        self.update(path, |r| r.group = group)
+    }
+
     /// 記下資料夾的檢視；和預設相同就不記。回傳內容是否有變。
     pub fn set(&mut self, path: &str, mode: ViewMode, default: ViewMode) -> bool {
         let view = (mode != default).then_some(mode);
@@ -98,12 +116,12 @@ impl FolderViews {
         }
         let k = key(path);
         let old = self.map.get(&k).cloned();
-        let mut new = old.clone().unwrap_or_else(|| Record { path: path.trim().to_string(), view: None, sort: None, n: 0 });
+        let mut new = old.clone().unwrap_or_else(|| Record { path: path.trim().to_string(), view: None, sort: None, group: None, n: 0 });
         change(&mut new);
-        if new.view.is_none() && new.sort.is_none() {
+        if new.view.is_none() && new.sort.is_none() && new.group.is_none() {
             return self.map.remove(&k).is_some();
         }
-        if old.is_some_and(|o| o.view == new.view && o.sort == new.sort) {
+        if old.is_some_and(|o| o.view == new.view && o.sort == new.sort && o.group == new.group) {
             return false;
         }
         self.counter += 1;
@@ -132,30 +150,33 @@ impl FolderViews {
         for r in self.map.values_mut() {
             r.view = None;
         }
-        self.map.retain(|_, r| r.sort.is_some());
+        self.map.retain(|_, r| r.sort.is_some() || r.group.is_some());
     }
 
     /// 另一個程序（選擇器）存記錄：`self` 是檔案目前的內容，只把那個程序改過的（`next` 和它上次讀到的
     /// `base` 不一樣的）套上來，檢視和排序分開算；主視窗在這段時間改的保留
     pub fn apply_changes(&mut self, base: &FolderViews, next: &FolderViews) {
-        let fields = |v: &FolderViews, k: &str| v.map.get(k).map_or((None, None), |r| (r.view, r.sort));
+        let fields = |v: &FolderViews, k: &str| v.map.get(k).map_or((None, None, None), |r| (r.view, r.sort, r.group));
         let removed = base.map.keys().filter(|k| !next.map.contains_key(*k)).cloned();
         for k in next.ordered().iter().map(|r| key(&r.path)).chain(removed) {
-            let ((base_view, base_sort), (view_now, sort_now)) = (fields(base, &k), fields(next, &k));
-            if (base_view, base_sort) == (view_now, sort_now) {
+            let ((base_view, base_sort, base_group), (view_now, sort_now, group_now)) = (fields(base, &k), fields(next, &k));
+            if (base_view, base_sort, base_group) == (view_now, sort_now, group_now) {
                 continue;
             }
-            let (mut view, mut sort) = fields(self, &k);
+            let (mut view, mut sort, mut group) = fields(self, &k);
             if view_now != base_view {
                 view = view_now;
             }
             if sort_now != base_sort {
                 sort = sort_now;
             }
+            if group_now != base_group {
+                group = group_now;
+            }
             match next.map.get(&k).or_else(|| self.map.get(&k)).map(|r| r.path.clone()) {
-                Some(path) if view.is_some() || sort.is_some() => {
+                Some(path) if view.is_some() || sort.is_some() || group.is_some() => {
                     self.counter += 1;
-                    self.map.insert(k, Record { path, view, sort, n: self.counter });
+                    self.map.insert(k, Record { path, view, sort, group, n: self.counter });
                 }
                 _ => {
                     self.map.remove(&k);
@@ -199,6 +220,9 @@ impl FolderViews {
                 if let Some((column, descending)) = r.sort.and_then(|(c, d)| Some((sorting::column_key(c)?, d))) {
                     line.push_str(&format!(", \"Sort\": {}, \"Descending\": {descending}", json::quote(column)));
                 }
+                if let Some((by, descending)) = r.group {
+                    line.push_str(&format!(", \"Group\": {}, \"GroupDescending\": {descending}", json::quote(by.as_str())));
+                }
                 line.push_str(" }");
                 line
             })
@@ -230,11 +254,15 @@ impl FolderViews {
                 Some(Value::Str(c)) => sorting::column_from_key(c).map(|c| (c, matches!(item.get("Descending"), Some(Value::Bool(true))))),
                 _ => None,
             };
-            if view.is_none() && sort.is_none() {
+            let group = match item.get("Group") {
+                Some(Value::Str(g)) => GroupBy::parse(g).filter(|g| *g != GroupBy::None).map(|g| (g, matches!(item.get("GroupDescending"), Some(Value::Bool(true))))),
+                _ => None,
+            };
+            if view.is_none() && sort.is_none() && group.is_none() {
                 continue;
             }
             views.counter += 1;
-            views.map.insert(key(path), Record { path: path.trim().to_string(), view, sort, n: views.counter });
+            views.map.insert(key(path), Record { path: path.trim().to_string(), view, sort, group, n: views.counter });
         }
         views.trim();
         Ok(views)
@@ -433,5 +461,20 @@ mod tests {
         file.apply_changes(&base, &picker);
         assert_eq!(file.get("C:\\a"), Some(ViewMode::Small));
         assert_eq!(file.sort("C:\\a"), Some(newest));
+    }
+
+    #[test]
+    fn grouping_is_remembered_per_folder() {
+        let mut v = FolderViews::default();
+        assert!(v.set_group("C:\\a", (GroupBy::Modified, true)));
+        assert!(!v.set_group("C:\\a", (GroupBy::Modified, true)));
+        let back = FolderViews::from_json(&v.to_json()).unwrap();
+        assert_eq!(back.group("c:\\A\\"), Some((GroupBy::Modified, true)));
+        // 只記分組的資料夾在「套用到所有資料夾」後還在
+        let mut back = back;
+        back.clear_views();
+        assert_eq!(back.group("C:\\a"), Some((GroupBy::Modified, true)));
+        assert!(back.set_group("C:\\a", (GroupBy::None, false)));
+        assert!(back.is_empty());
     }
 }

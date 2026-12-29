@@ -66,10 +66,10 @@ struct ShellExtInitVtbl {
 }
 
 /// 開著的登錄機碼
-struct RegKey(HKEY);
+pub(super) struct RegKey(HKEY);
 
 impl RegKey {
-    fn open(root: HKEY, sub: &str) -> Option<RegKey> {
+    pub(super) fn open(root: HKEY, sub: &str) -> Option<RegKey> {
         let sub = wide(sub);
         let mut key: HKEY = 0;
         let rc = unsafe { RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut key) };
@@ -77,7 +77,7 @@ impl RegKey {
     }
 
     /// 子機碼的名稱
-    fn subkeys(&self) -> Vec<String> {
+    pub(super) fn subkeys(&self) -> Vec<String> {
         let mut out = Vec::new();
         for index in 0..256 {
             let mut name = [0u16; 256];
@@ -92,7 +92,7 @@ impl RegKey {
     }
 
     /// 子機碼 `sub` 的預設值
-    fn default_value(&self, sub: &str) -> Option<String> {
+    pub(super) fn default_value(&self, sub: &str) -> Option<String> {
         let sub = wide(sub);
         let mut buf = [0u16; 128];
         let mut size = std::mem::size_of_val(&buf) as u32;

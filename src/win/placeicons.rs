@@ -47,6 +47,8 @@ pub(super) fn source(place: Place, path: &str, pinned: bool) -> Source {
         Place::RecycleBin => Source::Shell(RECYCLE_BIN),
         Place::Home => Source::Shell(USER_FILES),
         Place::Recent => Source::Shell(RECENT),
+        // Windows 沒有對應的虛擬資料夾：取不到圖示就畫旗子
+        Place::Projects => Source::Shell(&[]),
         Place::Removable => Source::Stock(SIID_DRIVEREMOVE),
         Place::NetworkDrive => Source::Stock(SIID_DRIVENET),
         Place::Disc => Source::Stock(SIID_DRIVECD),
@@ -57,7 +59,7 @@ pub(super) fn source(place: Place, path: &str, pinned: bool) -> Source {
         // 釘選的磁碟根目錄、分頁開著磁碟根目錄：用磁碟的圖示
         Place::Folder if paths::is_drive_root(path) => source(tree::drive_place(path), path, pinned),
         Place::Folder if !pinned => Source::Folder,
-        Place::Desktop | Place::Documents | Place::Downloads | Place::Pictures | Place::Music | Place::Videos | Place::Cloud | Place::Folder => {
+        Place::Desktop | Place::Documents | Place::Downloads | Place::Pictures | Place::Music | Place::Videos | Place::Cloud | Place::ICloud | Place::Folder => {
             if is_local(path) {
                 Source::Path(path.to_string())
             } else {

@@ -299,10 +299,25 @@ pub fn command_targets(cmd: &str, exe: &str) -> bool {
 
 // ---------------------------------------------------------------- 安裝位置
 
-/// 預設安裝位置：%LOCALAPPDATA%\Programs\Stillfeather（目前使用者，不需要系統管理員權限）
-pub fn default_install_dir(local_app_data: &str) -> String {
+/// 預設安裝位置：C:\Program Files\Stillfeather。WPS 等程式的沙箱只讓啟動 Program Files、Windows 底下的程式，
+/// 裝在使用者資料夾時，它們的「開啟檔案所在位置」會跳錯
+pub fn default_install_dir(program_files: &str) -> String {
+    paths::join(program_files, APP_NAME)
+}
+
+/// 目前使用者自己的安裝位置：%LOCALAPPDATA%\Programs\Stillfeather（不需要系統管理員權限；0.2.7 以前的預設）。
+/// 靜默安裝沒有系統管理員權限時用它，不跳出權限提示
+pub fn user_install_dir(local_app_data: &str) -> String {
     paths::join(&paths::join(local_app_data, "Programs"), APP_NAME)
 }
+
+/// `dir` 不在任何一個 Program Files 裡（`program_files`：兩個 Program Files 的位置）
+pub fn outside_program_files(dir: &str, program_files: &[String]) -> bool {
+    !program_files.iter().any(|p| is_inside(dir, p))
+}
+
+/// [`APP_KEY`] 底下的值："1"＝使用者選了留在原本的安裝位置，更新時不再建議搬到 Program Files
+pub const KEEP_DIR_VALUE: &str = "KeepInstallDir";
 
 /// 從「瀏覽」選到的資料夾：還不是 Stillfeather 資料夾就在底下建一個，避免把檔案散在別的資料夾裡。
 pub fn with_app_folder(picked: &str) -> String {
@@ -397,6 +412,9 @@ pub struct SetupArgs {
     pub result: Option<String>,
     /// 由 Stillfeather 的更新提醒啟動：直接開始安裝到 `dir`，維持原本的捷徑與預設檔案總管設定，完成後重新開啟
     pub update: bool,
+    /// 以系統管理員身分執行的那一份只寫入（解除安裝時只刪除）程式檔案：登錄、捷徑、設定屬於目前的使用者，
+    /// 由沒有提升權限的那一份處理
+    pub files_only: bool,
 }
 
 /// 解析安裝程式的參數。支援常見安裝程式的寫法：
@@ -405,7 +423,7 @@ pub struct SetupArgs {
 /// `--default-explorer`／`--no-default-explorer`、`--file-picker`／`--no-file-picker`、`--desktop`／`--no-desktop`、`--no-start-menu`、`--launch`／`--no-launch`；
 /// `--uninstall`（解除安裝）；`--update`（更新：沒有選項畫面，維持原本的設定，完成後重新開啟）。
 pub fn parse_setup_args(args: &[String]) -> Result<SetupArgs, String> {
-    let mut a = SetupArgs { mode: SetupMode::Install, silent: false, dir: None, default_fm: None, file_picker: None, desktop: None, start_menu: None, launch: None, elevated: false, result: None, update: false };
+    let mut a = SetupArgs { mode: SetupMode::Install, silent: false, dir: None, default_fm: None, file_picker: None, desktop: None, start_menu: None, launch: None, elevated: false, result: None, update: false, files_only: false };
     let mut i = 0;
     while i < args.len() {
         let raw = args[i].as_str();
@@ -449,6 +467,7 @@ pub fn parse_setup_args(args: &[String]) -> Result<SetupArgs, String> {
             "--uninstall" | "/uninstall" => a.mode = SetupMode::Uninstall,
             "--elevated" => a.elevated = true,
             "--update" => a.update = true,
+            "--files-only" => a.files_only = true,
             _ => return Err(trf!("不認得的參數：{raw}", "Unknown option: {raw}", "不明なオプション：{raw}")),
         }
         i += 1;
@@ -599,7 +618,14 @@ mod tests {
 
     #[test]
     fn install_dirs() {
-        assert_eq!(default_install_dir(r"C:\Users\pity0\AppData\Local"), r"C:\Users\pity0\AppData\Local\Programs\Stillfeather");
+        assert_eq!(default_install_dir(r"C:\Program Files"), r"C:\Program Files\Stillfeather");
+        assert_eq!(user_install_dir(r"C:\Users\pity0\AppData\Local"), r"C:\Users\pity0\AppData\Local\Programs\Stillfeather");
+        let pf = [r"C:\Program Files".to_string(), r"C:\Program Files (x86)".to_string()];
+        assert!(outside_program_files(r"C:\Users\pity0\AppData\Local\Programs\Stillfeather", &pf));
+        assert!(outside_program_files(r"D:\Program Files\Stillfeather", &pf));
+        assert!(outside_program_files(r"C:\Program Files2\Stillfeather", &pf));
+        assert!(!outside_program_files(r"c:\program files\Stillfeather", &pf));
+        assert!(!outside_program_files(r"C:\Program Files (x86)\Apps\Stillfeather", &pf));
         assert_eq!(with_app_folder(r"D:\Apps\"), r"D:\Apps\Stillfeather");
         assert_eq!(with_app_folder(r"D:\Apps\stillfeather"), r"D:\Apps\stillfeather");
         assert_eq!(with_app_folder("D:\\"), r"D:\Stillfeather");
@@ -647,6 +673,8 @@ mod tests {
         let a = parse_setup_args(&args(&["--uninstall", "--elevated", "/S", "--result=C:\\T\\r 1.txt"])).unwrap();
         assert_eq!((a.mode, a.elevated, a.silent, a.result.as_deref()), (SetupMode::Uninstall, true, true, Some("C:\\T\\r 1.txt")));
         assert!(parse_setup_args(&args(&["--bogus"])).is_err());
+        let a = parse_setup_args(&args(&["--files-only", "--elevated", "/S", "--dir", "C:\\Program Files\\Stillfeather"])).unwrap();
+        assert!(a.files_only && a.elevated && a.silent);
         // Stillfeather 的更新提醒啟動新版安裝程式的參數
         let dir = "C:\\Users\\me\\AppData\\Local\\Programs\\Stillfeather";
         let a = parse_setup_args(&crate::update::setup_args(dir)).unwrap();
