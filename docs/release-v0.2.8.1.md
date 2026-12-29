@@ -1,7 +1,7 @@
 # Stillfeather v0.2.8.1
 
 ## 新增功能
-- 背景圖（設定 › 個人化 › 背景）：選一張自己的圖片鋪在主視窗和開檔視窗後面，預設關閉。可以調不透明度（70～100%）和模糊，圖片比例和視窗不同時選要保留哪一部分；拉動時主視窗立刻顯示效果，按「取消」就還原。圖片會縮小後另外存一份，原本的檔案搬走也沒關係；匯出設定時一起帶走。Windows 開著高對比時不顯示。開啟後會多用一些記憶體和處理器，視窗越大越明顯。
+- 背景圖（設定 › 個人化 › 背景）：選一張自己的圖片鋪在主視窗和開檔視窗後面，預設關閉。可以調不透明度（70～100%）和模糊，圖片比例和視窗不同時選要保留哪一部分；拉動時主視窗立刻顯示效果，按「取消」就還原。圖片會縮小後另外存一份，原本的檔案搬走也沒關係；匯出設定時一起帶走。Windows 開著高對比時不顯示。開著背景圖會多用一些記憶體和處理器，視窗越大越明顯。
 - 檔案和資料夾可以直接拖到側欄的「資源回收筒」刪除，和按 Delete 一樣可以 Ctrl+Z 復原；從檔案總管或桌面拖過來也可以。
 
 ## 改進
@@ -21,7 +21,7 @@
 ---
 
 ## New features
-- Background picture (Settings › Personalization › Background): put a picture of your own behind the main window and the open/save windows. It's off by default. You can adjust the opacity (70–100%) and blur, and choose which part to keep when the picture and window have different proportions. The main window shows changes as you drag, and Cancel puts everything back. A resized copy is stored, so moving the original is fine, and it's included when you export settings. It isn't shown while Windows high contrast is on. It uses some more memory and CPU, especially in large windows.
+- Background picture (Settings › Personalization › Background): put a picture of your own behind the main window and the open/save windows. It's off by default. You can adjust the opacity (70–100%) and blur, and choose which part to keep when the picture and window have different proportions. The main window shows changes as you drag, and Cancel puts everything back. A resized copy is stored, so moving the original is fine, and it's included when you export settings. It isn't shown while Windows high contrast is on. A background picture uses some more memory and CPU, especially in large windows.
 - Drag files and folders onto Recycle Bin in the sidebar to delete them. It works like pressing Delete, so Ctrl+Z brings them back, and you can drag from File Explorer or the desktop too.
 
 ## Improvements
@@ -41,7 +41,7 @@
 ---
 
 ## 新機能
-- 背景画像（設定 › 個人用設定 › 背景）：好きな画像をメインウィンドウと、ファイルを開く・保存するウィンドウの背景に敷けます。最初はオフです。不透明度（70～100%）とぼかしを調整でき、画像とウィンドウの比率が違うときは残す部分を選べます。動かすとメインウィンドウにすぐ反映され、「キャンセル」で元に戻ります。縮小したコピーを保存するので元の画像を移動しても問題なく、設定のエクスポートにも含まれます。Windows のハイ コントラストがオンのときは表示されません。オンにするとメモリと CPU の使用量が少し増えます（ウィンドウが大きいほど増えます）。
+- 背景画像（設定 › 個人用設定 › 背景）：好きな画像をメインウィンドウと、ファイルを開く・保存するウィンドウの背景に敷けます。最初はオフです。不透明度（70～100%）とぼかしを調整でき、画像とウィンドウの比率が違うときは残す部分を選べます。動かすとメインウィンドウにすぐ反映され、「キャンセル」で元に戻ります。縮小したコピーを保存するので元の画像を移動しても問題なく、設定のエクスポートにも含まれます。Windows のハイ コントラストがオンのときは表示されません。背景画像をオンにするとメモリと CPU の使用量が少し増えます（ウィンドウが大きいほど増えます）。
 - ファイルやフォルダーをサイドバーの「ごみ箱」へドラッグして削除できます。Delete キーと同じように Ctrl+Z で元に戻せます。エクスプローラーやデスクトップからのドラッグにも対応しています。
 
 ## 改善
@@ -61,7 +61,7 @@
 ---
 
 ## 新增功能
-- 背景图（设置 › 个性化 › 背景）：选一张自己的图片铺在主窗口和打开、保存文件的窗口后面，默认关闭。可以调不透明度（70～100%）和模糊，图片比例和窗口不同时选要保留哪一部分；拖动时主窗口立刻显示效果，按“取消”就还原。图片会缩小后另存一份，原来的文件移走也没关系；导出设置时一起带走。Windows 开着高对比度时不显示。开启后会多用一些内存和处理器，窗口越大越明显。
+- 背景图（设置 › 个性化 › 背景）：选一张自己的图片铺在主窗口和打开、保存文件的窗口后面，默认关闭。可以调不透明度（70～100%）和模糊，图片比例和窗口不同时选要保留哪一部分；拖动时主窗口立刻显示效果，按“取消”就还原。图片会缩小后另存一份，原来的文件移走也没关系；导出设置时一起带走。Windows 开着高对比度时不显示。开着背景图会多用一些内存和处理器，窗口越大越明显。
 - 文件和文件夹可以直接拖到侧边栏的“回收站”删除，和按 Delete 一样可以 Ctrl+Z 撤销；从文件资源管理器或桌面拖过来也可以。
 
 ## 改进
