@@ -47,7 +47,15 @@ pub fn decodable(bytes: &[u8]) -> bool {
 
 /// 解碼並照設定裁成 `size` 大小的像素（0xFFRRGGBB，由上而下）放進 `out`。要在有初始化 COM 的執行緒上呼叫
 fn render(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Result<(), String> {
-    cover(bytes, size, look.align, out)
+    let Some(blur) = core::blur(look.blur, size.0.max(size.1)) else { return cover(bytes, size, look.align, out) };
+    // 模糊的圖不需要細節：解碼成小張的再模糊、放大，大視窗也很快
+    let small = (size.0.div_ceil(blur.scale), size.1.div_ceil(blur.scale));
+    let (sw, sh) = (small.0 as usize, small.1 as usize);
+    let mut pixels = vec![0; sw * sh];
+    cover(bytes, small, look.align, &mut pixels)?;
+    core::box_blur(&mut pixels, sw, sh, blur.radius);
+    core::enlarge(&pixels, (sw, sh), out, (size.0 as usize, size.1 as usize));
+    Ok(())
 }
 
 fn cover(bytes: &[u8], size: (u32, u32), align: Align, out: &mut [u32]) -> Result<(), String> {

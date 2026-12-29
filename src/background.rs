@@ -162,6 +162,36 @@ fn average(line: &[u32], radius: usize, mut put: impl FnMut(usize, u32)) {
     }
 }
 
+/// 平滑放大（雙線性）：把縮小後模糊的圖放回視窗的大小
+pub fn enlarge(small: &[u32], (sw, sh): (usize, usize), out: &mut [u32], (w, h): (usize, usize)) {
+    if sw == 0 || sh == 0 || w == 0 || h == 0 || small.len() != sw * sh || out.len() != w * h {
+        return;
+    }
+    // 目標的第 i 個像素落在來源的哪兩個像素之間，以及靠後面那一個多少（0～256）
+    let place = |i: usize, from: usize, to: usize| {
+        let at = (((2 * i + 1) * from * 128 / to) as i64 - 128).max(0) as usize;
+        let first = (at >> 8).min(from - 1);
+        (first, (first + 1).min(from - 1), (at & 0xFF) as u32)
+    };
+    // 兩個顏色依比例混合：紅藍、綠分開算
+    let mix = |a: u32, b: u32, t: u32| {
+        let rb = ((a & 0xFF00FF) * (256 - t) + (b & 0xFF00FF) * t) >> 8 & 0xFF00FF;
+        let g = ((a & 0x00FF00) * (256 - t) + (b & 0x00FF00) * t) >> 8 & 0x00FF00;
+        rb | g
+    };
+    let columns: Vec<_> = (0..w).map(|x| place(x, sw, w)).collect();
+    let mut row = vec![0u32; sw];
+    for (y, line) in out.chunks_exact_mut(w).enumerate() {
+        let (top, bottom, t) = place(y, sh, h);
+        for (x, slot) in row.iter_mut().enumerate() {
+            *slot = mix(small[top * sw + x], small[bottom * sw + x], t);
+        }
+        for (slot, (left, right, t)) in line.iter_mut().zip(&columns) {
+            *slot = 0xFF00_0000 | mix(row[*left], row[*right], *t);
+        }
+    }
+}
+
 /// 解碼器給的像素變成不透明的 0xFFRRGGBB：透明的部分疊在白色上（沒有透明資訊時 Alpha 全是 0，當成不透明）
 pub fn flatten(pixels: &mut [u32]) {
     if pixels.iter().all(|p| p >> 24 == 255) {
@@ -303,6 +333,18 @@ pub(crate) mod tests {
         let mut tiny = vec![0, 0xFF];
         box_blur(&mut tiny, 2, 1, 50);
         assert!(tiny.iter().all(|p| (100..156).contains(p)));
+    }
+
+    #[test]
+    fn enlarging() {
+        let mut out = vec![0; 8 * 4];
+        enlarge(&[0x102030; 6], (3, 2), &mut out, (8, 4));
+        assert!(out.iter().all(|p| *p == 0xFF10_2030));
+        // 兩端是原本的顏色，中間漸變
+        let mut out = vec![0; 8];
+        enlarge(&[0, 0xFF00FF], (2, 1), &mut out, (8, 1));
+        assert_eq!((out[0], out[7]), (0xFF00_0000, 0xFFFF_00FF));
+        assert!(out.windows(2).all(|w| w[0] <= w[1]) && (100..156).contains(&(out[4] & 0xFF).midpoint(out[3] & 0xFF)));
     }
 
     #[test]
