@@ -122,7 +122,7 @@ Stillfeather が起動しない、アンインストールせずにフォルダ�
 
 ![Excel で開いている見積書を削除：ダイアログに Microsoft Excel と表示され、切り替えて閉じ、再試行すると削除される。Ctrl+Z で元に戻る](docs/inuse-ja.gif)
 
-<p align="center"><img src="docs/inuse-en.png" width="80%" alt="2 つのファイルが Word と Excel で開かれているときのダイアログ。終了するアプリをチェックできる"></p>
+<p align="center"><img src="docs/inuse-ja.png" width="80%" alt="2 つのファイルが Word と Excel で開かれているときのダイアログ。終了するアプリをチェックできる"></p>
 
 <p align="right"><a href="#toc">↑ 目次に戻る</a></p>
 
