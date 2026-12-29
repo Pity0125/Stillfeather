@@ -1,5 +1,6 @@
-Your own background picture:
+Your own background picture, and drag to the Recycle Bin:
 • Put a picture of your own behind the main window and the open/save windows (Settings › Personalization › Background), with opacity, blur and alignment to adjust; it's off by default
+• Drag files and folders onto Recycle Bin in the sidebar to delete them; Ctrl+Z brings them back
 • Windows 10 (1809 or later) is supported
 • Fixed Enter being taken as Go, Search or OK while choosing characters in some input methods
 • Fixed the glaring white box when renaming in dark mode

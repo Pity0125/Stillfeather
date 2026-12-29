@@ -16,11 +16,18 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.2.8.1",
-        items: &[(
-            "可以選一張自己的圖片當背景，鋪在主視窗和開檔視窗後面：「設定 › 個人化 › 背景」。",
-            "Put a picture of your own behind the main window and the open/save windows: Settings › Personalization › Background.",
-            "好きな画像をメインウィンドウと、ファイルを開く・保存するウィンドウの背景に敷けます（設定 › 個人用設定 › 背景）。",
-        )],
+        items: &[
+            (
+                "可以選一張自己的圖片當背景，鋪在主視窗和開檔視窗後面：「設定 › 個人化 › 背景」。",
+                "Put a picture of your own behind the main window and the open/save windows: Settings › Personalization › Background.",
+                "好きな画像をメインウィンドウと、ファイルを開く・保存するウィンドウの背景に敷けます（設定 › 個人用設定 › 背景）。",
+            ),
+            (
+                "檔案和資料夾可以直接拖到側欄的「資源回收筒」刪除，Ctrl+Z 可以復原。",
+                "Drag files and folders onto Recycle Bin in the sidebar to delete them. Ctrl+Z brings them back.",
+                "ファイルやフォルダーをサイドバーの「ごみ箱」へドラッグして削除できます。Ctrl+Z で元に戻せます。",
+            ),
+        ],
     },
     Release {
         version: "0.2.8",
