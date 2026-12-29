@@ -308,7 +308,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 - 字型：简体中文用微軟雅黑（`i18n::ui_face`，「Microsoft YaHei UI」），字形照大陆的寫法；其他照舊用微軟正黑體。安裝程式、Office 預覽也一樣。
 - 新建的資料夾、貼上的截圖、捷徑等名稱也經過 `tr!`，所以和简体中文的 Windows 一樣（新建文件夹、屏幕截图、快捷方式）。
 - 單元測試（`zhcn` 的 tests）：讀出所有原始碼裡 `tr!`、`trf!`、`trn!` 的繁體字串（自己的簡單掃描，略過註解與測試），轉成简体後不能還有臺灣用語（更新後的新功能與主題名稱在 `whatsnew.rs`、`themes.rs` 的測試裡檢查：picker-dll 也引入 `zhcn.rs`，它的測試不能用到 picker-dll 沒有的模組）（`TAIWAN_TERMS`：资料夹、档案、视窗、设定、搜寻、程式…與「」）；新的字串用到新的臺灣用語時，在 `zhcn_terms.txt` 加上大陆的說法。另外檢查對照表的格式、整句樣板的 `{}`、`trf!` 參數沒有常值、README.zh-CN.md 沒有臺灣用語。
-- **README.zh-CN.md**：由 README.zh-TW.md 用同一份轉換產生（`cargo run --example zhcn_readme`）：連到其他檔案的網址照原樣（那些文件是繁體的），頁內錨點跟著標題轉，`LOCALIZED` 裡有文字的圖片換成简体版（`docs/x.png` → `docs/x-cn.png`，新增這類圖片時要加進清單），語言切換那一行與幾句 README 才有、對照表處理不了的句子寫在 `examples/zhcn_readme.rs` 的 `FIXES`。改了 README.zh-TW.md 就重新產生一次。
+- **README.zh-CN.md**：現在直接手改，和其他語言的 README 內容保持一致；不要重新產生，會蓋掉人工潤飾過的用詞。最初由 README.zh-TW.md 用同一份轉換產生（`cargo run --example zhcn_readme`，規則已經過期、跑不完）：連到其他檔案的網址照原樣（那些文件是繁體的），頁內錨點跟著標題轉，`LOCALIZED` 裡有文字的圖片換成简体版（`docs/x.png` → `docs/x-cn.png`，新增這類圖片時要加進清單），語言切換那一行與幾句 README 才有、對照表處理不了的句子寫在 `examples/zhcn_readme.rs` 的 `FIXES`。改了 README.zh-TW.md 就重新產生一次。
 
 ## 檢視與排序
 

@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="下载 Windows 版"></a>
 </p>
-<p align="center">Windows 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>简体中文</b> · <a href="README.ja.md">日本語</a></p>
+<p align="center">Windows 10 / 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>简体中文</b> · <a href="README.ja.md">日本語</a></p>
 
 > [!WARNING]
 > **正在用卡巴斯基（Kaspersky）的话，请不要安装。** 卡巴斯基可能把安装程序误判为木马，之后程序可能没有响应、也关不掉。
@@ -670,7 +670,7 @@ Stillfeather 打不开、安装文件夹被直接删掉而没有卸载，或文�
 
 ## 安装
 
-**系统需求**：Windows 11，64 位（x64）。不需要 .NET、Office、Visual C++ 可再发行组件包或其他运行环境。
+**系统需求**：Windows 10（1809 及以后）或 Windows 11，64 位（x64）。开发和测试以 Windows 11 为主。不需要 .NET、Office、Visual C++ 可再发行组件包或其他运行环境。
 
 1. 到 [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) 下载 `StillfeatherSetup.exe`。只有这一个文件，安装时不需要网络。
 2. 运行后选安装位置。默认是 `C:\Program Files\Stillfeather`，安装和更新时要允许管理员权限；没有权限可以改选自己的文件夹。设置和快捷方式一律只属于当前用户。
