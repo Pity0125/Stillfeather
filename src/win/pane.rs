@@ -3148,6 +3148,13 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             }
             WM_SETFOCUS => a.activate(side),
+            // 改名框是清單的子視窗，問顏色的訊息送到清單、不會到主視窗：在這裡跟著主題（不然深色時是白底黑字）
+            WM_CTLCOLOREDIT => {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, a.theme.pal.ink);
+                SetBkColor(hdc, a.theme.pal.surface);
+                return a.theme.brushes.surface;
+            }
             WM_NOTIFY => {
                 // 欄位標題文字顏色跟隨主題（深色時預設是黑字）。
                 let hdr = &*(lparam as *const NMHDR);
