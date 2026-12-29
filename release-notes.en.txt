@@ -1,9 +1,5 @@
-Grouping, a Projects page and cloud sync status:
-• Details view can group items like File Explorer (Sort › Group by)
-• New Projects page in the sidebar: everything with a status, from all drives, with overdue items on top
-• Animated GIFs play in quick preview and the preview pane
-• iCloud Drive appears in Favorites automatically, and items in OneDrive and iCloud Drive show their sync status
-• A new calendar for picking dates: type a date directly or jump to any year and month
-• Every column in Details view keeps the width you drag it to
-• The installer now puts Stillfeather in C:\Program Files\Stillfeather by default; if it's installed elsewhere, you're asked whether to move it when updating
-• Fixed an error from Pin to Start, WPS Spreadsheets' “Open file location” failing, and some column dividers that couldn't be dragged
+Your own background picture:
+• Put a picture of your own behind the main window and the open/save windows (Settings › Personalization › Background), with opacity, blur and alignment to adjust; it's off by default
+• Windows 10 (1809 or later) is supported
+• Fixed Enter being taken as Go, Search or OK while choosing characters in some input methods
+• Fixed the glaring white box when renaming in dark mode

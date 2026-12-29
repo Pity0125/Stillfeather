@@ -15,6 +15,14 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.8.1",
+        items: &[(
+            "可以選一張自己的圖片當背景，鋪在主視窗和開檔視窗後面：「設定 › 個人化 › 背景」。",
+            "Put a picture of your own behind the main window and the open/save windows: Settings › Personalization › Background.",
+            "好きな画像をメインウィンドウと、ファイルを開く・保存するウィンドウの背景に敷けます（設定 › 個人用設定 › 背景）。",
+        )],
+    },
+    Release {
         version: "0.2.8",
         items: &[
             (
