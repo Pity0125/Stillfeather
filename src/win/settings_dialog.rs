@@ -2481,9 +2481,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             T_BACKDROP,
             tr!("使用背景圖", "Use a background picture", "背景画像を使う"),
             Some(tr!(
-                "鋪在主視窗與開啟、儲存檔案的視窗後面，淺色與深色共用同一張。",
-                "Shown behind the main window and the open/save windows, in both light and dark.",
-                "メインウィンドウと、ファイルを開く・保存するウィンドウの背景に表示します。ライトとダークで共通です。"
+                "鋪在主視窗與開啟、儲存檔案的視窗後面，淺色與深色共用同一張。\n開啟後會比較耗效能（多用一些記憶體和處理器），視窗越大越明顯；覺得變慢時可以關掉。",
+                "Shown behind the main window and the open/save windows, in both light and dark.\nUses more memory and CPU, especially in large windows. Turn it off if things feel slow.",
+                "メインウィンドウと、ファイルを開く・保存するウィンドウの背景に表示します。ライトとダークで共通です。\nメモリとCPUの使用量が増えます（ウィンドウが大きいほど増えます）。動作が遅く感じるときはオフにしてください。"
             )),
             x0,
             top,

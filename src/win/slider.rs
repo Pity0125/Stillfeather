@@ -49,6 +49,10 @@ pub fn create(parent: HWND, id: u16, name: &str, r: RECT, min: u32, max: u32) ->
 
 /// 拉動時 Windows 只重畫鈕原本的那一小塊，但自己畫的圓鈕比較寬，邊緣會留下殘影：每次都整條重畫
 unsafe extern "system" fn repaint_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+    // Windows 會先把底塗成淺色，深色模式剛顯示時會閃一下白；底色在 notify 裡一起畫
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
     if msg == WM_PAINT {
         InvalidateRect(hwnd, std::ptr::null(), 0);
     }
