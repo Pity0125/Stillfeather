@@ -45,6 +45,39 @@ pub fn decodable(bytes: &[u8]) -> bool {
     core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default(), &mut [0; 64 * 64]).is_ok()
 }
 
+/// 設定視窗裡選好、還沒儲存的圖片：放在暫存資料夾，用完刪掉
+pub struct Draft {
+    path: String,
+}
+
+impl Draft {
+    pub fn from_picture(source: &str) -> Result<Draft, String> {
+        let bytes = prepare(source)?;
+        let name = format!("Stillfeather-background-{}-{}-new.jpg", std::process::id(), unsafe { GetTickCount64() });
+        let draft = Draft { path: std::env::temp_dir().join(name).to_string_lossy().into_owned() };
+        std::fs::write(&draft.path, bytes).map_err(|e| e.to_string())?;
+        Ok(draft)
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        read(&self.path)
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+pub fn unusable() -> String {
+    tr!("無法儲存這張圖片。", "Couldn't save this picture.", "この画像を保存できませんでした。").to_string()
+}
+
 /// 解碼並照設定裁成 `size` 大小的像素（0xFFRRGGBB，由上而下）放進 `out`。要在有初始化 COM 的執行緒上呼叫
 fn render(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Result<(), String> {
     let Some(blur) = core::blur(look.blur, size.0.max(size.1)) else { return cover(bytes, size, look.align, out) };
@@ -139,6 +172,8 @@ pub struct Backdrop {
     draft: Option<String>,
     /// 用哪一張圖：換圖片時加一，還在讀的舊圖就不換上
     source: u64,
+    /// 換了圖片（`draft` 變了），下次 sync_backdrop 要重讀
+    changed: bool,
     /// 讀進來時圖檔的修改時間（別的視窗換了圖片時重讀）
     stamp: Option<SystemTime>,
     /// 讀好的圖；還沒讀好、讀不到時是 None（用純色）
@@ -300,7 +335,7 @@ impl App {
         }
         let file = b.draft.clone().or_else(|| path().ok());
         let stamp = file.as_deref().and_then(modified);
-        let new_picture = !b.look.enabled || b.stamp != stamp;
+        let new_picture = std::mem::take(&mut b.changed) || !b.look.enabled || b.stamp != stamp;
         if new_picture {
             b.source += 1;
             b.stamp = stamp;
@@ -316,12 +351,22 @@ impl App {
         }
     }
 
-    /// 設定視窗的預覽：用還沒存檔的圖片（None 是存著的那一張）
+    /// 設定視窗的預覽：用還沒存檔的圖片（None 是存著的那一張）。下次 sync_backdrop 才換上
     pub(super) fn draft_backdrop(&mut self, draft: Option<String>) {
         if self.backdrop.draft != draft {
             self.backdrop.draft = draft;
-            self.backdrop.stamp = None;
+            self.backdrop.changed = true;
         }
+    }
+
+    /// 設定視窗只改了背景圖：主視窗立刻看效果，其他都不動（取消時由 open_settings 改回去）
+    pub(super) fn preview_backdrop(&mut self, look: Look, draft: Option<String>) {
+        if self.settings_backup.is_none() {
+            self.settings_backup = Some(self.settings.clone());
+        }
+        self.settings.background = look;
+        self.draft_backdrop(draft);
+        self.sync_backdrop();
     }
 
     /// 視窗大小變了：先拉伸手上的圖（畫的時候做），停下來再重讀
@@ -430,11 +475,10 @@ impl App {
 
 /// 使用者選的圖片變成要存的 JPEG：在另一個程序解碼（第三方的解碼器出錯也不影響），縮到長邊 `MAX_EDGE` 以內。
 /// GIF 只有第 1 幀。要在有初始化 COM 的執行緒上呼叫
-pub fn prepare(source: &str) -> Result<Vec<u8>, String> {
+fn prepare(source: &str) -> Result<Vec<u8>, String> {
     let img = super::preview::decode_image(source, core::MAX_EDGE as i32)?;
     let (mut w, mut h, mut pixels) = (img.width as usize, img.height as usize, img.pixels);
     core::flatten(&mut pixels);
-    let failed = || tr!("無法儲存這張圖片。", "Couldn't save this picture.", "この画像を保存できませんでした。").to_string();
     let tmp = std::env::temp_dir().join(format!("Stillfeather-background-{}-{}.jpg", std::process::id(), unsafe { GetTickCount64() }));
     let tmp = tmp.to_string_lossy();
     // 解碼出來比要求的大，或很雜的圖存起來太大：長寬減半再試
@@ -452,7 +496,7 @@ pub fn prepare(source: &str) -> Result<Vec<u8>, String> {
         None
     });
     let _ = std::fs::remove_file(&*tmp);
-    result.unwrap_or_else(|| Err(failed()))
+    result.unwrap_or_else(|| Err(unusable()))
 }
 
 #[cfg(test)]

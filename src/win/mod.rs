@@ -32,6 +32,7 @@ pub mod icons;
 pub mod inspector;
 pub mod instance;
 pub mod keylist;
+pub mod slider;
 pub mod startlist;
 pub mod inuse;
 pub mod locks;

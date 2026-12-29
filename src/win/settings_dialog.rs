@@ -7,6 +7,8 @@
 //! - 側欄圖示：要不要在側欄上方顯示圖示與名稱（關掉時資料夾樹往上補滿）、只拿掉「Stillfeather」字樣、
 //!   把圖示換成自己的圖片（用 Stillfeather 的選擇器選，在另一個程序解碼，存成設定檔旁的 `brand::FILE_NAME`；
 //!   按「儲存」才寫入），以及圖示的大小（−、＋）與位置（四個箭頭稍微移動；收進側欄放得下的範圍，見 brand::header）
+//! - 背景（個人化的第三頁）：在主視窗與開檔視窗後面鋪一張自己的圖片（見 background.rs）：要不要用、換圖片、移除、
+//!   不透明度與模糊的拉桿（slider.rs）、裁切時對齊哪裡（九宮格）
 //! - 起始畫面：開啟時顯示起始資料夾、繼續上次的分頁，或開啟指定的幾個資料夾（清單見 startlist.rs；
 //!   可以「使用目前開啟的分頁」）；起始資料夾（使用者資料夾、「本機」或自選的資料夾）
 //! - 檔案瀏覽：緊湊清單、顯示副檔名、側欄顯示磁碟容量、側欄寬度、雙欄模式的左欄比例、第二欄打開時的位置、
@@ -28,14 +30,17 @@
 //! 文字大小和「檢視 › 文字大小」是同一個設定（`Settings::text_size`）；這個視窗的文字在開啟時依它放大。
 
 use super::app;
+use super::background;
 use super::checklist;
 use super::controls::{self, Kind, Surface};
 use super::menu;
 use super::modal;
+use super::slider;
 use super::startlist;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
+use feather_core::background::{self as backdrop, Align};
 use feather_core::brand::{self, HeaderSpec, Logo, Look};
 use feather_core::feedback::{self, Failure};
 use feather_core::menufilter;
@@ -64,9 +69,17 @@ const T_START_RESET: u16 = 15;
 const T_START_DRIVES: u16 = 55;
 const T_DRIVE_SPACE: u16 = 58;
 const T_SIDEBAR_COMPACT: u16 = 65;
-/// 「個人化」上面的兩個分頁
+/// 「個人化」上面的三個分頁
 const TAB_THEME: u16 = 66;
 const TAB_LOGO: u16 = 67;
+const TAB_BACKGROUND: u16 = 182;
+/// 背景：使用背景圖、換成圖片、移除圖片、兩條拉桿、九宮格（ALIGN_FIRST + 0～8）
+const T_BACKDROP: u16 = 183;
+const BACKDROP_PICK: u16 = 184;
+const BACKDROP_REMOVE: u16 = 185;
+const OPACITY_BAR: u16 = 186;
+const BLUR_BAR: u16 = 187;
+const ALIGN_FIRST: u16 = 200;
 /// 「雙欄第二欄的位置」下拉選單
 const SECOND_PANE: u16 = 59;
 /// 「新分頁開啟」下拉選單
@@ -171,15 +184,16 @@ const P_STARTUP: usize = 10;
 const P_BACKUP: usize = 11;
 const P_MENU: usize = 12;
 const P_SIDEBAR: usize = 13;
-const PAGES: usize = 14;
-/// 左邊導覽由上到下的順序。「左上角圖示」（P_BRAND）不在導覽上：它和主題是「個人化」的兩個分頁
-const NAV_ORDER: [usize; PAGES - 1] = [P_THEME, P_TEXT, P_SIDEBAR, P_BROWSE, P_COLUMNS, P_PREVIEW, P_MENU, P_STARTUP, P_SHORTCUTS, P_WINDOWS, P_BACKUP, P_ABOUT, P_FEEDBACK];
+const P_BACKGROUND: usize = 14;
+const PAGES: usize = 15;
+/// 左邊導覽由上到下的順序。「左上角圖示」（P_BRAND）、「背景」（P_BACKGROUND）不在導覽上：它們和主題是「個人化」的三個分頁
+const NAV_ORDER: [usize; PAGES - 2] = [P_THEME, P_TEXT, P_SIDEBAR, P_BROWSE, P_COLUMNS, P_PREVIEW, P_MENU, P_STARTUP, P_SHORTCUTS, P_WINDOWS, P_BACKUP, P_ABOUT, P_FEEDBACK];
 /// 導覽分組：這些位置前面多留一點空、畫一條線（外觀｜視窗各區｜開啟與操作｜其他）
 const NAV_GROUPS: [usize; 3] = [2, 7, 10];
 
 /// 這一頁在導覽上標示哪一項
 fn nav_page(page: usize) -> usize {
-    if page == P_BRAND {
+    if page == P_BRAND || page == P_BACKGROUND {
         P_THEME
     } else {
         page
@@ -197,7 +211,7 @@ fn page_title(page: usize) -> &'static str {
     match page {
         P_TEXT => tr!("文字與語言", "Text & language", "テキストと言語"),
         P_SHORTCUTS => tr!("快速鍵", "Shortcuts", "ショートカットキー"),
-        P_THEME | P_BRAND => tr!("個人化", "Personalization", "個人用設定"),
+        P_THEME | P_BRAND | P_BACKGROUND => tr!("個人化", "Personalization", "個人用設定"),
         P_SIDEBAR => tr!("側欄", "Sidebar", "サイドバー"),
         P_STARTUP => tr!("起始畫面", "On startup", "起動時"),
         P_BROWSE => tr!("檔案瀏覽", "Browsing", "参照"),
@@ -211,11 +225,12 @@ fn page_title(page: usize) -> &'static str {
     }
 }
 
-/// 「還原預設值」寫的範圍：「個人化」的兩個分頁各還原各的
+/// 「還原預設值」寫的範圍：「個人化」的三個分頁各還原各的
 fn reset_name(page: usize) -> &'static str {
     match page {
         P_THEME => tr!("主題與顏色", "Theme & colors", "テーマと色"),
         P_BRAND => tr!("左上角圖示", "Top-left logo", "左上のロゴ"),
+        P_BACKGROUND => tr!("背景", "Background", "背景"),
         _ => page_title(page),
     }
 }
@@ -225,7 +240,7 @@ fn page_glyph(page: usize) -> char {
         P_SIDEBAR => glyph::SIDEBAR,
         P_TEXT => glyph::FONT_SIZE,
         P_THEME => glyph::PALETTE,
-        P_BRAND => glyph::PHOTO,
+        P_BRAND | P_BACKGROUND => glyph::PHOTO,
         P_STARTUP => glyph::HOME,
         P_BROWSE => glyph::FOLDER,
         P_COLUMNS => glyph::VIEW_DETAILS,
@@ -400,8 +415,8 @@ struct State {
     done: bool,
     page: usize,
     nav: [HWND; PAGES],
-    /// 「個人化」的分頁按鈕（主題與顏色、左上角圖示），兩頁共用
-    brand_tabs: [HWND; 2],
+    /// 「個人化」的分頁按鈕（主題與顏色、左上角圖示、背景），三頁共用
+    brand_tabs: [HWND; 3],
     /// 導覽分組線的高度
     nav_lines: [i32; 3],
     /// 各分類的控制項（切換分類時顯示或隱藏）
@@ -505,6 +520,21 @@ struct State {
     logo_current: Option<Logo>,
     /// 這次要怎麼處理圖示（按「儲存」才寫入）
     logo_choice: std::cell::RefCell<LogoChoice>,
+    /// 背景：使用背景圖、換成圖片、移除圖片、不透明度與模糊的拉桿和它們的數字、對齊的九宮格
+    backdrop_on: HWND,
+    backdrop_pick: HWND,
+    backdrop_remove: HWND,
+    opacity: HWND,
+    opacity_text: HWND,
+    blur: HWND,
+    blur_text: HWND,
+    align: [HWND; 9],
+    /// 開啟設定時有存著的背景圖
+    backdrop_saved: bool,
+    /// 這次要怎麼處理背景圖（按「儲存」才寫入）
+    backdrop_choice: BackdropChoice,
+    /// 上次預覽時用的背景圖（見 [`State::backdrop_draft`]）
+    previewed_draft: std::cell::RefCell<Option<String>>,
     /// 上次套用到主視窗預覽的設定（一樣就不再套用一次）
     previewed: std::cell::RefCell<Option<Settings>>,
     /// 「匯入與匯出」的兩行狀態文字，以及確認要匯入的內容（關掉設定後套用）
@@ -529,7 +559,42 @@ enum LogoChoice {
     New(Logo),
 }
 
+/// 背景圖這次要怎麼處理
+enum BackdropChoice {
+    /// 照舊
+    Keep,
+    /// 移除（儲存時刪掉存著的圖片）
+    Remove,
+    /// 換成這張（還在暫存檔，儲存時寫入）
+    New(background::Draft),
+}
+
 impl State {
+    fn has_backdrop(&self) -> bool {
+        match self.backdrop_choice {
+            BackdropChoice::Keep => self.backdrop_saved,
+            BackdropChoice::Remove => false,
+            BackdropChoice::New(_) => true,
+        }
+    }
+
+    /// 預覽時主視窗要讀的圖片；None 是存著的那一張
+    fn backdrop_draft(&self) -> Option<String> {
+        match &self.backdrop_choice {
+            BackdropChoice::New(d) => Some(d.path().to_string()),
+            _ => None,
+        }
+    }
+
+    /// 匯出時帶走的背景圖
+    fn backdrop_bytes(&self) -> Option<Vec<u8>> {
+        match &self.backdrop_choice {
+            BackdropChoice::Keep => background::saved(),
+            BackdropChoice::Remove => None,
+            BackdropChoice::New(d) => d.bytes(),
+        }
+    }
+
     /// 這次要用的自訂圖片（None：原本的圖示）。不複製像素
     fn with_logo<R>(&self, f: impl FnOnce(Option<&Logo>) -> R) -> R {
         let choice = self.logo_choice.borrow();
@@ -619,12 +684,28 @@ pub fn update_failed(error: &str) -> bool {
 fn live_preview(dlg: HWND, st: &State) {
     let Ok(mut s) = collect(st) else { return };
     s.language = st.base.language;
-    if st.previewed.borrow().as_ref() == Some(&s) {
+    let draft = st.backdrop_draft();
+    let same_draft = *st.previewed_draft.borrow() == draft;
+    if same_draft && st.previewed.borrow().as_ref() == Some(&s) {
+        return;
+    }
+    // 只改了背景圖（拉桿一直動）：不必把整個主視窗重新套用一次
+    let only_backdrop = {
+        let last = st.previewed.borrow();
+        Settings { background: s.background, ..last.as_ref().unwrap_or(&st.base).clone() } == s
+    };
+    *st.previewed_draft.borrow_mut() = draft.clone();
+    if only_backdrop {
+        if let Some(a) = app::app_opt() {
+            a.preview_backdrop(s.background, draft);
+        }
+        *st.previewed.borrow_mut() = Some(s);
         return;
     }
     let logo = st.effective_logo();
     *st.previewed.borrow_mut() = Some(s.clone());
     if let Some(a) = app::app_opt() {
+        a.draft_backdrop(draft);
         a.preview_settings(s, logo);
     }
     unsafe {
@@ -655,6 +736,22 @@ fn save(hwnd: HWND, st: &mut State) -> bool {
             if let Err(e) = written {
                 show_page(hwnd, st, P_BRAND);
                 super::dialog::error(hwnd, tr!("無法儲存側欄圖示", "Couldn't save the sidebar logo", "サイドバーのロゴを保存できませんでした"), &e);
+                return false;
+            }
+            // 背景圖也一樣：換了就寫入，移除就刪掉
+            let written = match &st.backdrop_choice {
+                BackdropChoice::New(d) => background::path().and_then(|p| app::write_atomic_bytes(&p, &d.bytes().ok_or(background::unusable())?)),
+                BackdropChoice::Remove => {
+                    if let Ok(p) = background::path() {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    Ok(())
+                }
+                BackdropChoice::Keep => Ok(()),
+            };
+            if let Err(e) = written {
+                show_page(hwnd, st, P_BACKGROUND);
+                super::dialog::error(hwnd, tr!("無法儲存背景圖", "Couldn't save the background picture", "背景画像を保存できませんでした"), &e);
                 return false;
             }
             st.result = Some(s);
@@ -1063,6 +1160,15 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             *st.logo_choice.borrow_mut() = if s.custom_logo { LogoChoice::Keep } else { LogoChoice::Default };
             brand_changed(st);
         }
+        P_BACKGROUND => {
+            let b = &s.background;
+            // 選好的圖片留著（「還原預設值」只是不用它）
+            controls::set_checked(st.backdrop_on, b.enabled && st.has_backdrop());
+            slider::set_value(st.opacity, b.opacity);
+            slider::set_value(st.blur, b.blur);
+            check_one(&st.align, Some(b.align.index()));
+            backdrop_changed(st);
+        }
         P_BROWSE => {
             controls::set_checked(st.compact, s.compact_rows);
             controls::set_checked(st.extensions, s.show_extensions);
@@ -1240,13 +1346,62 @@ fn position_text(dx: i32, dy: i32) -> String {
     parts.join(tr!("、", ", ", "、"))
 }
 
-/// 「換成圖片…」：用 Stillfeather 的選擇器選一張圖片，在另一個程序解碼（第三方的解碼器出錯也不影響），按「儲存」才寫入
-fn pick_logo(dlg: HWND, st: &mut State) {
+/// 背景：拉桿旁邊的數字跟著換；沒有使用背景圖時其他都不能改，沒有圖片時不能移除
+fn backdrop_changed(st: &State) {
+    let on = controls::is_checked(st.backdrop_on);
+    controls::set_enabled(st.backdrop_pick, on);
+    controls::set_enabled(st.backdrop_remove, st.has_backdrop());
+    for h in st.align.iter().chain([&st.opacity, &st.blur]) {
+        controls::set_enabled(*h, on);
+    }
+    set_window_text(st.opacity_text, &format!("{}%", slider::value(st.opacity)));
+    let blur = slider::value(st.blur);
+    set_window_text(st.blur_text, &if blur == 0 { tr!("不模糊", "Off", "なし").to_string() } else { format!("{blur}%") });
+}
+
+/// 勾選「使用背景圖」：還沒有圖片時直接選一張，沒選就不勾
+fn toggle_backdrop(dlg: HWND, st: &mut State) {
+    if controls::is_checked(st.backdrop_on) && !st.has_backdrop() && !pick_backdrop(dlg, st) {
+        controls::set_checked(st.backdrop_on, false);
+    }
+    backdrop_changed(st);
+}
+
+/// 圖片檔的類型（選擇器的篩選）
+fn picture_types() -> Vec<feather_core::picker::FileType> {
     use feather_core::picker::FileType;
-    let types = vec![
+    vec![
         FileType { name: tr!("圖片 (PNG、JPG…)", "Images (PNG, JPG…)", "画像 (PNG、JPG…)").into(), spec: "*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif;*.ico;*.webp;*.heic;*.heif;*.tif;*.tiff".into() },
         FileType { name: tr!("所有檔案", "All files", "すべてのファイル").into(), spec: "*.*".into() },
-    ];
+    ]
+}
+
+/// 選一張背景圖，縮小後先放在暫存檔，按「儲存」才寫到設定檔旁邊。回傳有沒有換
+fn pick_backdrop(dlg: HWND, st: &mut State) -> bool {
+    let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
+    let Some(path) = super::picker::choose_file(dlg, tr!("選擇背景圖", "Choose a background picture", "背景画像を選択"), tr!("使用這張圖片", "Use this picture", "この画像を使う"), picture_types(), &pictures) else { return false };
+    let draft = unsafe {
+        let old = SetCursor(LoadCursorW(0, IDC_WAIT as *const u16));
+        let r = background::Draft::from_picture(&path);
+        SetCursor(old);
+        r
+    };
+    match draft {
+        Ok(d) => {
+            st.backdrop_choice = BackdropChoice::New(d);
+            backdrop_changed(st);
+            true
+        }
+        Err(e) => {
+            super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture", "この画像は使用できません"), &e);
+            false
+        }
+    }
+}
+
+/// 「換成圖片…」：用 Stillfeather 的選擇器選一張圖片，在另一個程序解碼（第三方的解碼器出錯也不影響），按「儲存」才寫入
+fn pick_logo(dlg: HWND, st: &mut State) {
+    let types = picture_types();
     let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
     let Some(path) = super::picker::choose_file(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo", "サイドバーロゴの画像を選択"), tr!("使用這張圖片", "Use this picture", "この画像を使う"), types, &pictures) else { return };
     let decoded = unsafe {
@@ -1285,7 +1440,7 @@ fn export_settings(dlg: HWND, st: &State) {
     let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json", "Stillfeatherの設定.json");
     let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings", "設定をエクスポート"), tr!("匯出", "Export", "エクスポート"), settings_types(), "json", name, &documents) else { return };
     let logo = st.effective_logo().map(|l| l.encode());
-    match super::backup::text(&settings, logo, super::background::saved()).and_then(|text| app::write_atomic(&path, &text)) {
+    match super::backup::text(&settings, logo, st.backdrop_bytes()).and_then(|text| app::write_atomic(&path, &text)) {
         Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}", "{path}にエクスポートしました")),
         Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings", "設定をエクスポートできませんでした"), &e),
     }
@@ -1770,7 +1925,7 @@ fn show_page(dlg: HWND, st: &mut State, page: usize) {
             ShowWindow(h, if personal { SW_SHOW } else { SW_HIDE });
         }
     }
-    check_one(&st.brand_tabs, Some((st.page == P_BRAND) as usize));
+    check_one(&st.brand_tabs, [P_THEME, P_BRAND, P_BACKGROUND].iter().position(|p| *p == st.page));
     if st.page == P_STARTUP {
         startup_changed(st);
     }
@@ -1855,6 +2010,12 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.logo_size = look.size;
     s.logo_offset_x = look.dx;
     s.logo_offset_y = look.dy;
+    s.background = backdrop::Look {
+        enabled: controls::is_checked(st.backdrop_on) && st.has_backdrop(),
+        opacity: slider::value(st.opacity),
+        blur: slider::value(st.blur),
+        align: st.align.iter().position(|h| controls::is_checked(*h)).map_or(Align::CENTER, Align::from_index),
+    };
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
     s.icon_marks = controls::is_checked(st.marks);
@@ -1942,7 +2103,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         done: false,
         page: NAV_ORDER[0],
         nav: [0; PAGES],
-        brand_tabs: [0; 2],
+        brand_tabs: [0; 3],
         nav_lines: [0; 3],
         pages: Default::default(),
         size_menus: [0; 4],
@@ -2018,6 +2179,17 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         logo_adjust: [0; 7],
         logo_current: if current.custom_logo { app::load_logo(current) } else { None },
         logo_choice: std::cell::RefCell::new(LogoChoice::Keep),
+        backdrop_on: 0,
+        backdrop_pick: 0,
+        backdrop_remove: 0,
+        opacity: 0,
+        opacity_text: 0,
+        blur: 0,
+        blur_text: 0,
+        align: [0; 9],
+        backdrop_saved: background::path().is_ok_and(|p| std::path::Path::new(&p).is_file()),
+        backdrop_choice: BackdropChoice::Keep,
+        previewed_draft: std::cell::RefCell::new(None),
         previewed: std::cell::RefCell::new(None),
         backup_note: 0,
         pins_note: 0,
@@ -2063,7 +2235,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     let top = k(22) + heading_h + k(18);
     // 「個人化」用分頁按鈕代替標題
     let tab_w = k(tr!(130, 150, 150));
-    for (i, (cid, text)) in [(TAB_THEME, reset_name(P_THEME)), (TAB_LOGO, reset_name(P_BRAND))].into_iter().enumerate() {
+    for (i, (cid, text)) in [(TAB_THEME, reset_name(P_THEME)), (TAB_LOGO, reset_name(P_BRAND)), (TAB_BACKGROUND, reset_name(P_BACKGROUND))].into_iter().enumerate() {
         st.brand_tabs[i] = button(dlg, cid, Kind::Segment, text, RECT::new(x0 + i as i32 * (tab_w + k(6)), k(18), tab_w, row_h), &st.fonts);
     }
 
@@ -2319,6 +2491,88 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         .max(note_h);
         let n = note(dlg, text, RECT::new(cx, y, ctrl_w, lines_h + t.s(2)), f_small);
         st.pages[p].push(n);
+    }
+
+    // 背景
+    {
+        let p = P_BACKGROUND;
+        let (h, y) = toggle(
+            &mut st,
+            p,
+            T_BACKDROP,
+            tr!("使用背景圖", "Use a background picture", "背景画像を使う"),
+            Some(tr!(
+                "鋪在主視窗與開啟、儲存檔案的視窗後面，淺色與深色共用同一張。",
+                "Shown behind the main window and the open/save windows, in both light and dark.",
+                "メインウィンドウと、ファイルを開く・保存するウィンドウの背景に表示します。ライトとダークで共通です。"
+            )),
+            x0,
+            top,
+        );
+        st.backdrop_on = h;
+        let name = |st: &mut State, text: &str, y: i32| {
+            let h = label(dlg, text, RECT::new(x0, y, k(label_w()) - k(8), row_h), f_normal);
+            st.pages[p].push(h);
+        };
+        let mut y = y;
+        name(&mut st, tr!("圖片", "Picture", "画像"), y);
+        let pick_w = k(tr!(132, 150, 150));
+        st.backdrop_pick = button(dlg, BACKDROP_PICK, Kind::Text, tr!("換成圖片…", "Use a picture…", "画像を使う…"), RECT::new(cx, y, pick_w, row_h), &st.fonts);
+        st.pages[p].push(st.backdrop_pick);
+        st.backdrop_remove = button(dlg, BACKDROP_REMOVE, Kind::Text, tr!("移除圖片", "Remove picture", "画像を削除"), RECT::new(cx + pick_w + k(10), y, k(tr!(110, 150, 130)), row_h), &st.fonts);
+        st.pages[p].push(st.backdrop_remove);
+        y += row_h + k(14);
+        // 拉桿右邊是目前的數字，下面一行說明
+        let value_w = k(72);
+        let bars = [
+            (OPACITY_BAR, tr!("不透明度", "Opacity", "不透明度"), tr!("介面蓋在圖片上的程度，越低圖片越明顯", "How much the interface covers the picture; lower shows more of it", "画面が画像を覆う度合い。低いほど画像がはっきり見えます"), backdrop::OPACITY_MIN, backdrop::OPACITY_MAX),
+            (BLUR_BAR, tr!("模糊", "Blur", "ぼかし"), tr!("圖片太花、文字不好讀時調高", "Raise it if a busy picture makes text hard to read", "画像が細かくて文字が読みにくいときに上げてください"), 0, backdrop::BLUR_MAX),
+        ];
+        for (cid, text, explain, min, max) in bars {
+            name(&mut st, text, y);
+            let h = slider::create(dlg, cid, text, RECT::new(cx, y, ctrl_w - value_w - k(10), row_h), min, max);
+            let v = label(dlg, "", RECT::new(right - value_w, y, value_w, row_h), f_normal);
+            let n = note(dlg, explain, RECT::new(cx, y + row_h + k(2), ctrl_w, note_h), f_small);
+            st.pages[p].extend([h, v, n]);
+            if cid == OPACITY_BAR {
+                (st.opacity, st.opacity_text) = (h, v);
+            } else {
+                (st.blur, st.blur_text) = (h, v);
+            }
+            y += row_h + note_h + k(16);
+        }
+        // 九宮格：圖片和視窗的比例不同時保留哪一部分
+        name(&mut st, tr!("對齊", "Alignment", "配置"), y);
+        let names = [
+            tr!("左上", "Top left", "左上"),
+            tr!("上", "Top", "上"),
+            tr!("右上", "Top right", "右上"),
+            tr!("左", "Left", "左"),
+            tr!("正中", "Center", "中央"),
+            tr!("右", "Right", "右"),
+            tr!("左下", "Bottom left", "左下"),
+            tr!("下", "Bottom", "下"),
+            tr!("右下", "Bottom right", "右下"),
+        ];
+        let step = row_h + k(4);
+        for (i, text) in names.into_iter().enumerate() {
+            let r = RECT::new(cx + (i as i32 % 3) * step, y + (i as i32 / 3) * step, row_h, row_h);
+            st.align[i] = button(dlg, ALIGN_FIRST + i as u16, Kind::Place, text, r, &st.fonts);
+            st.pages[p].push(st.align[i]);
+        }
+        let nx = cx + 3 * step + k(12);
+        let h = note(
+            dlg,
+            tr!(
+                "圖片會等比放大到填滿視窗，這裡選多出來時保留哪一部分。\n\n圖片會縮小後另外存一份，原本的檔案搬走也沒關係；GIF 只用第一格。",
+                "The picture is scaled to fill the window; choose which part to keep when some is cut off.\n\nA resized copy is stored, so moving the original is fine. Only the first frame of a GIF is used.",
+                "画像はウィンドウ全体に合わせて拡大されます。はみ出すときに残す部分を選んでください。\n\nサイズを変更したコピーが保存されるため、元のファイルを移動しても問題ありません。GIFは最初のフレームだけを使います。"
+            ),
+            RECT::new(nx, y, right - nx, bar_top - k(8) - y),
+            f_small,
+        );
+        st.pages[p].push(h);
+        debug_assert!(y + 3 * step <= bar_top, "背景放不下：{} > {bar_top}", y + 3 * step);
     }
 
     // 檔案瀏覽
@@ -2970,7 +3224,19 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             match cid {
                 c if (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&c) => show_page(hwnd, st, (c - NAV_FIRST) as usize),
                 c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + 4).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
-                TAB_THEME | TAB_LOGO => show_page(hwnd, st, if cid == TAB_LOGO { P_BRAND } else { P_THEME }),
+                TAB_THEME => show_page(hwnd, st, P_THEME),
+                TAB_LOGO => show_page(hwnd, st, P_BRAND),
+                TAB_BACKGROUND => show_page(hwnd, st, P_BACKGROUND),
+                T_BACKDROP => toggle_backdrop(hwnd, st),
+                BACKDROP_PICK => {
+                    pick_backdrop(hwnd, st);
+                }
+                BACKDROP_REMOVE => {
+                    st.backdrop_choice = BackdropChoice::Remove;
+                    controls::set_checked(st.backdrop_on, false);
+                    backdrop_changed(st);
+                }
+                c if (ALIGN_FIRST..ALIGN_FIRST + 9).contains(&c) => check_one(&st.align, Some((c - ALIGN_FIRST) as usize)),
                 c if (VIEW_PILL_FIRST..VIEW_PILL_FIRST + 8).contains(&c) => toggle_view_pill(st, (c - VIEW_PILL_FIRST) as usize),
                 SEG_SYSTEM | SEG_LIGHT | SEG_DARK => {
                     check_one(&st.segments, Some((cid - SEG_SYSTEM) as usize));
@@ -3061,7 +3327,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, TAB_THEME | TAB_LOGO | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST | T_DOWNLOADED)
+                || matches!(cid, TAB_THEME | TAB_LOGO | TAB_BACKGROUND | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST | T_DOWNLOADED)
                 || (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&cid)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16
@@ -3070,6 +3336,17 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 live_preview(hwnd, st);
             }
             return 0;
+        }
+        // 拉桿：數字跟著換，主視窗立刻看效果
+        WM_HSCROLL if lparam != 0 => {
+            backdrop_changed(st);
+            live_preview(hwnd, st);
+            return 0;
+        }
+        WM_NOTIFY => {
+            if let Some(r) = slider::notify(lparam) {
+                return r;
+            }
         }
         WM_CLOSE => {
             st.done = true;
@@ -3109,10 +3386,11 @@ mod tests {
     #[test]
     fn reset_button_names_its_scope() {
         for page in 0..PAGES {
-            // 「個人化」分兩頁（主題與顏色、左上角圖示），按鈕要說清楚還原的是哪一頁
+            // 「個人化」分三頁（主題與顏色、左上角圖示、背景），按鈕要說清楚還原的是哪一頁
             let scope = match page {
                 P_THEME => tr!("主題與顏色", "Theme & colors", "テーマと色"),
                 P_BRAND => tr!("左上角圖示", "Top-left logo", "左上のロゴ"),
+                P_BACKGROUND => tr!("背景", "Background", "背景"),
                 _ => page_title(page),
             };
             assert!(reset_text(page).contains(scope), "{page}");

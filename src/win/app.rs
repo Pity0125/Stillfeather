@@ -772,7 +772,7 @@ pub struct App {
     logo: Option<feather_core::brand::Logo>,
     logo_gen: u32,
     /// 設定視窗開著、已經預覽過時：開啟設定前原本的設定（取消時改回去，見 config.rs 的 `preview_settings`）
-    settings_backup: Option<Settings>,
+    pub(super) settings_backup: Option<Settings>,
     /// 側欄標頭的草書字樣（圖示）、它的寬高，以及產生時的（可用寬, 可用高, 墨色）
     wordmark: (HICON, i32, i32),
     wordmark_key: (i32, i32, u32),

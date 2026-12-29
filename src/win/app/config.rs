@@ -64,6 +64,8 @@ impl App {
         let result = settings_dialog::show(self.hwnd, &current, was);
         // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
         let original = self.settings_backup.take();
+        // 還沒存檔的背景圖不再用（按了「儲存」時已經寫好），下面套用設定時換上存著的那一張
+        self.draft_backdrop(None);
         if let Some(settings_dialog::Outcome::Import(package)) = result {
             // 先改回預覽前的樣子，再整個換成匯入的
             if let Some(o) = original {

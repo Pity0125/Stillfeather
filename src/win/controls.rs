@@ -35,6 +35,8 @@ pub enum Kind {
     /// 主題選項：上面是那個主題的小視窗預覽（側欄、底色、卡片、重點色，以 [`set_swatch`] 設定），
     /// 下面是名稱；選取時以重點色外框顯示。
     Swatch,
+    /// 九宮格的一格（背景圖對齊的位置）：小方塊中間一個點；視窗文字是螢幕閱讀器名稱。
+    Place,
     /// 側欄邊緣收合、展開的小箭頭：平時只有箭頭，懸停時出現窄膠囊底（視窗是直的細長形，比較好點）。
     Edge(char),
 }
@@ -119,7 +121,7 @@ pub fn create(parent: HWND, id: u16, kind: Kind, text: &str, surface: Surface, f
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(data) as isize);
         // 螢幕閱讀器：系統只把這個類別當成一般的窗格，補上角色（名稱就是視窗文字）
         match kind {
-            Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch => {
+            Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch | Kind::Place => {
                 access::set_role(hwnd, if kind == Kind::Toggle { access::ROLE_CHECKBUTTON } else { access::ROLE_RADIOBUTTON });
                 access::set_check_state(hwnd, false, false);
             }
@@ -151,7 +153,7 @@ pub fn set_edge_glyph(hwnd: HWND, glyph: char) {
 
 /// 有勾選狀態的按鈕（核取方塊、單選項目、分段選項）
 fn checkable(d: &Data) -> bool {
-    matches!(d.kind, Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch)
+    matches!(d.kind, Kind::Toggle | Kind::Radio | Kind::Segment | Kind::Nav(_) | Kind::Swatch | Kind::Place)
 }
 
 /// 主題選項要畫的顏色：底色、側欄、卡片、重點色（見 `theme::preset_swatch`）
@@ -419,6 +421,14 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                 let ink = anim::mix(theme::blend(normal_ink, base, 0.55), normal_ink, h);
                 theme::draw_text(dc, &g.to_string(), &rect, t.fonts.icon_small, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
+            Kind::Place => {
+                let fill = hover_on(anim::mix(p.surface, p.selected_tint, ck));
+                theme::round_rect(dc, &inner, t.s(6), Some(fill), Some(anim::mix(p.line, if enabled { p.accent } else { p.line }, ck)));
+                let r = t.s(3) + if ck > 0.5 { t.s(1) } else { 0 };
+                let (cx, cy) = (rect.width() / 2, rect.height() / 2);
+                let ink = if enabled { anim::mix(p.muted, p.accent, ck) } else { theme::blend(p.ink, base, 0.25) };
+                theme::circle(dc, &RECT::new(cx - r, cy - r, 2 * r, 2 * r), Some(ink), None);
+            }
             Kind::Round(g) => {
                 let fill = hover_on(anim::mix(p.surface, p.selected_tint, ck));
                 let border = anim::mix(p.line, p.accent, ck);
@@ -584,6 +594,7 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
                 Kind::Edge(_) => theme::round_rect(dc, &inner, inner.width().min(inner.height()), None, Some(p.accent)),
                 Kind::Nav(_) => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
                 Kind::Swatch => theme::round_rect(dc, &inner, t.s(12), None, Some(p.accent)),
+                Kind::Place => theme::round_rect(dc, &inner, t.s(6), None, Some(p.accent)),
                 _ => theme::round_rect(dc, &inner, pill, None, Some(p.accent)),
             }
         }
