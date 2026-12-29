@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="Download for Windows"></a>
 </p>
-<p align="center">Windows 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
+<p align="center">Windows 10 / 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
 > [!WARNING]
 > **If you use Kaspersky, do not install Stillfeather.** Kaspersky may wrongly flag the installer as a trojan, and the app can then stop responding and be impossible to close.
@@ -670,7 +670,7 @@ The first results show up within 0.1–0.3 s, more arrive as they're found, and 
 
 ## Install
 
-**Requirements**: Windows 11, 64-bit (x64). No .NET, Office, Visual C++ Redistributable or other runtime needed.
+**Requirements**: Windows 10 (version 1809 or later) or Windows 11, 64-bit (x64). Developed and tested mainly on Windows 11. No .NET, Office, Visual C++ Redistributable or other runtime needed.
 
 1. Download `StillfeatherSetup.exe` from [Releases](https://github.com/Pity0125/Stillfeather/releases/latest). It's a single file and needs no network to install.
 2. Run it and choose a location. The default is `C:\Program Files\Stillfeather`, which asks for administrator permission when installing and updating. Without that permission, pick a folder of your own. Settings and shortcuts are always for the current user only.

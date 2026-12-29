@@ -3,7 +3,7 @@
 <p align="center">
   <a href="https://github.com/Pity0125/Stillfeather/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20x64-b5553a?style=for-the-badge" alt="Windows 版をダウンロード"></a>
 </p>
-<p align="center">Windows 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b></p>
+<p align="center">Windows 10 / 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b></p>
 
 > [!WARNING]
 > **カスペルスキー（Kaspersky）をお使いの方は、インストールしないでください。** インストーラーがトロイの木馬と誤検知され、アプリが応答しなくなって終了できなくなることがあります。
@@ -670,7 +670,7 @@ Windows API を直接使う Rust 製で、サードパーティのライブラ�
 
 ## インストール
 
-**動作環境**：Windows 11 64 ビット（x64）。.NET、Office、Visual C++ 再頒布可能パッケージなどのランタイムは不要です。
+**動作環境**：Windows 10（バージョン 1809 以降）または Windows 11、64 ビット（x64）。開発とテストは主に Windows 11 で行っています。.NET、Office、Visual C++ 再頒布可能パッケージなどのランタイムは不要です。
 
 1. [Releases](https://github.com/Pity0125/Stillfeather/releases/latest) から `StillfeatherSetup.exe` をダウンロードします。ファイル 1 つで、インストールにネットワークは不要です。
 2. 実行してインストール先を選びます。既定は `C:\Program Files\Stillfeather` で、インストールと更新のときに管理者の許可が必要です。権限がない場合は、自分のフォルダーを選んでください。設定とショートカットは常に現在のユーザー用です。

@@ -11,8 +11,8 @@ use feather_core::i18n::zhcn::convert;
 /// 轉換後再改的句子（轉換後的樣子, 要改成）
 const FIXES: &[(&str, &str)] = &[
     (
-        "<p align=\"center\">Windows 11 · GPL-3.0 · <a href=\"README.md\">English</a> · <b>繁体中文</b> · <a href=\"README.zh-CN.md\">简体中文</a></p>",
-        "<p align=\"center\">Windows 11 · GPL-3.0 · <a href=\"README.md\">English</a> · <a href=\"README.zh-TW.md\">繁體中文</a> · <b>简体中文</b></p>",
+        "<p align=\"center\">Windows 10 / 11 · GPL-3.0 · <a href=\"README.md\">English</a> · <b>繁体中文</b> · <a href=\"README.zh-CN.md\">简体中文</a> · <a href=\"README.ja.md\">日本语</a></p>",
+        "<p align=\"center\">Windows 10 / 11 · GPL-3.0 · <a href=\"README.md\">English</a> · <a href=\"README.zh-TW.md\">繁體中文</a> · <b>简体中文</b> · <a href=\"README.ja.md\">日本語</a></p>",
     ),
     // 快捷鍵表的 Alt+Enter 是「內容」（屬性）
     ("| Alt+Enter | 内容 |", "| Alt+Enter | 属性 |"),
