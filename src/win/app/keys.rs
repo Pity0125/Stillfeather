@@ -22,10 +22,12 @@ impl App {
 
     fn handle_key(&mut self, msg: &MSG) -> bool {
         let mut vk = msg.wParam as u32;
+        let focus = unsafe { GetFocus() };
         if vk == VK_PROCESSKEY {
             // 中文輸入法（例如注音）開著時，按鍵先交給輸入法，這裡收到的是 VK_PROCESSKEY。
-            // 正在組字就交給輸入法；沒有組字時取回原本的按鍵，讓空白鍵等快捷鍵照常作用。
-            if ime_composing(msg.hwnd) {
+            // 子資料夾選單開著時打字是給選單的，不算在輸入框裡
+            let in_text = focus != 0 && class_name(focus).eq_ignore_ascii_case("Edit") && !crumbmenu::is_open(&self.crumb_menu);
+            if leave_to_ime(ime_composing(msg.hwnd), in_text) {
                 return false;
             }
             vk = unsafe { ImmGetVirtualKey(msg.hwnd) };
@@ -33,7 +35,6 @@ impl App {
         let ctrl = key_down(VK_CONTROL);
         let shift = key_down(VK_SHIFT);
         let alt = msg.message == WM_SYSKEYDOWN || key_down(VK_MENU);
-        let focus = unsafe { GetFocus() };
         let in_edit = focus == self.address || focus == self.query;
         // 拖曳分頁中按 Esc：取消拖曳，分頁留在原位
         if vk == VK_ESCAPE && tabs::cancel_drag() {
@@ -508,6 +509,15 @@ pub(super) fn pretranslate(msg: &MSG) -> bool {
     handled
 }
 
+/// 輸入法收下的按鍵（VK_PROCESSKEY）要不要原樣留給它。
+/// - 正在組字：留給它。
+/// - 在輸入框裡：就算沒有回報組字也留給它。有的輸入法只開自己的候選字窗、不回報組字，
+///   把 Enter 取回來會在選字時就送出（前往路徑、開始搜尋、選擇器按確定）。
+/// - 其他（清單、側欄…）：取回原本的按鍵，讓空白鍵等快速鍵照常作用。
+fn leave_to_ime(composing: bool, in_text: bool) -> bool {
+    composing || in_text
+}
+
 /// 輸入法是否正在組字（注音輸入到一半）。
 fn ime_composing(hwnd: HWND) -> bool {
     unsafe {
@@ -518,5 +528,18 @@ fn ime_composing(hwnd: HWND) -> bool {
         let len = ImmGetCompositionStringW(himc, GCS_COMPSTR, std::ptr::null_mut(), 0);
         ImmReleaseContext(hwnd, himc);
         len > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ime_keys_in_text_boxes_stay_with_the_ime() {
+        assert!(leave_to_ime(true, true));
+        assert!(leave_to_ime(false, true), "只開候選字窗、不回報組字的輸入法：Enter 是選字");
+        assert!(leave_to_ime(true, false));
+        assert!(!leave_to_ime(false, false), "清單裡的空白鍵等快速鍵照常作用");
     }
 }
