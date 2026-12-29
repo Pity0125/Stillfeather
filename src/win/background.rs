@@ -1,11 +1,25 @@
-//! 自訂背景圖（Windows 這一邊）：存檔、讀圖。設定值與計算見 feather_core::background。
+//! 自訂背景圖（Windows 這一邊）：存檔、讀圖，以及鋪在主視窗與開檔視窗後面。設定值與計算見 feather_core::background。
+//!
+//! 整個視窗用同一個不透明度：主視窗自己畫的卡片畫好後，把圖片以「255 − 不透明度」疊上去（見 app/paint.rs），
+//! 直屬的子視窗設成半透明（`WS_EX_LAYERED`，要有 app.manifest 宣告的 Windows 版本才有作用），由 DWM 和它們底下的
+//! 原圖混合。所以子視窗底下要留沒蓋底色的原圖：這時主視窗不用 `WS_CLIPCHILDREN`，子視窗搬動、顯示或隱藏時
+//! 原來和後來的位置都重畫（見 [`child_proc`]）。
+//!
+//! 圖片在背景執行緒讀取、縮成視窗的大小，好了才換上：視窗先用純色顯示，不拖慢開啟。改變視窗大小時先拉伸手上這張，
+//! 停下來再重讀。只留視窗大小的那一張，不留原圖。沒有開背景圖時這些都不做。
 
-use super::app;
+use super::app::{self, App, WorkerMsg};
 use super::sys::*;
+use super::util::*;
 use super::wic;
 use feather_core::background::{self as core, Align, Look};
 use feather_core::pastefile::Pixels;
 use feather_core::paths;
+use std::time::SystemTime;
+
+/// 視窗大小停下來後重讀圖片
+pub const TIMER_RESIZED: usize = 29;
+const RESIZED_MS: u32 = 120;
 
 /// 存下來的背景圖（在設定檔旁邊）
 pub fn path() -> Result<String, String> {
@@ -28,19 +42,382 @@ fn read(path: &str) -> Option<Vec<u8>> {
 
 /// 真的能解碼（匯入時檢查）
 pub fn decodable(bytes: &[u8]) -> bool {
-    core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default()).is_ok()
+    core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default(), &mut [0; 64 * 64]).is_ok()
 }
 
-/// 解碼並照設定裁成 `size` 大小、模糊好的像素（0xFFRRGGBB，由上而下）。要在有初始化 COM 的執行緒上呼叫
-fn render(bytes: &[u8], size: (u32, u32), look: &Look) -> Result<Vec<u32>, String> {
-    cover(bytes, size, look.align)
+/// 解碼並照設定裁成 `size` 大小的像素（0xFFRRGGBB，由上而下）放進 `out`。要在有初始化 COM 的執行緒上呼叫
+fn render(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Result<(), String> {
+    cover(bytes, size, look.align, out)
 }
 
-fn cover(bytes: &[u8], size: (u32, u32), align: Align) -> Result<Vec<u32>, String> {
-    wic::decode_region(bytes, |w, h| {
+fn cover(bytes: &[u8], size: (u32, u32), align: Align, out: &mut [u32]) -> Result<(), String> {
+    wic::decode_region(bytes, size, out, |w, h| {
         let c = core::cover((w, h), size, align)?;
-        Some(wic::Region { scaled: (c.width, c.height), at: (c.x, c.y), size })
+        Some(wic::Region { scaled: (c.width, c.height), at: (c.x, c.y) })
     })
+}
+
+/// 可以直接貼的點陣圖
+pub struct Picture {
+    bitmap: HBITMAP,
+    size: (i32, i32),
+}
+
+impl Picture {
+    /// 新的點陣圖，內容由 `fill` 寫（由上而下的 0x??RRGGBB）
+    fn new((w, h): (i32, i32), fill: impl FnOnce(&mut [u32]) -> Result<(), String>) -> Result<Picture, String> {
+        if w <= 0 || h <= 0 {
+            return Err("CreateDIBSection".into());
+        }
+        let info = BITMAPINFO::top_down_32(w, h);
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        unsafe {
+            let bitmap = CreateDIBSection(0, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
+            if bitmap == 0 || bits.is_null() {
+                return Err("CreateDIBSection".into());
+            }
+            let picture = Picture { bitmap, size: (w, h) };
+            fill(std::slice::from_raw_parts_mut(bits as *mut u32, w as usize * h as usize))?;
+            Ok(picture)
+        }
+    }
+
+    /// 選進一個記憶體 DC 使用
+    unsafe fn with_dc<R>(&self, target: HDC, draw: impl FnOnce(HDC) -> R) -> R {
+        let dc = CreateCompatibleDC(target);
+        let old = SelectObject(dc, self.bitmap);
+        let r = draw(dc);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        r
+    }
+
+    /// 拉伸成另一個大小（等比填滿、照對齊的位置裁切）：拖曳視窗邊框途中先用這張
+    fn stretched(&self, size: (i32, i32), align: Align) -> Option<Picture> {
+        let c = core::cover((self.size.0 as u32, self.size.1 as u32), (size.0.max(0) as u32, size.1.max(0) as u32), align)?;
+        let picture = Picture::new(size, |_| Ok(())).ok()?;
+        unsafe {
+            self.with_dc(0, |src| {
+                picture.with_dc(0, |dc| {
+                    SetStretchBltMode(dc, COLORONCOLOR);
+                    StretchBlt(dc, -(c.x as i32), -(c.y as i32), c.width as i32, c.height as i32, src, 0, 0, self.size.0, self.size.1, SRCCOPY);
+                })
+            });
+        }
+        Some(picture)
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.bitmap);
+        }
+    }
+}
+
+/// 背景執行緒讀好的圖
+pub struct Loaded {
+    source: u64,
+    result: Result<Picture, String>,
+}
+
+/// 主視窗的背景圖狀態
+#[derive(Default)]
+pub struct Backdrop {
+    /// 顯示中的設定；沒有開（或高對比模式）時 `enabled` 是 false
+    look: Look,
+    /// 還沒存檔的圖片（設定視窗的預覽）；None 是存著的那一張
+    draft: Option<String>,
+    /// 用哪一張圖：換圖片時加一，還在讀的舊圖就不換上
+    source: u64,
+    /// 讀進來時圖檔的修改時間（別的視窗換了圖片時重讀）
+    stamp: Option<SystemTime>,
+    /// 讀好的圖；還沒讀好、讀不到時是 None（用純色）
+    picture: Option<Picture>,
+    /// 視窗大小變了、新的還沒讀好時，拉伸 `picture` 成現在的大小
+    stretched: Option<Picture>,
+    loading: bool,
+    /// 讀的途中設定或大小又變了：讀完再讀一次
+    again: bool,
+    /// 子視窗目前的不透明度；0 是沒有設成半透明
+    alpha: u8,
+}
+
+impl Backdrop {
+    /// 現在有圖可以鋪
+    pub(super) fn shown(&self) -> bool {
+        self.alpha != 0
+    }
+
+    /// 畫的時候用的圖（視窗用戶區的大小）
+    fn current(&self) -> Option<&Picture> {
+        self.stretched.as_ref().or(self.picture.as_ref())
+    }
+
+    /// 確定手上的圖和視窗一樣大（剛改變大小時先拉伸）
+    pub(super) fn fit(&mut self, size: (i32, i32)) {
+        if !self.shown() || self.current().is_some_and(|p| p.size == size) {
+            return;
+        }
+        self.stretched = self.picture.as_ref().filter(|p| p.size != size).and_then(|p| p.stretched(size, self.look.align));
+    }
+
+    /// 把圖片疊在已經畫好的底色與卡片上
+    pub(super) unsafe fn blend(&self, dc: HDC, dirty: &RECT) {
+        let (true, Some(p)) = (self.shown(), self.current()) else { return };
+        if self.alpha == 255 {
+            return;
+        }
+        let mix = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255 - self.alpha, AlphaFormat: 0 };
+        let r = clipped(dirty, p.size);
+        if r.width() > 0 && r.height() > 0 {
+            p.with_dc(dc, |src| GdiAlphaBlend(dc, r.left, r.top, r.width(), r.height(), src, r.left, r.top, r.width(), r.height(), mix));
+        }
+    }
+
+    /// 看得到的子視窗底下換成原圖（由 DWM 和半透明的子視窗混合）
+    pub(super) unsafe fn under_children(&self, hwnd: HWND, dc: HDC, dirty: &RECT) {
+        let (true, Some(p)) = (self.shown(), self.current()) else { return };
+        let dirty = clipped(dirty, p.size);
+        p.with_dc(dc, |src| {
+            for child in children(hwnd) {
+                if IsWindowVisible(child) == 0 {
+                    continue;
+                }
+                let r = visible_rect(hwnd, child);
+                let r = RECT { left: r.left.max(dirty.left), top: r.top.max(dirty.top), right: r.right.min(dirty.right), bottom: r.bottom.min(dirty.bottom) };
+                if r.width() > 0 && r.height() > 0 {
+                    BitBlt(dc, r.left, r.top, r.width(), r.height(), src, r.left, r.top, SRCCOPY);
+                }
+            }
+        });
+    }
+}
+
+fn clipped(r: &RECT, size: (i32, i32)) -> RECT {
+    RECT { left: r.left.max(0), top: r.top.max(0), right: r.right.min(size.0), bottom: r.bottom.min(size.1) }
+}
+
+fn children(parent: HWND) -> impl Iterator<Item = HWND> {
+    let mut next = unsafe { GetWindow(parent, GW_CHILD) };
+    std::iter::from_fn(move || {
+        let child = next;
+        if child == 0 {
+            return None;
+        }
+        next = unsafe { GetWindow(child, GW_HWNDNEXT) };
+        Some(child)
+    })
+}
+
+/// 子視窗看得到的範圍（主視窗用戶區座標）：清單與側欄的視窗比較寬，多出來的捲軸用區域裁掉（見 scrollbar.rs）
+unsafe fn visible_rect(parent: HWND, child: HWND) -> RECT {
+    let mut r = RECT::default();
+    GetWindowRect(child, &mut r);
+    let mut at = POINT { x: r.left, y: r.top };
+    ScreenToClient(parent, &mut at);
+    let mut region = RECT::default();
+    // 0 是沒有設區域
+    if GetWindowRgnBox(child, &mut region) == 0 {
+        region = RECT { left: 0, top: 0, right: r.width(), bottom: r.height() };
+    }
+    RECT { left: at.x + region.left, top: at.y + region.top, right: at.x + region.right, bottom: at.y + region.bottom }
+}
+
+/// 只重畫主視窗自己：沒有 `WS_CLIPCHILDREN` 時一般的 InvalidateRect 會連子視窗一起重畫
+unsafe fn redraw_parent(hwnd: HWND, r: *const RECT) {
+    RedrawWindow(hwnd, r, 0, RDW_INVALIDATE | RDW_NOCHILDREN);
+}
+
+/// 子視窗搬動、改大小、顯示或隱藏：底下要留的原圖跟著換位置
+unsafe extern "system" fn child_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+    if msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED {
+        const STILL: u32 = SWP_NOMOVE | SWP_NOSIZE;
+        let flags = (*(lparam as *const WINDOWPOS)).flags;
+        let moved = flags & STILL != STILL || flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED) != 0;
+        if moved && app::app_opt().is_some_and(|a| a.backdrop.shown()) {
+            let before = (msg == WM_WINDOWPOSCHANGING).then(|| visible_rect(GetParent(hwnd), hwnd));
+            let result = (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam);
+            let r = before.unwrap_or_else(|| visible_rect(GetParent(hwnd), hwnd));
+            redraw_parent(GetParent(hwnd), &r);
+            return result;
+        }
+    }
+    (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn set_layer(child: HWND, alpha: u8) {
+    let ex = GetWindowLongPtrW(child, GWL_EXSTYLE) as u32;
+    if alpha == 0 {
+        if ex & WS_EX_LAYERED != 0 {
+            SetWindowLongPtrW(child, GWL_EXSTYLE, (ex & !WS_EX_LAYERED) as isize);
+        }
+        return;
+    }
+    if ex & WS_EX_LAYERED == 0 {
+        // 重複登記同一個程序沒有作用，所以關掉再打開也只有一份；關著時它只是照樣往下傳
+        (comctl().set_window_subclass)(child, child_proc, 0xB6, 0);
+        SetWindowLongPtrW(child, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
+    }
+    SetLayeredWindowAttributes(child, 0, alpha, LWA_ALPHA);
+}
+
+fn high_contrast() -> bool {
+    unsafe {
+        let mut hc: HIGHCONTRASTW = std::mem::zeroed();
+        hc.cbSize = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+        // SPI_GETHIGHCONTRAST、HCF_HIGHCONTRASTON
+        SystemParametersInfoW(0x0042, hc.cbSize, &mut hc as *mut _ as *mut std::ffi::c_void, 0) != 0 && hc.dwFlags & 1 != 0
+    }
+}
+
+fn modified(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+impl App {
+    /// 背景圖跟上設定（開啟程式、改了設定、切換高對比時）。沒開而且本來就沒開時什麼都不做
+    pub(super) fn sync_backdrop(&mut self) {
+        let mut look = self.settings.background;
+        look.enabled = look.enabled && !high_contrast();
+        let b = &mut self.backdrop;
+        if !look.enabled {
+            if b.look.enabled {
+                b.look = look;
+                b.source += 1;
+                self.show_backdrop(None);
+            }
+            return;
+        }
+        let file = b.draft.clone().or_else(|| path().ok());
+        let stamp = file.as_deref().and_then(modified);
+        let new_picture = !b.look.enabled || b.stamp != stamp;
+        if new_picture {
+            b.source += 1;
+            b.stamp = stamp;
+        }
+        let render_again = new_picture || (b.look.blur, b.look.align) != (look.blur, look.align);
+        let alpha = look.alpha();
+        b.look = look;
+        if b.shown() && b.alpha != alpha {
+            self.layer_children(alpha);
+        }
+        if render_again {
+            self.load_backdrop();
+        }
+    }
+
+    /// 設定視窗的預覽：用還沒存檔的圖片（None 是存著的那一張）
+    pub(super) fn draft_backdrop(&mut self, draft: Option<String>) {
+        if self.backdrop.draft != draft {
+            self.backdrop.draft = draft;
+            self.backdrop.stamp = None;
+        }
+    }
+
+    /// 視窗大小變了：先拉伸手上的圖（畫的時候做），停下來再重讀
+    pub(super) fn backdrop_resized(&mut self) {
+        if self.backdrop.look.enabled {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_RESIZED, RESIZED_MS, std::ptr::null());
+            }
+        }
+    }
+
+    pub(super) fn on_backdrop_timer(&mut self) {
+        unsafe {
+            KillTimer(self.hwnd, TIMER_RESIZED);
+        }
+        let r = client_rect(self.hwnd);
+        if self.backdrop.look.enabled && self.backdrop.picture.as_ref().is_none_or(|p| p.size != (r.width(), r.height())) {
+            self.load_backdrop();
+        }
+    }
+
+    fn load_backdrop(&mut self) {
+        let r = client_rect(self.hwnd);
+        let size = (r.width(), r.height());
+        // 縮到最小時沒有大小：還原時會收到 WM_SIZE
+        if size.0 <= 0 || size.1 <= 0 {
+            return;
+        }
+        let b = &mut self.backdrop;
+        if b.loading {
+            b.again = true;
+            return;
+        }
+        let Some(file) = b.draft.clone().or_else(|| path().ok()) else { return };
+        let (look, source) = (b.look, b.source);
+        b.loading = true;
+        b.again = false;
+        std::thread::spawn(move || {
+            let result = read(&file).ok_or_else(String::new).and_then(|bytes| unsafe {
+                CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                let r = Picture::new(size, |out| render(&bytes, (size.0 as u32, size.1 as u32), &look, out));
+                CoUninitialize();
+                r
+            });
+            app::post(WorkerMsg::Backdrop(Loaded { source, result }));
+        });
+    }
+
+    pub(super) fn on_backdrop(&mut self, loaded: Loaded) {
+        let b = &mut self.backdrop;
+        b.loading = false;
+        if b.look.enabled && loaded.source == b.source {
+            // 讀不到或壞掉：用純色，不跳錯誤
+            self.show_backdrop(loaded.result.ok());
+        }
+        if self.backdrop.look.enabled && std::mem::take(&mut self.backdrop.again) {
+            self.load_backdrop();
+        }
+    }
+
+    /// 換上讀好的圖；None 是改回純色
+    fn show_backdrop(&mut self, picture: Option<Picture>) {
+        let b = &mut self.backdrop;
+        let on = picture.is_some();
+        if !on && !b.shown() {
+            b.picture = None;
+            return;
+        }
+        b.picture = picture;
+        b.stretched = None;
+        let alpha = if on { b.look.alpha() } else { 0 };
+        if self.backdrop.alpha != alpha {
+            self.layer_children(alpha);
+        } else {
+            unsafe { redraw_parent(self.hwnd, std::ptr::null()) };
+        }
+    }
+
+    /// 所有直屬子視窗換成這個不透明度（0：取消半透明，恢復原本的畫法），整個視窗重畫
+    fn layer_children(&mut self, alpha: u8) {
+        let was = std::mem::replace(&mut self.backdrop.alpha, alpha);
+        unsafe {
+            if (was == 0) != (alpha == 0) {
+                let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE) as u32;
+                let style = if alpha == 0 { style | WS_CLIPCHILDREN } else { style & !WS_CLIPCHILDREN };
+                SetWindowLongPtrW(self.hwnd, GWL_STYLE, style as isize);
+            }
+            for child in children(self.hwnd) {
+                set_layer(child, alpha);
+            }
+            if (was == 0) != (alpha == 0) {
+                RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            } else {
+                redraw_parent(self.hwnd, std::ptr::null());
+            }
+        }
+    }
+
+    /// 開著背景圖時建立的子視窗
+    pub(super) fn backdrop_child_created(&self, child: HWND) {
+        if self.backdrop.shown() {
+            unsafe { set_layer(child, self.backdrop.alpha) };
+        }
+    }
 }
 
 /// 使用者選的圖片變成要存的 JPEG：在另一個程序解碼（第三方的解碼器出錯也不影響），縮到長邊 `MAX_EDGE` 以內。
@@ -91,7 +468,11 @@ mod tests {
         assert!(decodable(&bytes));
         assert!(!decodable(&bytes[..bytes.len() / 8]) && !decodable(b"nope"));
         // 正方形的視窗：靠左看到紅的、靠右看到藍的
-        let at = |x| cover(&bytes, (8, 8), Align { x, y: 1 }).unwrap()[8 * 4 + 4];
+        let at = |x| {
+            let mut out = [0; 64];
+            cover(&bytes, (8, 8), Align { x, y: 1 }, &mut out).unwrap();
+            out[8 * 4 + 4]
+        };
         let (left, right) = (at(0), at(2));
         assert!(left & 0xFF < 60 && (left >> 16) & 0xFF > 200, "{left:x}");
         assert!(right & 0xFF > 200 && (right >> 16) & 0xFF < 60, "{right:x}");

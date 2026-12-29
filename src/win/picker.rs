@@ -443,17 +443,22 @@ impl App {
         true
     }
 
-    /// 畫底部列：卡片、檔名欄前面的文字與外框（有焦點時重點色）
-    pub(super) unsafe fn paint_picker_bar(&self, dc: HDC, bar: RECT) {
+    /// 畫底部列的卡片與檔名欄的外框（有焦點時重點色）
+    pub(super) unsafe fn paint_picker_card(&self, dc: HDC, bar: RECT) {
         let Some(p) = self.picker.as_ref() else { return };
         let pal = self.theme.pal;
-        let s = |v: i32| self.s(v);
-        theme::card(dc, &bar, s(22), pal.surface, Some(theme::blend(pal.ink, pal.surface, 0.05)), &pal, self.theme.dpi);
-        let label = RECT { left: bar.left + s(20), top: bar.top, right: bar.left + s(20) + self.picker_label_width() + s(4), bottom: bar.bottom };
-        theme::draw_text(dc, &p.req.name_text(), &label, self.theme.fonts.ui_bold, pal.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        theme::card(dc, &bar, self.s(22), pal.surface, Some(theme::blend(pal.ink, pal.surface, 0.05)), &pal, self.theme.dpi);
         let frame = self.picker_name_frame(bar);
         let border = if GetFocus() == p.name_edit { pal.accent } else { pal.line };
         theme::round_rect(dc, &frame, frame.height(), Some(pal.surface), Some(border));
+    }
+
+    /// 畫檔名欄前面的文字
+    pub(super) unsafe fn paint_picker_bar(&self, dc: HDC, bar: RECT) {
+        let Some(p) = self.picker.as_ref() else { return };
+        let s = |v: i32| self.s(v);
+        let label = RECT { left: bar.left + s(20), top: bar.top, right: bar.left + s(20) + self.picker_label_width() + s(4), bottom: bar.bottom };
+        theme::draw_text(dc, &p.req.name_text(), &label, self.theme.fonts.ui_bold, self.theme.pal.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
     /// 焦點放進檔名欄，選取主檔名（不含副檔名），直接打字就換掉名稱

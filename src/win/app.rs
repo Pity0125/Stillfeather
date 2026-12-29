@@ -457,6 +457,8 @@ pub enum WorkerMsg {
     /// 一個磁碟的剩餘空間讀好了；這一輪（本機或網路磁碟）都讀完了（見 refresh_drive_space）
     DriveSpace { root: String, space: Option<(u64, u64)>, label: Option<String> },
     DriveSpaceDone { remote: bool },
+    /// 背景圖讀好了（見 win/background.rs）
+    Backdrop(crate::win::background::Loaded),
     Tree { item: HTREEITEM, token: u64, result: Result<FolderListing, FsError> },
     /// 側欄的資料夾有沒有子資料夾（決定畫不畫展開箭頭）
     TreeArrows { show_hidden: bool, found: Vec<(String, bool)> },
@@ -978,6 +980,8 @@ pub struct App {
     pub(super) picker: Option<super::picker::Picker>,
     /// 快速鍵表（預設按法加上設定檔的自訂綁定）
     pub(super) keymap: keymap::Keymap,
+    /// 自訂背景圖（見 win/background.rs）
+    pub(super) backdrop: super::background::Backdrop,
 }
 
 impl App {

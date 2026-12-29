@@ -46,6 +46,7 @@ impl App {
             // 只重畫需要的範圍（例如只有狀態列換了內容、在淡入）：緩衝區只開那麼大
             let dirty = RECT { left: ps.rcPaint.left.max(rect.left), top: ps.rcPaint.top.max(rect.top), right: ps.rcPaint.right.min(rect.right), bottom: ps.rcPaint.bottom.min(rect.bottom) };
             let dirty = if dirty.width() > 0 && dirty.height() > 0 { dirty } else { rect };
+            self.backdrop.fit((rect.width(), rect.height()));
             {
                 let buf = theme::Buffered::part(hdc, dirty);
                 let dc = buf.hdc;
@@ -58,25 +59,6 @@ impl App {
 
                 // ---- 側欄卡片
                 theme::card(dc, &l.sidebar, s(24), p.sidebar, None, &p, dpi);
-                // 程式名稱前面是 Stillfeather 自己的圖示（與工作列同一個，或換成的圖片），直接放在側欄上，不另外墊色塊。
-                // 設定成不顯示時整個標頭都不畫（資料夾樹往上補滿）
-                if show_brand {
-                    let (lw, lh) = (brand_icon.1, brand_icon.2);
-                    let logo = l.logo;
-                    if brand_icon.0 != 0 {
-                        DrawIconEx(dc, logo.left, logo.top, brand_icon.0, lw, lh, 0, 0, DI_NORMAL);
-                    }
-                    // 程式名稱：沾水筆草書字樣，與圖示垂直置中（產生失敗時退回一般文字）；可以設定成不顯示
-                    if show_name {
-                        let name = l.brand_name;
-                        if wordmark.0 != 0 {
-                            let y = (name.top + name.bottom - wordmark.2) / 2;
-                            DrawIconEx(dc, name.left, y, wordmark.0, wordmark.1, wordmark.2, 0, 0, DI_NORMAL);
-                        } else if name.width() > s(24) {
-                            theme::draw_text(dc, "Stillfeather", &name, f.brand, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                        }
-                    }
-                }
                 // ---- 搜尋：收合時是圓形按鈕（子視窗自己畫），展開途中與展開後由這裡畫膠囊
                 let focus = GetFocus();
                 anim::to(&mut self.search_fx, (focus == self.query) as u8 as f32, anim::HOVER_MS);
@@ -94,12 +76,6 @@ impl App {
                     } else {
                         theme::round_rect(dc, &shape, shape.height(), Some(p.surface), Some(border));
                     }
-                    // 放大鏡從圓心滑到膠囊左側
-                    let collapsed_cx = l.search.left + l.search.height() / 2;
-                    let cx = collapsed_cx + ((l.search.left + s(27) - collapsed_cx) as f32 * ov).round() as i32;
-                    let sg = RECT { left: cx - s(14), right: cx + s(14), ..l.search };
-                    let font = if ov < 0.5 { f.icon } else { f.icon_small };
-                    theme::draw_text(dc, &glyph::SEARCH.to_string(), &sg, font, anim::mix(p.ink, p.muted, ov), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 }
                 if self.address_editing {
                     theme::card(dc, &l.crumbs, l.crumbs.height(), p.surface, Some(p.accent), &p, dpi);
@@ -121,6 +97,43 @@ impl App {
                             }
                         }
                     }
+                }
+                if l.welcome.width() > 0 {
+                    self.paint_welcome_card(dc, l.welcome);
+                }
+                if self.picker_mode() {
+                    self.paint_picker_card(dc, l.footer);
+                }
+
+                // ---- 自訂背景圖：疊在底色與卡片上，圖示與文字在它之後畫才清楚（沒有開時什麼都不做，見 background.rs）
+                self.backdrop.blend(dc, &dirty);
+
+                // 程式名稱前面是 Stillfeather 自己的圖示（與工作列同一個，或換成的圖片），直接放在側欄上，不另外墊色塊。
+                // 設定成不顯示時整個標頭都不畫（資料夾樹往上補滿）
+                if show_brand {
+                    let (lw, lh) = (brand_icon.1, brand_icon.2);
+                    let logo = l.logo;
+                    if brand_icon.0 != 0 {
+                        DrawIconEx(dc, logo.left, logo.top, brand_icon.0, lw, lh, 0, 0, DI_NORMAL);
+                    }
+                    // 程式名稱：沾水筆草書字樣，與圖示垂直置中（產生失敗時退回一般文字）；可以設定成不顯示
+                    if show_name {
+                        let name = l.brand_name;
+                        if wordmark.0 != 0 {
+                            let y = (name.top + name.bottom - wordmark.2) / 2;
+                            DrawIconEx(dc, name.left, y, wordmark.0, wordmark.1, wordmark.2, 0, 0, DI_NORMAL);
+                        } else if name.width() > s(24) {
+                            theme::draw_text(dc, "Stillfeather", &name, f.brand, p.sidebar_ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        }
+                    }
+                }
+                if self.search_open.target() > 0.5 || ov > 0.001 {
+                    // 放大鏡從圓心滑到膠囊左側
+                    let collapsed_cx = l.search.left + l.search.height() / 2;
+                    let cx = collapsed_cx + ((l.search.left + s(27) - collapsed_cx) as f32 * ov).round() as i32;
+                    let sg = RECT { left: cx - s(14), right: cx + s(14), ..l.search };
+                    let font = if ov < 0.5 { f.icon } else { f.icon_small };
+                    theme::draw_text(dc, &glyph::SEARCH.to_string(), &sg, font, anim::mix(p.ink, p.muted, ov), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 }
                 if l.welcome.width() > 0 {
                     welcome_close = Some(self.paint_welcome(dc, l.welcome));
@@ -213,6 +226,7 @@ impl App {
                     None => theme::draw_text(dc, &self.footer, &rr, if hot { f.body_bold } else { f.body }, color, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS),
                 }
                 }
+                self.backdrop.under_children(self.hwnd, dc, &dirty);
             }
             EndPaint(self.hwnd, &ps);
         }

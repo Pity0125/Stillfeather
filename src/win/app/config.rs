@@ -40,6 +40,8 @@ impl App {
             self.show_hidden = settings.show_hidden;
             self.apply_settings(settings);
         }
+        // 別的視窗換了背景圖（設定值一樣）
+        self.sync_backdrop();
         let (views, error) = load_folder_views();
         if error.is_none() && LAST_VIEWS.lock().unwrap().as_ref() != Some(&views) {
             *LAST_VIEWS.lock().unwrap() = Some(views.clone());
@@ -318,6 +320,7 @@ impl App {
         self.cancel_hover();
         self.sync_label_tips();
         self.sizes_option_applied();
+        self.sync_backdrop();
         self.update_chrome();
     }
 

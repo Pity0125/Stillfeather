@@ -3,6 +3,12 @@
 use super::*;
 
 impl App {
+    /// 「三個小技巧」卡片的底（文字見 [`App::paint_welcome`]）
+    pub(super) unsafe fn paint_welcome_card(&self, dc: HDC, r: RECT) {
+        let p = &self.theme.pal;
+        theme::card(dc, &r, self.theme.s(16), p.surface, Some(p.line), p, self.theme.dpi);
+    }
+
     /// 「三個小技巧」卡片：第一次開啟（全新安裝）時在狀態列上方，只寫三個最有特色的操作——按住預覽鍵（空白鍵）預覽、
     /// 編輯路徑（Ctrl+E，照自訂的快速鍵）輸入路徑或指令、中鍵在新分頁開啟。一張卡片、一次看完，按 × 關掉就
     /// 不再顯示（不做好幾步的導覽，那種很容易被直接跳過）。回傳 × 的位置。
@@ -10,7 +16,6 @@ impl App {
         let p = &self.theme.pal;
         let f = &self.theme.fonts;
         let s = |v: i32| self.theme.s(v);
-        theme::card(dc, &r, s(16), p.surface, Some(p.line), p, self.theme.dpi);
         let pad = s(18);
         let close = RECT::new(r.right - s(10) - s(28), r.top + s(6), s(28), s(28));
         theme::draw_text(dc, &glyph::CLOSE.to_string(), &close, f.icon_small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

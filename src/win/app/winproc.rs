@@ -21,6 +21,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.close_crumb_menu();
             a.close_suggestions();
             a.relayout();
+            a.backdrop_resized();
             a.reposition_quicklook();
             return 0;
         }
@@ -36,6 +37,11 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             return 0;
         }
         WM_ERASEBKGND => return 1,
+        WM_PARENTNOTIFY => {
+            if loword(wparam) as u32 == WM_CREATE {
+                a.backdrop_child_created(lparam);
+            }
+        }
         WM_PAINT => {
             a.paint();
             return 0;
@@ -191,6 +197,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 preview::on_timer(&mut a.preview, hwnd);
             } else if wparam == TIMER_DRIVES {
                 a.on_drive_timer();
+            } else if wparam == crate::win::background::TIMER_RESIZED {
+                a.on_backdrop_timer();
             } else if wparam == TIMER_SPACE {
                 a.on_space_timer();
             } else if wparam == TIMER_SELECTION {
@@ -293,6 +301,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::FolderSize(done) => a.on_folder_size(done),
                 WorkerMsg::DriveSpace { root, space, label } => a.on_drive_space(root, space, label),
                 WorkerMsg::DriveSpaceDone { remote } => a.on_drive_space_done(remote),
+                WorkerMsg::Backdrop(loaded) => a.on_backdrop(loaded),
                 WorkerMsg::SearchDone { tab, generation, result } => a.on_search_done(tab, generation, result),
                 WorkerMsg::Tree { item, token, result } => a.on_tree_children(item, token, result),
                 WorkerMsg::TreeArrows { show_hidden, found } => a.on_tree_arrows(show_hidden, found),
@@ -465,6 +474,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         }
         WM_SETTINGCHANGE => {
             anim::refresh_settings();
+            a.sync_backdrop();
             a.bar_settings();
             if lparam != 0 && from_wide_ptr(lparam as *const u16) == "ImmersiveColorSet" {
                 a.system_theme_changed();

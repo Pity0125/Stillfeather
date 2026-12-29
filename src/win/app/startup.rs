@@ -305,6 +305,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         media_props: Default::default(),
         picker: pick,
         keymap,
+        backdrop: Default::default(),
     });
     APP.store(Box::into_raw(boxed), Ordering::Release);
     let a = app();
@@ -340,6 +341,8 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED as i32 } else { SW_SHOWNORMAL });
         UpdateWindow(hwnd);
     }
+    // 背景圖等視窗顯示後才讀
+    a.sync_backdrop();
     crate::win::crashlog::crumb_value("效能：主視窗顯示（啟動後毫秒）", crate::win::since_start_ms());
     a.focus_list(Side::Left);
     if a.picker_mode() {

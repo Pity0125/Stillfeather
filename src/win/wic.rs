@@ -167,9 +167,13 @@ unsafe fn factory() -> Result<Com, String> {
     Ok(Com(obj))
 }
 
-/// 解碼 `bytes` 的第一格，縮放後取一塊。`place` 看圖片的寬高決定縮放成多大、取哪一塊；回傳不透明的 0xFFRRGGBB。
+/// 解碼 `bytes` 的第一格，縮放後取寬 `width`、高 `height` 的一塊放進 `out`（不透明的 0xFFRRGGBB）。
+/// `place` 看圖片的寬高決定縮放成多大、從哪裡取。
 /// 要在有初始化 COM 的執行緒上呼叫
-pub fn decode_region(bytes: &[u8], place: impl FnOnce(u32, u32) -> Option<Region>) -> Result<Vec<u32>, String> {
+pub fn decode_region(bytes: &[u8], (width, height): (u32, u32), out: &mut [u32], place: impl FnOnce(u32, u32) -> Option<Region>) -> Result<(), String> {
+    if out.len() != width as usize * height as usize {
+        return Err("CopyPixels".into());
+    }
     unsafe {
         let factory = factory()?;
         let f = vtbl::<FactoryVtbl>(factory.0);
@@ -193,20 +197,17 @@ pub fn decode_region(bytes: &[u8], place: impl FnOnce(u32, u32) -> Option<Region
         let converter = new(f.create_format_converter, "CreateFormatConverter")?;
         let vt = vtbl::<SourceVtbl<ConverterInit>>(converter.0);
         check((vt.initialize)(converter.0, scaler.0, &GUID_WIC_PIXEL_FORMAT_32BPP_BGR, 0, std::ptr::null_mut(), 0.0, 0), "Converter.Initialize")?;
-        let (width, height) = region.size;
-        let mut out = vec![0u32; width as usize * height as usize];
         let rect = WicRect { x: region.at.0 as i32, y: region.at.1 as i32, width: width as i32, height: height as i32 };
         check((vt.copy_pixels)(converter.0, &rect, width * 4, (out.len() * 4) as u32, out.as_mut_ptr() as *mut u8), "CopyPixels")?;
         out.iter_mut().for_each(|p| *p |= 0xFF00_0000);
-        Ok(out)
+        Ok(())
     }
 }
 
-/// [`decode_region`] 要的範圍：整張圖縮放成 `scaled`，從 `at` 開始取 `size` 大小
+/// [`decode_region`] 要的範圍：整張圖縮放成 `scaled`，從 `at` 開始取
 pub struct Region {
     pub scaled: (u32, u32),
     pub at: (u32, u32),
-    pub size: (u32, u32),
 }
 
 fn save(path: &str, pixels: &Pixels, container: &GUID) -> Result<(), String> {

@@ -1067,6 +1067,33 @@ pub const DWMWA_TEXT_COLOR: u32 = 36;
 pub const WM_SYSCOMMAND: u32 = 0x0112;
 pub const SC_KEYMENU: usize = 0xF100;
 pub const GWL_EXSTYLE: i32 = -20;
+pub const GW_HWNDNEXT: u32 = 2;
+pub const GW_CHILD: u32 = 5;
+pub const WM_WINDOWPOSCHANGING: u32 = 0x0046;
+pub const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+pub const WM_PARENTNOTIFY: u32 = 0x0210;
+pub const RDW_NOCHILDREN: u32 = 0x0040;
+pub const RDW_INVALIDATE: u32 = 0x0001;
+pub const WM_CREATE: u32 = 0x0001;
+pub const COLORONCOLOR: i32 = 3;
+
+#[repr(C)]
+pub struct WINDOWPOS {
+    pub hwnd: HWND,
+    pub hwndInsertAfter: HWND,
+    pub x: i32,
+    pub y: i32,
+    pub cx: i32,
+    pub cy: i32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+pub struct HIGHCONTRASTW {
+    pub cbSize: u32,
+    pub dwFlags: u32,
+    pub lpszDefaultScheme: *mut u16,
+}
 pub const HTERROR: i32 = -2;
 pub const HTTRANSPARENT: LRESULT = -1;
 pub const WM_XBUTTONDOWN: u32 = 0x020B;
@@ -1688,6 +1715,7 @@ extern "system" {
     pub fn DestroyWindow(hwnd: HWND) -> BOOL;
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> BOOL;
     pub fn SetWindowRgn(hwnd: HWND, rgn: HGDIOBJ, redraw: BOOL) -> i32;
+    pub fn GetWindowRgnBox(hwnd: HWND, rect: *mut RECT) -> i32;
     pub fn BeginDeferWindowPos(n: i32) -> HDWP;
     pub fn DeferWindowPos(h: HDWP, hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> HDWP;
     pub fn EndDeferWindowPos(h: HDWP) -> BOOL;
