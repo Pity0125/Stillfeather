@@ -1285,7 +1285,7 @@ fn export_settings(dlg: HWND, st: &State) {
     let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json", "Stillfeatherの設定.json");
     let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings", "設定をエクスポート"), tr!("匯出", "Export", "エクスポート"), settings_types(), "json", name, &documents) else { return };
     let logo = st.effective_logo().map(|l| l.encode());
-    match super::backup::text(&settings, logo).and_then(|text| app::write_atomic(&path, &text)) {
+    match super::backup::text(&settings, logo, super::background::saved()).and_then(|text| app::write_atomic(&path, &text)) {
         Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}", "{path}にエクスポートしました")),
         Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings", "設定をエクスポートできませんでした"), &e),
     }

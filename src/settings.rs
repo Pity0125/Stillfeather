@@ -470,6 +470,9 @@ pub struct Settings {
     pub logo_size: u32,
     pub logo_offset_x: i32,
     pub logo_offset_y: i32,
+    /// 自訂背景圖（圖片存在設定檔旁的 `background::FILE_NAME`；Rust 版專用）。和圖示一樣只是外觀：
+    /// 看不懂或超出範圍的值收進範圍內
+    pub background: crate::background::Look,
     /// 上次開啟的是哪一版（Rust 版專用）：更新後第一次開啟時提示新功能（見 whatsnew.rs）。舊的設定檔沒有
     pub last_version: Option<String>,
     /// 主視窗顯示「三個小技巧」卡片，按 × 關掉後不再顯示（Rust 版專用）。全新安裝是 true；
@@ -550,6 +553,7 @@ impl Default for Settings {
             logo_size: crate::brand::SIZE_DEFAULT,
             logo_offset_x: 0,
             logo_offset_y: 0,
+            background: crate::background::Look::default(),
             last_version: None,
             welcome_tips: true,
             default_pins: false,
@@ -942,6 +946,19 @@ impl Settings {
         if let Some(n) = int("LogoOffsetY") {
             s.logo_offset_y = n.clamp(crate::brand::OFFSET_Y_MIN as i64, crate::brand::OFFSET_Y_MAX as i64) as i32;
         }
+        {
+            use crate::background::{self as bg, Align};
+            s.background.enabled = matches!(root.get("Background"), Some(Value::Bool(true)));
+            if let Some(n) = int("BackgroundOpacity") {
+                s.background.opacity = n.clamp(bg::OPACITY_MIN as i64, bg::OPACITY_MAX as i64) as u32;
+            }
+            if let Some(n) = int("BackgroundBlur") {
+                s.background.blur = n.clamp(0, bg::BLUR_MAX as i64) as u32;
+            }
+            if let Some(Value::Str(k)) = root.get("BackgroundAlign") {
+                s.background.align = Align::parse(k);
+            }
+        }
         // 起始畫面：舊的設定檔只有 RestoreTabs（開著是上次的分頁，關著是起始資料夾）
         s.startup = match root.get("Startup") {
             Some(Value::Str(v)) => Startup::parse(v),
@@ -1014,6 +1031,13 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> String {
+        // 沒用過背景圖的人設定檔不變
+        let bg = &self.background;
+        let background = if *bg == Default::default() {
+            String::new()
+        } else {
+            format!("\n  \"Background\": {},\n  \"BackgroundOpacity\": {},\n  \"BackgroundBlur\": {},\n  \"BackgroundAlign\": {},", bg.enabled, bg.opacity, bg.blur, json::quote(bg.align.key()))
+        };
         let startup_folders = format!("[{}]", self.startup_folders.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(", "));
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
@@ -1029,7 +1053,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},{}\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -1087,6 +1111,7 @@ impl Settings {
             self.logo_size,
             self.logo_offset_x,
             self.logo_offset_y,
+            background,
             opt(&self.last_version),
             self.welcome_tips,
             self.default_pins,
@@ -1271,6 +1296,7 @@ mod tests {
             logo_size: 160,
             logo_offset_x: -6,
             logo_offset_y: 12,
+            background: crate::background::Look { enabled: true, opacity: 72, blur: 35, align: crate::background::Align { x: 2, y: 0 } },
             last_version: Some("0.1.9".into()),
             welcome_tips: false,
             default_pins: true,
@@ -1304,6 +1330,21 @@ mod tests {
         assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (300, -16, 40, false));
         let s = Settings::from_json("{\"LogoSize\": \"big\", \"LogoOffsetX\": 1.5, \"LogoOffsetY\": null, \"ShowBrandName\": \"no\"}").unwrap();
         assert_eq!((s.logo_size, s.logo_offset_x, s.logo_offset_y, s.show_brand_name), (100, 0, 0, true));
+    }
+
+    #[test]
+    fn background_is_lenient() {
+        use crate::background::{Align, Look};
+        let s = Settings::from_json(r#"{"Background": true, "BackgroundOpacity": 5, "BackgroundBlur": 900, "BackgroundAlign": "BottomRight"}"#).unwrap();
+        assert_eq!(s.background, Look { enabled: true, opacity: 70, blur: 100, align: Align { x: 2, y: 2 } });
+        let s = Settings::from_json(r#"{"BackgroundOpacity": 400, "BackgroundBlur": -3}"#).unwrap();
+        assert_eq!(s.background, Look { opacity: 100, ..Look::default() });
+        // 看不懂的型別：用預設值，不讓整個設定檔讀不進來
+        let s = Settings::from_json(r#"{"Background": "yes", "BackgroundOpacity": "x", "BackgroundBlur": null, "BackgroundAlign": 4}"#).unwrap();
+        assert_eq!(s.background, Look::default());
+        // 沒用過背景圖的設定檔不多寫東西
+        assert!(!Settings::default().to_json().contains("Background\""));
+        assert!(!Settings::default().to_json().contains("BackgroundOpacity"));
     }
 
     #[test]

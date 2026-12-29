@@ -2511,7 +2511,7 @@ pub fn worker_main(path: &str, edge: Option<&str>) -> i32 {
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
-    let edge = edge.and_then(|e| e.parse::<i32>().ok()).unwrap_or(640).clamp(64, ZOOM_EDGE);
+    let edge = edge.and_then(|e| e.parse::<i32>().ok()).unwrap_or(640).clamp(64, ZOOM_EDGE.max(feather_core::background::MAX_EDGE as i32));
     let result = unsafe { extract(path, edge) };
     match result {
         Ok((w, h, pixels)) => {

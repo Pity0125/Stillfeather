@@ -29,8 +29,8 @@ pub fn roots() -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// 匯出檔的文字：`settings` 與側欄圖片由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視、備註與狀態用目前的
-pub fn text(settings: &Settings, logo: Option<Vec<u8>>) -> Result<String, String> {
+/// 匯出檔的文字：`settings`、側欄圖片與背景圖由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視、備註與狀態用目前的
+pub fn text(settings: &Settings, logo: Option<Vec<u8>>, background: Option<Vec<u8>>) -> Result<String, String> {
     let (views, notes, statuses) = match app::app_opt() {
         Some(a) => {
             a.notes_reload();
@@ -38,7 +38,8 @@ pub fn text(settings: &Settings, logo: Option<Vec<u8>>) -> Result<String, String
         }
         None => (FolderViews::default(), Notes::default(), Statuses::default()),
     };
-    transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), super::update::VERSION, &roots())
+    let background = background.as_deref().filter(|b| settings.background.enabled && feather_core::background::jpeg_size(b).is_some());
+    transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), background, super::update::VERSION, &roots())
 }
 
 /// 讀一個匯出檔（整份看得懂才回傳）
@@ -48,7 +49,13 @@ pub fn read(path: &str) -> Result<Package, String> {
         return Err(tr!("這不是 Stillfeather 匯出的設定檔。", "This isn't a settings file exported by Stillfeather.", "これはStillfeatherからエクスポートされた設定ファイルではありません。").into());
     }
     let text = std::fs::read_to_string(path).map_err(|_| tr!("讀不到這個檔案。", "Can't read this file.", "このファイルを読み取れません。").to_string())?;
-    transfer::import(&text, &roots())
+    let mut p = transfer::import(&text, &roots())?;
+    // 背景圖真的能解碼才帶進來
+    if p.background.as_deref().is_some_and(|b| !super::background::decodable(b)) {
+        p.background = None;
+        p.settings.background.enabled = false;
+    }
+    Ok(p)
 }
 
 /// 匯入前給使用者看的內容摘要
@@ -69,6 +76,9 @@ pub fn summary(p: &Package) -> String {
     }
     if p.logo.is_some() {
         lines.push(tr!("・側欄圖片", "• Sidebar picture", "• サイドバーの画像").to_string());
+    }
+    if p.background.is_some() {
+        lines.push(tr!("・背景圖", "• Background picture", "• 背景画像").to_string());
     }
     lines.join("\n")
 }
@@ -100,7 +110,7 @@ impl App {
         let dir = feather_core::paths::parent(&app::settings_path()?).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
         let current = self.settings.clone();
         let logo = app::logo_path().ok().and_then(|path| std::fs::read(path).ok());
-        app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo)?)?;
+        app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo, super::background::saved())?)?;
 
         // 這台電腦自己的狀態留著
         let mut new = p.settings;
@@ -109,6 +119,9 @@ impl App {
         new.welcome_tips = current.welcome_tips;
         if let Some(bytes) = &p.logo {
             app::write_atomic_bytes(&app::logo_path()?, bytes)?;
+        }
+        if let Some(bytes) = &p.background {
+            app::write_atomic_bytes(&super::background::path()?, bytes)?;
         }
         app::write_settings(&new)?;
 

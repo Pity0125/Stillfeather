@@ -1,11 +1,12 @@
 //! 設定的匯出與匯入（換電腦用，見設定視窗的「匯入與匯出」）。
 //!
-//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、狀態、自訂的側欄圖片。
+//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、狀態、自訂的側欄圖片與背景圖。
 //!
 //! - 桌面、文件、下載等資料夾和使用者資料夾底下的路徑寫成代號（`%DESKTOP%\…`、`%USERPROFILE%\…`），
 //!   匯入時換成那台電腦的位置：換了帳號名稱、桌面改由 OneDrive 保管都對得上
 //! - 不包含：Windows 整合（寫在登錄，每台電腦自己決定）、最近的搜尋、分頁與視窗位置
 
+use crate::background;
 use crate::base64;
 use crate::brand::Logo;
 use crate::folderviews::FolderViews;
@@ -45,6 +46,8 @@ pub struct Package {
     /// 舊版匯出的檔案沒有這一段：是空的
     pub statuses: Statuses,
     pub logo: Option<Vec<u8>>,
+    /// 背景圖（JPEG）：這裡只看檔頭，能不能解碼由 win/backup.rs 檢查
+    pub background: Option<Vec<u8>>,
 }
 
 /// 路徑開頭是某個 `roots` 的資料夾時換成它的代號。好幾個都符合時取最深的那一個
@@ -106,7 +109,7 @@ fn parsed(text: &str, change: &dyn Fn(&str) -> Option<String>) -> Result<Value, 
 
 /// 匯出檔的文字。`roots`：（代號, 這台電腦上的資料夾）
 #[allow(clippy::too_many_arguments)]
-pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses: &Statuses, logo: Option<&[u8]>, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
+pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses: &Statuses, logo: Option<&[u8]>, background: Option<&[u8]>, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
     let portable = |v: &str| to_portable(v, roots);
     let mut main = parsed(&settings.to_json(), &portable)?;
     if let Value::Obj(items) = &mut main {
@@ -117,8 +120,10 @@ pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses:
     // 收起來的（在資源回收筒裡的）和這台電腦才有用的檔案識別碼不匯出
     let statuses = parsed(&statuses.portable().to_json(), &portable)?;
     let logo = logo.map_or("null".to_string(), |b| json::quote(&base64::encode(b)));
+    // 沒有背景圖時不寫這一段，檔案和以前一樣
+    let background = background.map_or(String::new(), |b| format!(",\n\"Background\": {}", json::quote(&base64::encode(b))));
     Ok(format!(
-        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Statuses\": {},\n\"Logo\": {logo}\n}}\n",
+        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Statuses\": {},\n\"Logo\": {logo}{background}\n}}\n",
         json::quote(KIND),
         json::quote(app_version),
         json::write(&main),
@@ -160,9 +165,14 @@ pub fn import(text: &str, roots: &[(&str, String)]) -> Result<Package, String> {
         Some(Value::Str(s)) => base64::decode(s).filter(|b| Logo::decode(b).is_some()),
         _ => None,
     };
+    let picture = match root.get("Background") {
+        Some(Value::Str(s)) => base64::decode(s).filter(|b| background::jpeg_size(b).is_some()),
+        _ => None,
+    };
     settings.custom_logo &= logo.is_some();
+    settings.background.enabled &= picture.is_some();
     settings.validate()?;
-    Ok(Package { settings, views, notes, statuses, logo })
+    Ok(Package { settings, views, notes, statuses, logo, background: picture })
 }
 
 #[cfg(test)]
@@ -196,7 +206,7 @@ mod tests {
         let waiting = Mark::new(State::Waiting, Ymd::new(2027, 1, 5));
         statuses.set(r"C:\Users\amy\code\a.txt", Some(waiting));
         statuses.set_file(r"C:\Users\amy\code\a.txt", Some(FileKey { volume: 1, id: 2 }));
-        let text = export(&s, &FolderViews::default(), &notes, &statuses, None, "0.2.5", &old).unwrap();
+        let text = export(&s, &FolderViews::default(), &notes, &statuses, None, None, "0.2.5", &old).unwrap();
         assert!(!text.to_lowercase().contains(r"c:\\users\\amy\\"), "{text}");
         assert!(text.contains(r"%DESKTOP%\\專案"), "{text}");
         let got = import(&text, &new).unwrap();
@@ -236,7 +246,7 @@ mod tests {
         s.recent_searches.push(crate::recent::RecentSearch { text: "私人的搜尋".into(), global: true, recursive: true, category: crate::category::Category::All, date: None, size: None });
         s.add_group("照片", None).unwrap();
         let logo = Logo::from_decoded(2, 2, vec![0xFF00_00FF; 4]).unwrap().encode();
-        let text = export(&s, &FolderViews::default(), &Notes::default(), &Statuses::default(), Some(&logo), "0.2.5", &roots).unwrap();
+        let text = export(&s, &FolderViews::default(), &Notes::default(), &Statuses::default(), Some(&logo), None, "0.2.5", &roots).unwrap();
         let got = import(&text, &roots).unwrap();
         assert_eq!(got.logo.as_deref(), Some(logo.as_slice()));
         assert!(got.settings.custom_logo);
@@ -255,6 +265,25 @@ mod tests {
         }
         // 設定裡有壞掉的值：整份不匯入
         assert!(import(r#"{"Kind":"Stillfeather-Settings","Version":1,"Settings":{"SidebarWidth":"寬"}}"#, &roots).is_err());
+    }
+
+    #[test]
+    fn the_background_travels_along() {
+        let roots = roots(r"C:\Users\amy", r"C:\Users\amy\Desktop");
+        let look = background::Look { enabled: true, opacity: 75, blur: 20, align: background::Align { x: 0, y: 2 } };
+        let s = Settings { background: look, ..Settings::default() };
+        let picture = background::tests::jpeg_header(1920, 1080);
+        let write = |s: &Settings, picture: Option<&[u8]>| export(s, &FolderViews::default(), &Notes::default(), &Statuses::default(), None, picture, "0.2.9", &roots).unwrap();
+        let got = import(&write(&s, Some(&picture)), &roots).unwrap();
+        assert_eq!((got.settings.background, got.background), (look, Some(picture)));
+        // 圖片壞掉：略過並關掉，其他值留著
+        for broken in [None, Some(&b"not a picture"[..])] {
+            let got = import(&write(&s, broken), &roots).unwrap();
+            assert!(got.background.is_none());
+            assert_eq!(got.settings.background, background::Look { enabled: false, ..look });
+        }
+        // 沒設背景圖的匯出檔不多寫東西
+        assert!(!write(&Settings::default(), None).contains("\"Background\""));
     }
 
     #[test]

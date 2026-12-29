@@ -23,7 +23,16 @@ pub fn decode(input: &str) -> Option<Vec<u8>> {
     if clean.len() & 3 != 0 {
         return None;
     }
-    let value = |c: u8| TABLE.iter().position(|t| *t == c).map(|p| p as u32);
+    // 直接算，不逐一比對字元表（匯出檔裡的背景圖有好幾 MB）
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+    .map(u32::from);
     let mut out = Vec::with_capacity(clean.len() / 4 * 3);
     let chunks = clean.len() / 4;
     for (i, chunk) in clean.chunks(4).enumerate() {
@@ -77,6 +86,8 @@ mod tests {
         assert_eq!(decode("Zg==Zm9v"), None, "補齊只能在最後");
         assert_eq!(decode("Z==="), None);
         assert_eq!(decode("Zm=v"), None);
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(decode(&encode(&all)), Some(all));
     }
 
     #[test]

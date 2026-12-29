@@ -7,6 +7,7 @@
 // 第一個宣告：tr!／trf! 在之後的每個模組都能直接用
 #[macro_use]
 pub mod i18n;
+pub mod background;
 pub mod base64;
 pub mod batchrename;
 pub mod brand;
