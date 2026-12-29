@@ -20,6 +20,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
         WM_SIZE => {
             a.close_crumb_menu();
             a.close_suggestions();
+            a.backdrop_sizing(true);
             a.relayout();
             a.backdrop_resized();
             a.reposition_quicklook();

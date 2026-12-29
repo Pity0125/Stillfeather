@@ -185,6 +185,8 @@ pub struct Backdrop {
     again: bool,
     /// 子視窗目前的不透明度；0 是沒有設成半透明
     alpha: u8,
+    /// 正在改視窗大小（見 [`set_layer`]）
+    sizing: bool,
 }
 
 impl Backdrop {
@@ -290,7 +292,9 @@ unsafe extern "system" fn child_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
 }
 
-unsafe fn set_layer(child: HWND, alpha: u8) {
+/// `sizing`：正在改視窗大小。分層的子視窗變大時，多出來的地方在畫好之前是全黑的；這時把全黑當成透明，
+/// 露出後面的背景，拖邊框才不會閃黑塊
+unsafe fn set_layer(child: HWND, alpha: u8, sizing: bool) {
     let ex = GetWindowLongPtrW(child, GWL_EXSTYLE) as u32;
     if alpha == 0 {
         if ex & WS_EX_LAYERED != 0 {
@@ -303,7 +307,7 @@ unsafe fn set_layer(child: HWND, alpha: u8) {
         (comctl().set_window_subclass)(child, child_proc, 0xB6, 0);
         SetWindowLongPtrW(child, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
     }
-    SetLayeredWindowAttributes(child, 0, alpha, LWA_ALPHA);
+    SetLayeredWindowAttributes(child, 0, alpha, if sizing { LWA_ALPHA | LWA_COLORKEY } else { LWA_ALPHA });
 }
 
 fn high_contrast() -> bool {
@@ -378,10 +382,21 @@ impl App {
         }
     }
 
+    /// 視窗大小開始變（重排子視窗之前）、停下來了
+    pub(super) fn backdrop_sizing(&mut self, sizing: bool) {
+        if self.backdrop.shown() && self.backdrop.sizing != sizing {
+            self.backdrop.sizing = sizing;
+            for child in children(self.hwnd) {
+                unsafe { set_layer(child, self.backdrop.alpha, sizing) };
+            }
+        }
+    }
+
     pub(super) fn on_backdrop_timer(&mut self) {
         unsafe {
             KillTimer(self.hwnd, TIMER_RESIZED);
         }
+        self.backdrop_sizing(false);
         let r = client_rect(self.hwnd);
         if self.backdrop.look.enabled && self.backdrop.picture.as_ref().is_none_or(|p| p.size != (r.width(), r.height())) {
             self.load_backdrop();
@@ -448,6 +463,7 @@ impl App {
     /// 所有直屬子視窗換成這個不透明度（0：取消半透明，恢復原本的畫法），整個視窗重畫
     fn layer_children(&mut self, alpha: u8) {
         let was = std::mem::replace(&mut self.backdrop.alpha, alpha);
+        self.backdrop.sizing &= alpha != 0;
         unsafe {
             if (was == 0) != (alpha == 0) {
                 let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE) as u32;
@@ -455,7 +471,7 @@ impl App {
                 SetWindowLongPtrW(self.hwnd, GWL_STYLE, style as isize);
             }
             for child in children(self.hwnd) {
-                set_layer(child, alpha);
+                set_layer(child, alpha, self.backdrop.sizing);
             }
             if (was == 0) != (alpha == 0) {
                 RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -468,7 +484,7 @@ impl App {
     /// 開著背景圖時建立的子視窗
     pub(super) fn backdrop_child_created(&self, child: HWND) {
         if self.backdrop.shown() {
-            unsafe { set_layer(child, self.backdrop.alpha) };
+            unsafe { set_layer(child, self.backdrop.alpha, self.backdrop.sizing) };
         }
     }
 }
