@@ -193,6 +193,7 @@ Your folders, drives and recently used files on the left, grouped the way you li
 | Drag a folder or drive onto a section heading, or between two pins | Pins it there; a line shows the spot |
 | Drag pins up and down in the sidebar | Reorders them or moves them to another section (only the pins change, never the folders) |
 | Right-click a pin › **Move to another section…** | Moves it |
+| Drag files or folders onto **Recycle Bin** | Deletes them; Ctrl+Z brings them back |
 | Drag a sidebar folder to the list, File Explorer, the desktop or another program | Copies or moves the actual folder |
 
 User folder, Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive and iCloud Drive are pinned to start with (iCloud Drive is added even if you install it later), and you can reorder, move or unpin them like your own.

@@ -265,6 +265,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         drop_pin: false,
         swallow_context_menu: false,
         pending_pins: Vec::new(),
+        pending_deletes: Vec::new(),
         pending_tree_delete: None,
         section_drag: None,
         pin_drag: None,

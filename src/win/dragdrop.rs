@@ -486,6 +486,8 @@ pub(super) enum Zone {
     /// 釘選成側欄的常用位置
     Pin,
     BookmarkGroup { name: String, item: HTREEITEM },
+    /// 側欄的資源回收筒：和按 Delete 一樣刪除
+    Recycle(HTREEITEM),
 }
 
 struct DragState {
@@ -728,7 +730,10 @@ impl App {
                             None => Zone::None,
                         },
                         // 最近使用的檔案不是資料夾，不能放東西進去
-                        NodeKind::Recent | NodeKind::Projects | NodeKind::Recycle | NodeKind::ThisPc | NodeKind::Network => Zone::None,
+                        NodeKind::Recent | NodeKind::Projects | NodeKind::ThisPc | NodeKind::Network => Zone::None,
+                        // 右鍵拖曳要放開後才選要做什麼，刪除不提供
+                        NodeKind::Recycle if right => Zone::None,
+                        NodeKind::Recycle => Zone::Recycle(item),
                         _ => Zone::Folder { path: n.path.clone(), mark: Mark::Tree(item) },
                     },
                 }
@@ -752,6 +757,7 @@ impl App {
         let folder_ok = if right { paths::right_drop_target_ok } else { paths::drop_target_ok };
         match zone {
             Zone::Folder { ref path, .. } if !folder_ok(path, sources) => Zone::None,
+            Zone::Recycle(_) if !paths::recyclable(sources) => Zone::None,
             Zone::Pin | Zone::BookmarkGroup { .. } if sources.is_empty() || !sources.iter().all(|s| std::path::Path::new(s).is_dir()) => Zone::None,
             z => z,
         }
@@ -761,7 +767,7 @@ impl App {
     fn show_drop_zone(&mut self, zone: &Zone, on: bool) {
         match zone {
             Zone::Folder { mark, .. } => self.show_mark(*mark, on),
-            Zone::BookmarkGroup { item, .. } => self.show_mark(Mark::Tree(*item), on),
+            Zone::BookmarkGroup { item, .. } | Zone::Recycle(item) => self.show_mark(Mark::Tree(*item), on),
             Zone::Pin => {
                 self.drop_pin = on;
                 invalidate(self.tree);
@@ -901,6 +907,7 @@ unsafe fn update(window: DropWindow, keys: u32, pt: POINT, allowed: u32) -> u32 
         match &zone {
             Zone::BookmarkGroup { name, .. } => set_description(st.data, DROPIMAGE_LINK, tr!("釘選到 %1", "Pin to %1", "%1 にピン留め"), name),
             Zone::Pin => set_description(st.data, DROPIMAGE_LINK, tr!("釘選到 %1", "Pin to %1", "%1 にピン留め"), tr!("常用位置", "Favorites", "お気に入り")),
+            Zone::Recycle(_) if allowed & DROPEFFECT_MOVE != 0 => set_description(st.data, DROPIMAGE_MOVE, tr!("移到 %1", "Move to %1", "%1 へ移動"), tr!("資源回收筒", "Recycle Bin", "ごみ箱")),
             _ => set_description(st.data, DROPIMAGE_INVALID, "", ""),
         }
         if let Zone::Folder { path, .. } = &zone {
@@ -929,6 +936,8 @@ unsafe fn update(window: DropWindow, keys: u32, pt: POINT, allowed: u32) -> u32 
             e
         }
         Zone::Pin | Zone::BookmarkGroup { .. } => [DROPEFFECT_LINK, DROPEFFECT_COPY].into_iter().find(|e| allowed & e != 0).unwrap_or(DROPEFFECT_NONE),
+        // 來源只給複製（例如壓縮檔裡的項目）時不能刪
+        Zone::Recycle(_) => allowed & DROPEFFECT_MOVE,
         _ => DROPEFFECT_NONE,
     };
     DRAG.with(|d| *d.borrow_mut() = Some(st));
@@ -1126,6 +1135,13 @@ unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, keys
                 PostMessageW(a.hwnd, WM_COMMAND, id::PIN_DROPPED as usize, 0);
             }
             result = e;
+        }
+        Zone::Recycle(_) if e != DROPEFFECT_NONE => {
+            // 同上，稍後再刪（可能要確認）。回報「沒有動作」：刪除由這裡做，來源程式不能自己再刪一次
+            if let Some(a) = app::app_opt() {
+                a.pending_deletes.extend(st.paths.iter().cloned());
+                PostMessageW(a.hwnd, WM_COMMAND, id::DELETE_DROPPED as usize, 0);
+            }
         }
         _ => {}
     }

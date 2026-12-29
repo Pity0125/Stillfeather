@@ -1155,6 +1155,7 @@ pub const TVGN_DROPHILITE: usize = 0x8;
 pub const TVIS_DROPHILITED: u32 = 0x8;
 /// DROPDESCRIPTION.type：交給系統顯示預設說明
 pub const DROPIMAGE_INVALID: i32 = -1;
+pub const DROPIMAGE_MOVE: i32 = 2;
 pub const DROPIMAGE_LINK: i32 = 4;
 
 pub const FO_MOVE: u32 = 1;

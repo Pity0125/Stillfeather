@@ -314,6 +314,18 @@ pub fn drop_target_ok(target: &str, sources: &[String]) -> bool {
     !all_in_folder(target, sources)
 }
 
+/// 拖到側欄的資源回收筒可以刪除：全都是真的檔案或資料夾。磁碟、共用資料夾本身、手機上的項目（沒有回收筒）、
+/// 已經在回收筒裡的都不行
+pub fn recyclable(sources: &[String]) -> bool {
+    !sources.is_empty()
+        && sources.iter().all(|s| {
+            is_fully_qualified(s)
+                && !is_device_path(s)
+                && parent(s).is_some_and(|p| !is_virtual_list(&p))
+                && !s.split(is_sep).any(|part| part.eq_ignore_ascii_case("$Recycle.Bin"))
+        })
+}
+
 /// 右鍵拖曳的放置目標：和 [`drop_target_ok`] 一樣，但可以放回原本的資料夾（同檔案總管，
 /// 在空白處放開會出現選單：建立捷徑、複製一份、壓縮程式的解壓縮…）。
 pub fn right_drop_target_ok(target: &str, sources: &[String]) -> bool {
@@ -943,6 +955,19 @@ mod tests {
         assert_eq!(extension_lower(".gitignore"), "gitignore");
         assert_eq!(extension_lower("noext"), "");
         assert_eq!(extension_lower("trail."), "");
+    }
+
+    #[test]
+    fn what_can_be_dropped_on_the_recycle_bin() {
+        let ok = |list: &[&str]| recyclable(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(ok(&["C:\\Work\\a.txt", "D:\\Photos"]));
+        assert!(ok(&["\\\\nas\\share\\a.txt"]));
+        for bad in ["C:\\", "C:", "\\\\nas\\share", "\\\\nas", "::network", "a.txt", "C:\\$RECYCLE.BIN\\S-1-5\\$R1.txt"] {
+            assert!(!ok(&[bad]), "{bad}");
+            // 混在裡面也不行：不會只刪掉一部分
+            assert!(!ok(&["C:\\Work\\a.txt", bad]), "{bad}");
+        }
+        assert!(!ok(&[]));
     }
 
     #[test]

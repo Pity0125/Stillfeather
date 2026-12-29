@@ -247,6 +247,8 @@ pub mod id {
     pub const SELECT_ALL: u16 = 206;
     /// 拖放到側欄「常用位置」後，稍後加入（見 dragdrop.rs）
     pub const PIN_DROPPED: u16 = 207;
+    /// 拖放到側欄「資源回收筒」後，稍後刪除（見 dragdrop.rs）
+    pub const DELETE_DROPPED: u16 = 142;
     /// 右鍵選單的「在這裡開啟 PowerShell 視窗」
     pub const OPEN_POWERSHELL: u16 = 208;
     /// 右鍵選單的「移到新資料夾…」
@@ -903,6 +905,8 @@ pub struct App {
     /// 右鍵拖曳取消時滑鼠右鍵還按著：接下來那次放開不要跳右鍵選單
     pub(super) swallow_context_menu: bool,
     pub(super) pending_pins: Vec<(Vec<String>, Option<String>)>,
+    /// 拖到側欄「資源回收筒」、還沒開始刪除的項目
+    pub(super) pending_deletes: Vec<String>,
     /// 從側欄刪除的資料夾節點：刪除完成後若資料夾已不在就移除節點
     pub(super) pending_tree_delete: Option<(HTREEITEM, String)>,
     /// 側欄大標籤的拖曳排序（見 tree.rs）
@@ -1588,6 +1592,10 @@ impl App {
                 for (dirs, group) in std::mem::take(&mut self.pending_pins) {
                     self.pin_to_group(dirs, group.as_deref());
                 }
+            }
+            id::DELETE_DROPPED => {
+                let files = std::mem::take(&mut self.pending_deletes);
+                self.delete_paths(files, false);
             }
             _ => {}
         }
