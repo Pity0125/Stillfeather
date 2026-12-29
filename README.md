@@ -577,6 +577,14 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 - A resized copy is stored, so moving the original is fine, and the owl is one click away
 - Don't want that corner at all? Turn it off and the folder tree moves up
 
+### Your own background picture
+
+Put a photo or wallpaper behind the main window and the open/save windows (Settings › Personalization › Background). It's off until you turn it on.
+
+- **Opacity** sets how much of the picture shows through; **Blur** calms a busy picture so file names stay readable. The main window shows changes as you drag
+- The picture always fills the window; a nine-way grid chooses which part to keep when some is cut off
+- One picture for both light and dark. A resized copy is stored, so moving the original is fine
+
 ### Eight themes, or your own colors
 
 Choose under Settings › Personalization › Theme & colors. An off-white base with a soft terracotta accent, plus Sage, Harbor, Lavender, Rose, Amber, Teal and Graphite. Each comes in light and dark, and can follow Windows.
@@ -610,7 +618,7 @@ No need to set everything up again. It's all in Settings › Import & export:
 
 | Button | What it does |
 |---|---|
-| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes, statuses and your sidebar picture to one file |
+| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes, statuses and your sidebar and background pictures to one file |
 | Import settings… | Brings them back on another PC, matching Desktop, Documents, Downloads and so on to that PC; your previous settings are kept as `before-import.json` |
 | Copy File Explorer's pins | Adds the folders pinned in File Explorer to Favorites, skipping ones you have; File Explorer isn't changed |
 
