@@ -189,44 +189,15 @@ impl App {
         folders.then(|| selected.iter().map(|e| e.full_path()).collect())
     }
 
-    /// 右鍵「加到開始功能表」：在目前使用者的「開始功能表 › 程式集」放捷徑（選的是捷徑就複製那一份）。
-    /// 固定到「開始」Windows 只讓檔案總管做，放進清單後由使用者自己按右鍵固定
-    pub(in crate::win) fn add_to_start_menu(&mut self) {
+    /// 右鍵「在檔案總管固定到開始」：固定到「開始」Windows 只讓檔案總管做，所以開 Windows 檔案總管並選取這個項目，
+    /// 由使用者在那裡按右鍵固定
+    pub(in crate::win) fn pin_to_start_in_explorer(&mut self) {
         let side = self.active_side();
         let Some(e) = self.selected_entries(side).into_iter().next() else { return };
-        let source = e.full_path();
-        let shortcut = paths::extension_lower(&e.name) == "lnk";
-        let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(stem, _)| stem);
-        let Some(programs) = fs::known_folder(&fs::FOLDERID_PROGRAMS) else {
-            self.show_error(tr!("找不到開始功能表的資料夾。", "Couldn't find the Start menu folder.", "スタートメニューのフォルダーが見つかりません。"));
-            return;
-        };
-        // 同名的捷徑指向同一個目標：已經在了；指向別的東西：另外編號，不蓋掉
-        let target_of = |lnk: &str| super::super::recent::shortcut_target(lnk).map(|(target, _)| target);
-        let target = if shortcut { target_of(&source) } else { Some(source.clone()) };
-        let mut lnk = String::new();
-        for n in 1..100 {
-            let name = if n == 1 { format!("{stem}.lnk") } else { format!("{stem} ({n}).lnk") };
-            lnk = paths::join(&programs, &name);
-            if fs::attributes(&lnk).is_none() {
-                break;
-            }
-            if target.as_deref().is_some_and(|t| target_of(&lnk).is_some_and(|there| paths::same_path(&there, t))) {
-                self.set_footer(tr!("開始功能表裡已經有這個捷徑了", "Already in the Start menu", "スタートメニューに追加済みです").into());
-                return;
-            }
-            lnk.clear();
-        }
-        let result = if lnk.is_empty() {
-            Err(tr!("開始功能表裡同名的捷徑太多了。", "There are too many shortcuts with this name in the Start menu.", "スタートメニューに同じ名前のショートカットが多すぎます。").to_string())
-        } else if shortcut {
-            std::fs::copy(&source, &lnk).map(|_| ()).map_err(|e| trf!("無法加到開始功能表：{e}", "Couldn't add to the Start menu: {e}", "スタートメニューに追加できませんでした：{e}"))
+        if super::super::rescue::select_in_explorer(&e.full_path()) {
+            self.set_footer(tr!("已在檔案總管選取，按右鍵固定到開始", "Right-click it in File Explorer to pin", "エクスプローラーで右クリックしてピン留め").into());
         } else {
-            super::super::recent::create_shortcut(&lnk, &source).map_err(|hr| trf!("無法加到開始功能表（0x{:08X}）。", "Couldn't add to the Start menu (0x{:08X}).", "スタートメニューに追加できませんでした（0x{:08X}）。", hr))
-        };
-        match result {
-            Ok(()) => self.set_footer(tr!("已加到開始功能表，可在清單按右鍵固定", "Added to Start; right-click it there to pin", "スタートに追加しました（右クリックでピン留め）").into()),
-            Err(e) => self.show_error(&e),
+            self.show_error(tr!("無法開啟 Windows 檔案總管。", "Couldn't open File Explorer.", "エクスプローラーを開けませんでした。"));
         }
     }
 

@@ -252,7 +252,7 @@ pub mod id {
     /// 右鍵選單的「移到新資料夾…」
     pub const MOVE_TO_NEW_FOLDER: u16 = 209;
     pub const NAME_FROM_FILES: u16 = 218;
-    /// 右鍵「加到開始功能表」（程式、捷徑）
+    /// 右鍵「在檔案總管固定到開始」（程式、捷徑）
     pub const ADD_TO_START: u16 = 219;
     /// 「專案」頁上找不到的項目：清掉它的狀態
     pub const REMOVE_PROJECT: u16 = 279;
@@ -1559,7 +1559,7 @@ impl App {
             c if (id::STATUS_FIRST..=id::STATUS_CLEAR).contains(&c) => self.status_command(c),
             id::MOVE_TO_NEW_FOLDER => self.move_to_new_folder(),
             id::NAME_FROM_FILES => self.name_from_files(),
-            id::ADD_TO_START => self.add_to_start_menu(),
+            id::ADD_TO_START => self.pin_to_start_in_explorer(),
             id::CUT => self.clipboard_files(true),
             id::COPY => self.clipboard_files(false),
             id::PASTE => self.paste(),

@@ -6,7 +6,7 @@ use super::shellworker::Source;
 
 /// 選取項目的 Windows 右鍵選單中，Stillfeather 已經有同樣命令的項目（藏起來，避免重複）。
 /// 「固定到開始」那幾個（pintostartscreen 起）Windows 只讓檔案總管執行，別的程式呼叫會回 0x80070005：
-/// 藏起來，改給 Stillfeather 的「加到開始功能表」
+/// 藏起來，改給 Stillfeather 的「在檔案總管固定到開始」
 pub(super) const ITEM_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwindow", "opennewprocess", "opennewtab", "cut", "copy", "paste", "delete", "rename", "properties", "copyaspath", "powershell", "pintostartscreen", "unpinfromstartscreen", "startpin", "startunpin"];
 /// 「網路」上的電腦和裝置的 Windows 右鍵選單中不需要的項目：開啟由 Stillfeather 處理，檔案的動作用不上；
 /// 「內容」留 Windows 自己的。
@@ -2119,7 +2119,7 @@ impl App {
         }
         // 只選了一個程式或捷徑
         if !device && matches!(entries.as_slice(), [e] if !e.is_dir && matches!(paths::extension_lower(&e.name).as_str(), "exe" | "lnk")) {
-            organize.push(Cmd::new(id::ADD_TO_START, tr!("加到開始功能表", "Add to Start menu", "スタートメニューに追加"), glyph::ADD));
+            organize.push(Cmd::new(id::ADD_TO_START, tr!("在檔案總管固定到開始", "Pin to Start in File Explorer", "エクスプローラーでスタートにピン留め"), glyph::ADD));
         }
         // 「狀態 ▸」排在「整理」那一段最上面
         let status = self.status_menu(&entries);

@@ -96,38 +96,6 @@ pub fn shortcut_target(lnk: &str) -> Option<(String, bool)> {
     }
 }
 
-/// 建立指向 `target` 的捷徑，工作資料夾是它所在的資料夾；失敗時回傳 HRESULT。要在有初始化 COM 的執行緒上呼叫
-pub fn create_shortcut(lnk: &str, target: &str) -> Result<(), u32> {
-    unsafe {
-        let mut link: *mut c_void = std::ptr::null_mut();
-        let hr = CoCreateInstance(&CLSID_SHELL_LINK, std::ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ISHELL_LINK_W, &mut link);
-        if hr < 0 || link.is_null() {
-            return Err(hr as u32);
-        }
-        let v = vtbl::<ShellLinkVtbl>(link);
-        let dir = paths::parent(target).unwrap_or_default();
-        let mut hr = (v.set_path)(link, wide(target).as_ptr());
-        if hr >= 0 {
-            hr = (v.set_working_directory)(link, wide(&dir).as_ptr());
-        }
-        if hr >= 0 {
-            let mut file: *mut c_void = std::ptr::null_mut();
-            hr = (v.query_interface)(link, &IID_IPERSIST_FILE, &mut file);
-            if hr >= 0 && !file.is_null() {
-                let f = vtbl::<PersistFileVtbl>(file);
-                hr = (f.save)(file, wide(lnk).as_ptr(), 1);
-                (f.release)(file);
-            }
-        }
-        (v.release)(link);
-        if hr >= 0 {
-            Ok(())
-        } else {
-            Err(hr as u32)
-        }
-    }
-}
-
 /// 讀最近使用的檔案，由新到舊。要在有初始化 COM 的執行緒上呼叫（見 `show_recent`）。
 pub fn recent_files(cancel: &AtomicBool) -> Vec<Entry> {
     let Some(dir) = fs::known_folder(&FOLDERID_RECENT) else { return Vec::new() };

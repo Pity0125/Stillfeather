@@ -553,7 +553,7 @@ Batch rename shows every name before and after as you type, flags duplicates and
 - Windows' items and ones added by other programs (7-Zip, Git, Send to…) sit in the same menu by default, with no "Show more options"
 - **Want it shorter?** Settings › Right-click menu › "Use the compact right-click menu" shows only the items you check (common ones are pre-checked, and other programs' items can be checked too). "Show more options" at the bottom opens the full menu; Shift+right-click goes straight to it
 - **Open PowerShell window here** (PowerShell 7 if you have it)
-- Programs and shortcuts have **Add to Start menu**; once added, right-click it in the Start menu to pin it (only File Explorer is allowed to “Pin to Start” directly)
+- Programs and shortcuts have **Pin to Start in File Explorer**: it opens File Explorer with the item selected, so you can right-click it there and choose Pin to Start (only File Explorer is allowed to do that)
 - Alt+Enter opens Properties; Shift+F10 opens the menu from the keyboard
 
 ![The compact right-click menu with only common items; view, sort and group on empty space](docs/menu-en.gif)

@@ -216,12 +216,23 @@ fn open_with_explorer(folder: Option<&str>) -> bool {
     if rc > 32 {
         return true;
     }
-    let windows = std::env::var("SystemRoot").or_else(|_| std::env::var("windir")).unwrap_or_else(|_| r"C:\Windows".into());
-    let mut cmd = std::process::Command::new(paths::join(&windows, "explorer.exe"));
+    let mut cmd = std::process::Command::new(explorer_exe());
     if let Some(f) = folder {
         cmd.arg(f);
     }
     cmd.spawn().is_ok()
+}
+
+/// 開 Windows 檔案總管並選取 `path`。直接執行 explorer.exe：用殼層的 API 開資料夾時，Stillfeather 是預設檔案總管的話
+/// 會轉回 Stillfeather。路徑要自己加引號（`/select,` 不能包在引號裡，Windows 的路徑不會有引號）
+pub(super) fn select_in_explorer(path: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new(explorer_exe()).raw_arg(format!("/select,\"{path}\"")).spawn().is_ok()
+}
+
+fn explorer_exe() -> String {
+    let windows = std::env::var("SystemRoot").or_else(|_| std::env::var("windir")).unwrap_or_else(|_| r"C:\Windows".into());
+    paths::join(&windows, "explorer.exe")
 }
 
 /// 舊版的 %LOCALAPPDATA%\FeatherFiles → %LOCALAPPDATA%\Stillfeather：把設定類的檔案搬過去（新資料夾已經有的不蓋掉）。

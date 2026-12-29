@@ -19,7 +19,7 @@
 - 「狀態」「備註」「修改日期」欄的分隔線從右半邊拖曳沒有反應。
 - 從 WPS 表格「打開文件所在位置」跳出「無法存取指定的裝置、路徑或檔案」：裝到 Program Files 後應可正常開啟。
 - 詳細資料檢視：用滑鼠滾輪捲動後，游標下那一列不再只剩底色、看不到圖示和名稱。
-- 右鍵「固定到開始」會出現錯誤 0x80070005（Windows 只讓檔案總管做這個動作）：拿掉它，程式和捷徑改成「加到開始功能表」，加進應用程式清單後可以在那裡按右鍵固定。
+- 右鍵「固定到開始」會出現錯誤 0x80070005（Windows 只讓檔案總管做這個動作）：拿掉它，程式和捷徑改成「在檔案總管固定到開始」，開啟 Windows 檔案總管並選取該項目，在那裡按右鍵固定。
 
 ## 下載
 - StillfeatherSetup.exe：安裝程式（已安裝的 Stillfeather 會自動提醒更新）
@@ -47,7 +47,7 @@
 - Dragging the dividers of the Status, Notes and Date modified columns from their right half did nothing.
 - “Open file location” in WPS Spreadsheets showed “Windows cannot access the specified device, path, or file”: it should open normally once Stillfeather is installed in Program Files.
 - Details view: after scrolling with the mouse wheel, the row under the pointer no longer shows only its background without the icon and name.
-- Right-click › Pin to Start gave error 0x80070005 (Windows only lets File Explorer do this): it's gone, and programs and shortcuts get “Add to Start menu” instead, which adds them to the app list, where you can right-click to pin them.
+- Right-click › Pin to Start gave error 0x80070005 (Windows only lets File Explorer do this): it's gone, and programs and shortcuts get “Pin to Start in File Explorer” instead, which opens File Explorer with the item selected so you can pin it there.
 
 ## Downloads
 - StillfeatherSetup.exe: the installer (installed copies of Stillfeather offer the update automatically)
