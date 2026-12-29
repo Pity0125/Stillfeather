@@ -5,6 +5,9 @@
 </p>
 <p align="center">Windows 11 · GPL-3.0 · <a href="README.md">English</a> · <b>繁體中文</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
+> [!WARNING]
+> **有在用卡巴斯基（Kaspersky）的話，請不要安裝。** 卡巴斯基可能把安裝程式誤判成木馬，之後程式可能沒有回應、也關不掉。
+
 <p align="center">檔案總管做不到的那些小事，放進一個安靜、好看、又很輕的視窗。<br>裝好就接管 <b>Win＋E</b> 和雙擊資料夾；想換回來，取消一個勾選就好。</p>
 
 ![Stillfeather 主畫面，左半淺色、右半深色：左欄是品牌提案的文件，右欄是攝影資料夾的縮圖](docs/main-window.png)

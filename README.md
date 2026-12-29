@@ -5,6 +5,9 @@
 </p>
 <p align="center">Windows 11 · GPL-3.0 · <b>English</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
+> [!WARNING]
+> **If you use Kaspersky, do not install Stillfeather.** Kaspersky may wrongly flag the installer as a trojan, and the app can then stop responding and be impossible to close.
+
 <p align="center">The small things File Explorer can't do, in a quiet, good-looking and very light window.<br>It takes over <b>Win+E</b> and double-clicked folders as soon as it's installed. To go back, untick one box.</p>
 
 ![Stillfeather's main window, light on the left half and dark on the right: proposal documents in the left pane and photo thumbnails in the right pane](docs/main-window-en.png)

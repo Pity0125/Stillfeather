@@ -5,6 +5,9 @@
 </p>
 <p align="center">Windows 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b></p>
 
+> [!WARNING]
+> **カスペルスキー（Kaspersky）をお使いの方は、インストールしないでください。** インストーラーがトロイの木馬と誤検知され、アプリが応答しなくなって終了できなくなることがあります。
+
 <p align="center">エクスプローラーではできない小さなことを、静かで見た目がよく、とても軽いウィンドウで。<br>インストールするとすぐに <b>Win+E</b> とフォルダーのダブルクリックを引き継ぎます。戻すときはチェックを 1 つ外すだけです。</p>
 
 ![Stillfeather のメイン画面。左半分はライト、右半分はダーク。左ペインは提案資料、右ペインは写真のサムネイル](docs/main-window-ja.png)

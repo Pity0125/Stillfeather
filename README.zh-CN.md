@@ -5,6 +5,9 @@
 </p>
 <p align="center">Windows 11 · GPL-3.0 · <a href="README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>简体中文</b> · <a href="README.ja.md">日本語</a></p>
 
+> [!WARNING]
+> **正在用卡巴斯基（Kaspersky）的话，请不要安装。** 卡巴斯基可能把安装程序误判为木马，之后程序可能没有响应、也关不掉。
+
 <p align="center">文件资源管理器做不到的那些小事，放进一个安静、好看、又很轻的窗口。<br>装好就接管 <b>Win＋E</b> 和双击文件夹；想换回来，取消一个勾选就好。</p>
 
 ![Stillfeather 主界面，左半浅色、右半深色：左栏是品牌提案的文档，右栏是摄影文件夹的缩略图](docs/main-window-cn.png)
