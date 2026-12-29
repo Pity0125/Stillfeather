@@ -179,7 +179,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 2. 執行 `test.ps1`，再執行 `BuildSetup.cmd`（或 `.\build.ps1 -Setup`）：產生 `dist\StillfeatherSetup.exe`、`dist\update.json`（版本、下載網址、大小與 SHA-256）、`dist\update.json.sig`（私鑰在預設位置時）與 `dist\RestoreExplorer.cmd`。有程式碼簽章時，先簽好 exe 再產生 `update.json`（簽完安裝程式後要重新產生，否則 SHA-256 會不符），最後才簽 `update.json`。
 3. **掃毒**：把 `dist\StillfeatherSetup.exe`，以及裝好之後的 `Stillfeather.exe`、`StillfeatherPicker.dll`（在安裝資料夾）丟到 [VirusTotal](https://www.virustotal.com) 掃一次。有誤判就到 Microsoft 的 [WDSI 檔案提交](https://www.microsoft.com/wdsi/filesubmission) 以「軟體開發人員」身分回報（選 Incorrectly detected as malware），其他防毒廠商也大多有誤判回報頁。
 4. **手動測試**：在乾淨的 Windows（例如 Windows 沙箱或虛擬機器）安裝、更新、解除安裝各一次；有改到開啟檔案視窗元件時，照「其他程式的開啟檔案視窗」的測試清單走一遍。
-5. 在 GitHub 的 Releases 按「Draft a new release」，標籤填 `v0.2.0`（`v` 加上版本號碼），**發佈說明寫實際改了什麼**（可以直接貼 `CHANGELOG.md` 這一版的段落），上傳 `StillfeatherSetup.exe`、`update.json`、`update.json.sig` 與 `RestoreExplorer.cmd` 四個檔案，以**正式版**發佈（不要勾 pre-release，最新的正式版才會被讀到）。
+5. 在 GitHub 的 Releases 按「Draft a new release」，標籤填 `v0.2.0`（`v` 加上版本號碼），標題寫成 `v0.2.8 · Grouping, a Projects page and cloud sync status`（標籤、` · `、英文重點，重點用 `release-notes.en.txt` 的第一行、去掉冒號；標籤欄只填版本，不加後面的文字），**發佈說明寫實際改了什麼**（可以直接貼 `CHANGELOG.md` 這一版的段落），上傳 `StillfeatherSetup.exe`、`update.json`、`update.json.sig` 與 `RestoreExplorer.cmd` 四個檔案，以**正式版**發佈（不要勾 pre-release，最新的正式版才會被讀到）。
 6. 已安裝的 Stillfeather 會在下次開啟時（距離上次檢查超過 20 小時）提醒；在設定按「檢查更新」會立刻檢查。
 
 測試時可以用環境變數 `STILLFEATHER_UPDATE_URL` 指定其他 https 網址的 `update.json`（旁邊一樣要有用同一把私鑰簽的 `update.json.sig`）。
