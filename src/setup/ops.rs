@@ -735,7 +735,10 @@ pub fn delete_after_exit(files: &[String], dirs: &[String]) {
         let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..std::mem::zeroed() };
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         let app = w(&cmd);
-        if CreateProcessW(app.as_ptr(), cl.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, CREATE_NO_WINDOW, std::ptr::null(), std::ptr::null(), &si, &mut pi) != 0 {
+        // 工作資料夾要指定：不指定就跟著這個程式，而暫存的解除安裝程式就在要刪的資料夾裡執行，
+        // cmd 占用著它，rmdir 會失敗、留下空資料夾
+        let cwd = w(&system);
+        if CreateProcessW(app.as_ptr(), cl.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, CREATE_NO_WINDOW, std::ptr::null(), cwd.as_ptr(), &si, &mut pi) != 0 {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
@@ -913,5 +916,33 @@ pub fn silent_uninstall(a: &SetupArgs, dir: &str) -> i32 {
         0
     } else {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 暫存的解除安裝程式就是在自己的資料夾裡執行（見 relaunch_from_temp）：結束後整個資料夾要不見
+    #[test]
+    fn cleanup_removes_the_folder_it_was_started_in() {
+        let dir = std::env::temp_dir().join(format!("Stillfeather-test-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Uninstall.exe");
+        std::fs::write(&file, b"x").unwrap();
+        let before = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        delete_after_exit(&[file.to_string_lossy().into_owned()], &[dir.to_string_lossy().into_owned()]);
+        // 相當於解除安裝程式結束：不再占用這個資料夾
+        std::env::set_current_dir(before).unwrap();
+        for _ in 0..80 {
+            if !dir.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let file_left = file.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        panic!("資料夾還在（檔案還在：{file_left}）");
     }
 }
