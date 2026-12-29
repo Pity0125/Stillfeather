@@ -45,6 +45,27 @@ pub fn decodable(bytes: &[u8]) -> bool {
     core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default(), &mut [0; 64 * 64]).is_ok()
 }
 
+/// 設定視窗按「儲存」後，存著的圖片要怎麼處理
+pub enum Change {
+    Keep,
+    Remove,
+    New(Draft),
+}
+
+impl Change {
+    /// 寫入或刪除。要在設定確定存好之後才做：設定沒存成時，原本的圖片還在
+    pub fn apply(&self) -> Result<(), String> {
+        match self {
+            Change::Keep => {}
+            Change::Remove => {
+                let _ = std::fs::remove_file(path()?);
+            }
+            Change::New(d) => app::write_atomic_bytes(&path()?, &d.bytes().ok_or_else(unusable)?)?,
+        }
+        Ok(())
+    }
+}
+
 /// 設定視窗裡選好、還沒儲存的圖片：放在暫存資料夾，用完刪掉
 pub struct Draft {
     path: String,
@@ -294,20 +315,21 @@ unsafe extern "system" fn child_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
 
 /// `sizing`：正在改視窗大小。分層的子視窗變大時，多出來的地方在畫好之前是全黑的；這時把全黑當成透明，
 /// 露出後面的背景，拖邊框才不會閃黑塊
-unsafe fn set_layer(child: HWND, alpha: u8, sizing: bool) {
+/// 回傳有沒有成功：執行檔沒有資訊清單時，Windows 不讓子視窗半透明
+unsafe fn set_layer(child: HWND, alpha: u8, sizing: bool) -> bool {
     let ex = GetWindowLongPtrW(child, GWL_EXSTYLE) as u32;
     if alpha == 0 {
         if ex & WS_EX_LAYERED != 0 {
             SetWindowLongPtrW(child, GWL_EXSTYLE, (ex & !WS_EX_LAYERED) as isize);
         }
-        return;
+        return true;
     }
     if ex & WS_EX_LAYERED == 0 {
         // 重複登記同一個程序沒有作用，所以關掉再打開也只有一份；關著時它只是照樣往下傳
         (comctl().set_window_subclass)(child, child_proc, 0xB6, 0);
         SetWindowLongPtrW(child, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
     }
-    SetLayeredWindowAttributes(child, 0, alpha, if sizing { LWA_ALPHA | LWA_COLORKEY } else { LWA_ALPHA });
+    SetLayeredWindowAttributes(child, 0, alpha, if sizing { LWA_ALPHA | LWA_COLORKEY } else { LWA_ALPHA }) != 0
 }
 
 fn high_contrast() -> bool {
@@ -398,7 +420,7 @@ impl App {
         }
         self.backdrop_sizing(false);
         let r = client_rect(self.hwnd);
-        if self.backdrop.look.enabled && self.backdrop.picture.as_ref().is_none_or(|p| p.size != (r.width(), r.height())) {
+        if self.backdrop.look.enabled && (self.backdrop.again || self.backdrop.picture.as_ref().is_none_or(|p| p.size != (r.width(), r.height()))) {
             self.load_backdrop();
         }
     }
@@ -406,8 +428,9 @@ impl App {
     fn load_backdrop(&mut self) {
         let r = client_rect(self.hwnd);
         let size = (r.width(), r.height());
-        // 縮到最小時沒有大小：還原時會收到 WM_SIZE
+        // 縮到最小時沒有大小：還原時會收到 WM_SIZE，那時再讀（on_backdrop_timer）
         if size.0 <= 0 || size.1 <= 0 {
+            self.backdrop.again = true;
             return;
         }
         let b = &mut self.backdrop;
@@ -415,6 +438,7 @@ impl App {
             b.again = true;
             return;
         }
+        b.again = false;
         let Some(file) = b.draft.clone().or_else(|| path().ok()) else { return };
         let (look, source) = (b.look, b.source);
         b.loading = true;
@@ -437,7 +461,10 @@ impl App {
             // 讀不到或壞掉：用純色，不跳錯誤
             self.show_backdrop(loaded.result.ok());
         }
-        if self.backdrop.look.enabled && std::mem::take(&mut self.backdrop.again) {
+        // 讀的途中設定改了，或視窗大小又變了（最大化後馬上還原）：再讀一次
+        let r = client_rect(self.hwnd);
+        let other_size = self.backdrop.picture.as_ref().is_some_and(|p| p.size != (r.width(), r.height()));
+        if self.backdrop.look.enabled && (std::mem::take(&mut self.backdrop.again) || other_size) {
             self.load_backdrop();
         }
     }
@@ -465,13 +492,21 @@ impl App {
         let was = std::mem::replace(&mut self.backdrop.alpha, alpha);
         self.backdrop.sizing &= alpha != 0;
         unsafe {
+            let sizing = self.backdrop.sizing;
+            let done = children(self.hwnd).into_iter().fold(true, |done, child| set_layer(child, alpha, sizing) && done);
+            if !done && was == 0 {
+                // 做不到半透明：維持純色，不然圖片會蓋在清單和按鈕上面
+                for child in children(self.hwnd) {
+                    set_layer(child, 0, false);
+                }
+                self.backdrop.alpha = 0;
+                self.backdrop.picture = None;
+                return;
+            }
             if (was == 0) != (alpha == 0) {
                 let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE) as u32;
                 let style = if alpha == 0 { style | WS_CLIPCHILDREN } else { style & !WS_CLIPCHILDREN };
                 SetWindowLongPtrW(self.hwnd, GWL_STYLE, style as isize);
-            }
-            for child in children(self.hwnd) {
-                set_layer(child, alpha, self.backdrop.sizing);
             }
             if (was == 0) != (alpha == 0) {
                 RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -483,7 +518,8 @@ impl App {
 
     /// 開著背景圖時建立的子視窗
     pub(super) fn backdrop_child_created(&self, child: HWND) {
-        if self.backdrop.shown() {
+        // 子視窗裡面的子視窗（「本機」頁的卡片、重新命名的輸入框）也會通知到這裡，它們跟著上一層就好
+        if self.backdrop.shown() && unsafe { GetParent(child) } == self.hwnd {
             unsafe { set_layer(child, self.backdrop.alpha, self.backdrop.sizing) };
         }
     }

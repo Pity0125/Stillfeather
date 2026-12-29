@@ -17,7 +17,7 @@ use crate::settings::Settings;
 use crate::status::Statuses;
 
 /// 匯入的檔案最大多少（備註檔本身最多 32 MB）
-pub const MAX_FILE_BYTES: u64 = 48 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
 
 const KIND: &str = "Stillfeather-Settings";
 const VERSION: i64 = 1;

@@ -38,7 +38,7 @@ pub fn text(settings: &Settings, logo: Option<Vec<u8>>, background: Option<Vec<u
         }
         None => (FolderViews::default(), Notes::default(), Statuses::default()),
     };
-    let background = background.as_deref().filter(|b| settings.background.enabled && feather_core::background::jpeg_size(b).is_some());
+    let background = background.as_deref().filter(|b| feather_core::background::jpeg_size(b).is_some());
     transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), background, super::update::VERSION, &roots())
 }
 
@@ -120,10 +120,21 @@ impl App {
         if let Some(bytes) = &p.logo {
             app::write_atomic_bytes(&app::logo_path()?, bytes)?;
         }
+        let picture = super::background::path()?;
+        let old = std::fs::read(&picture).ok();
         if let Some(bytes) = &p.background {
-            app::write_atomic_bytes(&super::background::path()?, bytes)?;
+            app::write_atomic_bytes(&picture, bytes)?;
         }
-        app::write_settings(&new)?;
+        if let Err(e) = app::write_settings(&new) {
+            // 設定沒寫成：原本的背景圖放回去
+            if p.background.is_some() {
+                let _ = match &old {
+                    Some(bytes) => app::write_atomic_bytes(&picture, bytes),
+                    None => std::fs::remove_file(&picture).map_err(|e| e.to_string()),
+                };
+            }
+            return Err(e);
+        }
 
         let mut views = self.views.clone();
         views.apply_changes(&FolderViews::default(), &p.views);

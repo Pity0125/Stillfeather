@@ -8,7 +8,7 @@
 pub const FILE_NAME: &str = "background.jpg";
 /// 存下來的圖片最長邊
 pub const MAX_EDGE: u32 = 3840;
-/// 存下來的圖片檔最大多少：連同備註（最多 32 MB）一起匯出也不會超過匯出檔的上限（transfer::MAX_FILE_BYTES）
+/// 存下來的圖片檔最大多少：連同備註（最多 32 MB）、狀態（16 MB）、資料夾檢視（4 MB）一起匯出也不會超過匯出檔的上限（transfer::MAX_FILE_BYTES）
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 
 /// 不透明度（百分比）：介面蓋在圖片上的程度，越低圖片越明顯

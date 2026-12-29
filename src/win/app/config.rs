@@ -64,7 +64,7 @@ impl App {
         let result = settings_dialog::show(self.hwnd, &current, was);
         // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
         let original = self.settings_backup.take();
-        // 還沒存檔的背景圖不再用（按了「儲存」時已經寫好），下面套用設定時換上存著的那一張
+        // 還沒存檔的背景圖不再用，下面套用設定時換上存著的那一張
         self.draft_backdrop(None);
         if let Some(settings_dialog::Outcome::Import(package)) = result {
             // 先改回預覽前的樣子，再整個換成匯入的
@@ -76,7 +76,7 @@ impl App {
             } else {
                 self.import_settings(*package);
             }
-        } else if let Some(settings_dialog::Outcome::Saved(new, want)) = result {
+        } else if let Some(settings_dialog::Outcome::Saved(new, want, picture)) = result {
             let new = *new;
             let lang = new.language.resolve(system_ui_langid());
             if current != *original.as_ref().unwrap_or(&self.settings) {
@@ -88,6 +88,9 @@ impl App {
             }
             let saved = match write_settings(&new) {
                 Ok(()) => {
+                    if let Err(e) = picture.apply() {
+                        self.show_error(&trf!("無法儲存背景圖：{e}", "Couldn't save the background picture: {e}", "背景画像を保存できませんでした: {e}"));
+                    }
                     // 預覽時已經是這個樣子：照樣套用一次（側欄圖示的檔案剛寫好，要重讀）
                     self.apply_settings(new);
                     true

@@ -532,7 +532,7 @@ struct State {
     /// 開啟設定時有存著的背景圖
     backdrop_saved: bool,
     /// 這次要怎麼處理背景圖（按「儲存」才寫入）
-    backdrop_choice: BackdropChoice,
+    backdrop_choice: background::Change,
     /// 上次預覽時用的背景圖（見 [`State::backdrop_draft`]）
     previewed_draft: std::cell::RefCell<Option<String>>,
     /// 上次套用到主視窗預覽的設定（一樣就不再套用一次）
@@ -559,39 +559,32 @@ enum LogoChoice {
     New(Logo),
 }
 
-/// 背景圖這次要怎麼處理
-enum BackdropChoice {
-    /// 照舊
-    Keep,
-    /// 移除（儲存時刪掉存著的圖片）
-    Remove,
-    /// 換成這張（還在暫存檔，儲存時寫入）
-    New(background::Draft),
-}
-
 impl State {
     fn has_backdrop(&self) -> bool {
         match self.backdrop_choice {
-            BackdropChoice::Keep => self.backdrop_saved,
-            BackdropChoice::Remove => false,
-            BackdropChoice::New(_) => true,
+            background::Change::Keep => self.backdrop_saved,
+            background::Change::Remove => false,
+            background::Change::New(_) => true,
         }
     }
 
     /// 預覽時主視窗要讀的圖片；None 是存著的那一張
     fn backdrop_draft(&self) -> Option<String> {
         match &self.backdrop_choice {
-            BackdropChoice::New(d) => Some(d.path().to_string()),
+            background::Change::New(d) => Some(d.path().to_string()),
             _ => None,
         }
     }
 
     /// 匯出時帶走的背景圖
     fn backdrop_bytes(&self) -> Option<Vec<u8>> {
+        if !controls::is_checked(self.backdrop_on) {
+            return None;
+        }
         match &self.backdrop_choice {
-            BackdropChoice::Keep => background::saved(),
-            BackdropChoice::Remove => None,
-            BackdropChoice::New(d) => d.bytes(),
+            background::Change::Keep => background::saved(),
+            background::Change::Remove => None,
+            background::Change::New(d) => d.bytes(),
         }
     }
 
@@ -692,7 +685,9 @@ fn live_preview(dlg: HWND, st: &State) {
     // 只改了背景圖（拉桿一直動）：不必把整個主視窗重新套用一次
     let only_backdrop = {
         let last = st.previewed.borrow();
-        Settings { background: s.background, ..last.as_ref().unwrap_or(&st.base).clone() } == s
+        let last = last.as_ref().unwrap_or(&st.base);
+        // 背景圖真的改了才算：只換側欄圖示的圖片時，設定值可能完全一樣
+        (!same_draft || last.background != s.background) && Settings { background: s.background, ..last.clone() } == s
     };
     *st.previewed_draft.borrow_mut() = draft.clone();
     if only_backdrop {
@@ -736,22 +731,6 @@ fn save(hwnd: HWND, st: &mut State) -> bool {
             if let Err(e) = written {
                 show_page(hwnd, st, P_BRAND);
                 super::dialog::error(hwnd, tr!("無法儲存側欄圖示", "Couldn't save the sidebar logo", "サイドバーのロゴを保存できませんでした"), &e);
-                return false;
-            }
-            // 背景圖也一樣：換了就寫入，移除就刪掉
-            let written = match &st.backdrop_choice {
-                BackdropChoice::New(d) => background::path().and_then(|p| app::write_atomic_bytes(&p, &d.bytes().ok_or(background::unusable())?)),
-                BackdropChoice::Remove => {
-                    if let Ok(p) = background::path() {
-                        let _ = std::fs::remove_file(p);
-                    }
-                    Ok(())
-                }
-                BackdropChoice::Keep => Ok(()),
-            };
-            if let Err(e) = written {
-                show_page(hwnd, st, P_BACKGROUND);
-                super::dialog::error(hwnd, tr!("無法儲存背景圖", "Couldn't save the background picture", "背景画像を保存できませんでした"), &e);
                 return false;
             }
             st.result = Some(s);
@@ -1388,7 +1367,7 @@ fn pick_backdrop(dlg: HWND, st: &mut State) -> bool {
     };
     match draft {
         Ok(d) => {
-            st.backdrop_choice = BackdropChoice::New(d);
+            st.backdrop_choice = background::Change::New(d);
             backdrop_changed(st);
             true
         }
@@ -2070,8 +2049,8 @@ fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
 
 /// 設定視窗關掉後要做的事
 pub enum Outcome {
-    /// 按了「儲存」：新設定，以及和 Windows 整合的選項要不要開著
-    Saved(Box<Settings>, Integration),
+    /// 按了「儲存」：新設定、和 Windows 整合的選項要不要開著、背景圖要怎麼處理（設定存好之後才動圖檔）
+    Saved(Box<Settings>, Integration, background::Change),
     /// 在「匯入與匯出」確認要匯入
     Import(Box<Package>),
 }
@@ -2188,7 +2167,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         blur_text: 0,
         align: [0; 9],
         backdrop_saved: background::path().is_ok_and(|p| std::path::Path::new(&p).is_file()),
-        backdrop_choice: BackdropChoice::Keep,
+        backdrop_choice: background::Change::Keep,
         previewed_draft: std::cell::RefCell::new(None),
         previewed: std::cell::RefCell::new(None),
         backup_note: 0,
@@ -3078,7 +3057,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         if let Some(p) = st.imported {
             return Some(Outcome::Import(p));
         }
-        st.result.map(|r| Outcome::Saved(Box::new(r), st.integration))
+        let State { result, integration, backdrop_choice, .. } = *st;
+        result.map(|r| Outcome::Saved(Box::new(r), integration, backdrop_choice))
     }
 }
 
@@ -3232,7 +3212,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     pick_backdrop(hwnd, st);
                 }
                 BACKDROP_REMOVE => {
-                    st.backdrop_choice = BackdropChoice::Remove;
+                    st.backdrop_choice = background::Change::Remove;
                     controls::set_checked(st.backdrop_on, false);
                     backdrop_changed(st);
                 }
