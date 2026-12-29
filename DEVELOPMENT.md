@@ -198,7 +198,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 一隻扁平插畫風的貓頭鷹：淺咖啡色的身體、米白色的臉和肚子、深棕色的圓眼睛和小嘴，右下角是稍淺的翅膀，不加外框和陰影。造型照參考圖描成向量。`assets/FeatherFiles.ico` 內含 16～256 像素共 10 種尺寸，16～40 像素讓貓頭鷹佔滿一點、眼睛和嘴巴略放大，小尺寸才看得清楚；`assets/FeatherFiles-1024.png` 是大圖，`assets/FeatherFiles.svg` 是向量原稿。
 
-- 建置時由 `build.rs` 把圖示與版本資訊（檔案描述、版本、著作權；工作管理員與檔案內容會顯示「Stillfeather」）嵌入 exe，檔案總管、捷徑與釘選到工作列都會顯示。安裝程式另外嵌入應用程式資訊清單（一般權限、Windows 10／11、每個螢幕各自的 DPI）。不需要資源編譯器：`.res` 檔由 `src/winres.rs` 直接產生。
+- 建置時由 `build.rs` 把圖示與版本資訊（檔案描述、版本、著作權；工作管理員與檔案內容會顯示「Stillfeather」）嵌入 exe，檔案總管、捷徑與釘選到工作列都會顯示。主程式的資訊清單（`src/app.manifest`）只宣告支援 Windows 10／11：沒有宣告時，子視窗的半透明（`WS_EX_LAYERED`）沒有作用也不報錯；DPI 與 Common Controls v6 仍在執行時設定。安裝程式另有自己的資訊清單（一般權限、Windows 10／11、每個螢幕各自的 DPI）。不需要資源編譯器：`.res` 檔由 `src/winres.rs` 直接產生。
 - MSVC 工具鏈直接連結；GNU 工具鏈需要 `windres`，找不到時只有 exe 檔案本身沒有圖示。
 - 視窗標題列、工作列與 Alt+Tab 的圖示由程式執行時載入，所以不論哪種工具鏈都有。
 - 嵌入圖示若導致連結失敗，`build.ps1` 會自動略過圖示重新建置。
@@ -902,7 +902,7 @@ Stillfeather 會把啟動時間、每次資料夾讀取與搜尋的耗時寫進 
 
 ```text
 Cargo.toml          無任何依賴
-build.rs            把圖示與版本資訊嵌入 exe；安裝程式另外嵌入資訊清單
+build.rs            把圖示、版本資訊與資訊清單嵌入 exe
 assets/             程式圖示（.ico、1024 像素原圖與 SVG 原稿）；update-signing-key.txt 是更新簽章的公鑰
 src/
   lib.rs            平台無關核心（任何平台都可執行 cargo test --lib）

@@ -1,5 +1,5 @@
 //! 建置腳本：把圖示（assets/FeatherFiles.ico）與版本資訊嵌入 exe，讓檔案總管、捷徑、工作列與工作管理員
-//! 都顯示 Stillfeather 的圖示和名稱。安裝程式（StillfeatherSetup，`--features setup`）另外嵌入應用程式資訊清單
+//! 都顯示 Stillfeather 的圖示和名稱，並附上應用程式資訊清單（src/app.manifest）。安裝程式（StillfeatherSetup，`--features setup`）另外嵌入應用程式資訊清單
 //! （以一般權限執行、支援 Windows 10／11、每個螢幕各自的 DPI、Common Controls v6）。
 //!
 //! 不需要資源編譯器：直接產生 .res 檔（見 src/winres.rs）。
@@ -22,6 +22,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/FeatherFiles.ico");
     println!("cargo:rerun-if-changed=src/winres.rs");
     println!("cargo:rerun-if-changed=src/setup/setup.manifest");
+    println!("cargo:rerun-if-changed=src/app.manifest");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=FEATHER_NO_ICON_RES");
     println!("cargo:rerun-if-env-changed=STILLFEATHER_PAYLOAD");
@@ -56,7 +57,7 @@ fn main() {
     let version = winres::parse_version(&env::var("CARGO_PKG_VERSION").unwrap_or_default());
     let copyright = "© 2026 Stillfeather";
 
-    // 應用程式：圖示＋版本資訊
+    // 應用程式：圖示＋版本資訊＋資訊清單
     let mut app = winres::empty_res();
     if let Some(ico) = &ico {
         if winres::add_icon(&mut app, ico).is_none() {
@@ -75,6 +76,9 @@ fn main() {
             internal_name: "Stillfeather",
         },
     );
+    // 只宣告支援 Windows 10／11：沒有宣告時，子視窗的半透明（自訂背景圖）完全沒有作用。DPI 與 Common Controls v6
+    // 照舊在執行時設定（見 win::entry），不寫在這裡
+    winres::add_manifest(&mut app, include_str!("src/app.manifest"));
     if let Some(arg) = link_res(&out, "feather_icon", &app) {
         println!("cargo:rustc-link-arg-bin=FeatherFiles={arg}");
     }
