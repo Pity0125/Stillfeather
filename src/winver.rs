@@ -24,6 +24,22 @@ pub fn has_dark_mode_api(build: u32) -> bool {
     build >= DARK_MODE_ATTR_19
 }
 
+/// uxtheme 序數 #135 從 1903 起是 SetPreferredAppMode(模式)；1809 同一個序數是 AllowDarkModeForApp(BOOL)
+const APP_MODE_IS_ENUM: u32 = 18362;
+
+/// 傳給 uxtheme #135 的值，None 是不能呼叫（1809 以前）。
+/// 1903 以後：2 = ForceDark，3 = ForceLight。1809：1 = 允許深色（實際深淺跟著 Windows 的設定）、0 = 不允許；
+/// 在那裡傳 3 會被當成「允許」，淺色主題反而可能跳出深色選單。
+pub fn app_mode_value(build: u32, dark: bool) -> Option<i32> {
+    if build >= APP_MODE_IS_ENUM {
+        Some(if dark { 2 } else { 3 })
+    } else if has_dark_mode_api(build) {
+        Some(dark as i32)
+    } else {
+        None
+    }
+}
+
 /// Windows 10 改了深淺色後，標題列要等視窗重新啟用（或改變大小）才重畫：需要自己觸發重畫
 pub fn caption_needs_nudge(build: u32) -> bool {
     build < WINDOWS_11
@@ -32,6 +48,19 @@ pub fn caption_needs_nudge(build: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_mode_value_by_build() {
+        assert_eq!(app_mode_value(17134, false), None); // 1803
+        for build in [17763, 18361] {
+            assert_eq!(app_mode_value(build, true), Some(1)); // 1809：BOOL
+            assert_eq!(app_mode_value(build, false), Some(0));
+        }
+        for build in [18362, 19045, 22000, 26200] {
+            assert_eq!(app_mode_value(build, true), Some(2));
+            assert_eq!(app_mode_value(build, false), Some(3));
+        }
+    }
 
     #[test]
     fn dark_title_bar_attribute_by_build() {

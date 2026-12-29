@@ -569,13 +569,11 @@ pub fn apply_header_theme(hwnd: HWND, dark: bool) {
     }
 }
 
-/// 右鍵選單等系統元件的深淺色（2 = ForceDark，3 = ForceLight）。
+/// 右鍵選單等系統元件的深淺色（各版 Windows 要傳的值不同，見 winver::app_mode_value）。
 pub fn apply_app_mode(dark: bool) {
-    if !feather_core::winver::has_dark_mode_api(windows_build()) {
-        return;
-    }
+    let Some(mode) = feather_core::winver::app_mode_value(windows_build(), dark) else { return };
     unsafe {
-        set_preferred_app_mode(if dark { 2 } else { 3 });
+        set_preferred_app_mode(mode);
     }
 }
 

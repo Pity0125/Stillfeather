@@ -2067,7 +2067,8 @@ pub unsafe fn load_comctl() -> Result<(), String> {
 
 // ---------------------------------------------------------------- 未公開的深色模式輔助（uxtheme 序數）
 
-/// uxtheme #135 SetPreferredAppMode(int)：讓右鍵選單等系統元件跟隨深色。找不到時略過。
+/// uxtheme #135 SetPreferredAppMode(int)（1809 是 AllowDarkModeForApp(BOOL)，值由 winver::app_mode_value 決定）：
+/// 讓右鍵選單等系統元件跟隨深色。找不到時略過。
 pub unsafe fn set_preferred_app_mode(mode: i32) {
     let name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
     let module = LoadLibraryW(name.as_ptr());

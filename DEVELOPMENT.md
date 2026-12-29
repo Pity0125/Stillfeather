@@ -1096,7 +1096,7 @@ Launch.cmd          以此資料夾為起始位置啟動
 ## 技術備註
 
 - **Common Controls v6**：沒有資源編譯器可嵌入 manifest，因此在執行期以 activation context 啟用 v6。manifest 檔寫在 `%LOCALAPPDATA%\Stillfeather\Stillfeather.comctl6.manifest`；失敗時退回 shell32 內建的 manifest。comctl32 的函式也在啟用之後才以 `GetProcAddress` 載入，確保拿到的是 v6。
-- **深色模式**：使用 Windows 10 1809 起的 uxtheme 未公開序數（#133、#135、#136）；更舊的版本不呼叫（`winver::has_dark_mode_api`），找不到時自動略過，不影響其他功能。
+- **深色模式**：使用 Windows 10 1809 起的 uxtheme 未公開序數（#133、#135、#136）；更舊的版本不呼叫（`winver::has_dark_mode_api`）。#135 在 1809 是 `AllowDarkModeForApp(BOOL)`，1903 起才是 `SetPreferredAppMode(int)`，要傳的值不同（`winver::app_mode_value`）；找不到時自動略過，不影響其他功能。
 - **Windows 10**：和 Windows 11 是同一個執行檔、同一個安裝程式，差異在執行時判斷。匯入的系統函式最高要求 1703（`SetProcessDpiAwarenessContext`），深色模式要 1809 以後。沒有 Segoe Fluent Icons 時用 Segoe MDL2 Assets（`theme::glyph` 的字形兩套都有），DWM 不接受圓角外框時浮動選單自己畫細框。
 - **C 執行庫**：`build.ps1` 以 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS` 讓 MSVC 建置把 vcruntime 併進執行檔（UCRT 仍用系統的 `ucrtbase.dll`），使用者不必另外安裝 Visual C++ 可轉散發套件。直接執行 `cargo build`（或另外設了 `RUSTFLAGS`）不會套用。
 - **深色標題列**（`theme::apply_title_bar`）：`DWMWA_USE_IMMERSIVE_DARK_MODE` 的編號依組建不同（`RtlGetVersion`，`feather_core::winver`）：18985 以後是 20，Windows 10 1809～1909（17763～18984）是 19，更舊的沒有。已經顯示的視窗換深淺色時以 `SWP_FRAMECHANGED` 要求重畫框線；Windows 10 的標題列還要等啟用狀態改變才換色，所以再送一次相反、再送回原本的 `WM_NCACTIVATE`。開著的對話方塊（例如跟著 Windows 換深淺色時開著的設定）一起換（`theme::restyle_thread_captions`）。Windows 10 不支援自訂標題列底色（`DWMWA_CAPTION_COLOR` 是 Windows 11 才有），標題列只會是系統的深色或淺色，和視窗內容的顏色不完全一樣。
