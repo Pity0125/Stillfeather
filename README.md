@@ -582,6 +582,8 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 
 Put a photo or wallpaper behind the main window and the open/save windows (Settings › Personalization › Background). It's off until you turn it on.
 
+![Settings › Personalization › Background: picking a picture, lowering the opacity so more of it shows through, and saving](docs/background-en.gif)
+
 - **Opacity** sets how much of the picture shows through; **Blur** calms a busy picture so file names stay readable. The main window shows changes as you drag
 - The picture always fills the window; a nine-way grid chooses which part to keep when some is cut off
 - One picture for both light and dark. A resized copy is stored, so moving the original is fine
