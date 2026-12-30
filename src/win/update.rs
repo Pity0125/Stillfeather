@@ -1,7 +1,7 @@
 //! 更新提醒：在背景檢查 GitHub 上的最新版，提醒使用者並在同意後下載、核對、啟動新的安裝程式。
 //! 版本比較、update.json 的格式與檢查都在 `feather_core::update`（有單元測試）。
 //!
-//! - 開啟後約 10 秒自動檢查一次（最多每 20 小時一次），設定裡的「不要啟用更新提醒」會關掉自動檢查；
+//! - 開啟後約 10 秒自動檢查一次（最多每 20 小時一次），設定裡的「啟動時提醒更新」取消勾選會關掉自動檢查；
 //!   設定的「檢查更新」不受影響，也不管之前略過的版本。
 //! - 提醒用 Stillfeather 自己的對話方塊：「更新」「略過這個版本」「稍後」。Stillfeather 不在前景、
 //!   或有其他對話方塊開著時先等，回到可以操作時才跳出來。
@@ -422,7 +422,7 @@ impl App {
         let installed = installed_dir().is_some();
         let mut foot = if installed { tr!("更新時會先關閉 Stillfeather，安裝完成後自動重新開啟。", "Stillfeather closes while it updates and reopens when the installation is done.", "Stillfeatherは更新中に終了し、インストールが完了すると再び開きます。").to_string() } else { tr!("會開啟新版的安裝程式。", "The installer for the new version will open.", "新しいバージョンのインストーラーが開きます。").to_string() };
         if !manual {
-            foot.push_str(tr!("不想收到提醒，可以在設定開啟「不要啟用更新提醒」。", "To stop these reminders, turn on “No update reminders” in Settings.", "この通知を止めるには、設定で「更新の通知を表示しない」をオンにしてください。"));
+            foot.push_str(tr!("不想收到提醒，可以在設定取消勾選「啟動時提醒更新」。", "To stop these reminders, turn off “Remind me about updates” in Settings.", "この通知を止めるには、設定で「更新について通知する」をオフにしてください。"));
         }
         let mut spec = dialog::Spec::new(Icon::Info, tr!("Stillfeather 有新版本", "A new version of Stillfeather is available", "Stillfeatherの新しいバージョンが利用可能です"))
             .rows(vec![(tr!("目前版本", "Current version", "現在のバージョン").into(), VERSION.into()), (tr!("新版本", "New version", "新しいバージョン").into(), m.version.clone()), (tr!("下載大小", "Download size", "ダウンロードサイズ").into(), format_size(Some(m.size)))])

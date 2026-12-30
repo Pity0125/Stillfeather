@@ -388,7 +388,7 @@ pub struct Settings {
     pub personalize_collapsed: bool,
     /// 清單的檢視模式（Rust 版專用）
     pub view_mode: ViewMode,
-    /// 有新版本時提醒（Rust 版專用）；設定裡的「不要啟用更新提醒」就是把它關掉
+    /// 有新版本時提醒（Rust 版專用）；設定裡的「啟動時提醒更新」
     pub update_reminders: bool,
     /// 也收 Beta 版（四段的版本號）的更新；沒開就只收大版本
     pub update_beta: bool,
