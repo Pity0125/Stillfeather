@@ -4,6 +4,7 @@ pub mod access;
 pub mod anim;
 pub mod app;
 pub mod background;
+pub mod customicons;
 pub mod backup;
 pub mod batchrename;
 pub mod caption;

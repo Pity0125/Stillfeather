@@ -17,6 +17,7 @@ pub mod archiveicon;
 pub mod category;
 pub mod colorpick;
 pub mod crashguard;
+pub mod customicons;
 pub mod dropext;
 pub mod droplink;
 pub mod drivepage;

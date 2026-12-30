@@ -430,6 +430,8 @@ pub struct Settings {
     /// 側欄、分頁與「本機」頁的位置圖示改用 Windows 的圖示（Rust 版專用；關著是 Stillfeather 自己畫的簡約圖示）。
     /// 只是外觀：看不懂就用預設值
     pub windows_icons: bool,
+    /// 位置圖示換成自己的圖片（沒換的照 `windows_icons`，見 [`crate::customicons`]）
+    pub custom_icons: bool,
     /// 狀態列右邊的檢視按鈕，由左到右（Rust 版專用；最多 [`STATUS_VIEWS_MAX`] 個，空的就不放）
     pub status_views: Vec<ViewMode>,
     /// 相片資料夾（圖片與影片佔一半以上）沒記住檢視時用大圖示顯示縮圖，和檔案總管相同（Rust 版專用）。
@@ -532,6 +534,7 @@ impl Default for Settings {
             compact_hide: Vec::new(),
             rail_icon_size: 100,
             windows_icons: false,
+            custom_icons: false,
             status_views: STATUS_VIEWS_DEFAULT.to_vec(),
             media_folder_icons: true,
             show_folder_sizes: false,
@@ -1009,6 +1012,7 @@ impl Settings {
             }
         }
         s.windows_icons = matches!(root.get("WindowsIcons"), Some(Value::Bool(true)));
+        s.custom_icons = matches!(root.get("CustomIcons"), Some(Value::Bool(true)));
         if let Some(n) = int("SidebarIconSize") {
             s.rail_icon_size = n.clamp(RAIL_SIZE_MIN as i64, RAIL_SIZE_MAX as i64) as u32;
         }
@@ -1057,7 +1061,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},{}\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"CustomIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},{}\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -1094,6 +1098,7 @@ impl Settings {
             self.preview_downloaded,
             self.rail_icon_size,
             self.windows_icons,
+            self.custom_icons,
             views,
             self.media_folder_icons,
             self.show_folder_sizes,
@@ -1279,6 +1284,7 @@ mod tests {
             compact_hide: vec!["copy".into()],
             rail_icon_size: 150,
             windows_icons: true,
+            custom_icons: true,
             status_views: vec![ViewMode::Medium, ViewMode::Tiles],
             media_folder_icons: false,
             show_folder_sizes: true,
@@ -1492,6 +1498,7 @@ mod tests {
         assert!(!s.show_folder_sizes && !Settings::default().show_folder_sizes);
         // 舊的設定檔沒有 WindowsIcons：用自己畫的簡約圖示
         assert!(!s.windows_icons && !Settings::default().windows_icons);
+        assert!(!s.custom_icons && !Settings::default().custom_icons);
         assert_eq!(s.language, Language::System);
         // 舊的設定檔沒有 FoldersOnTop：和檔案總管相同（遞減時資料夾在後面）
         assert!(!s.folders_on_top);

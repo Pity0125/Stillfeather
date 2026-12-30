@@ -3,6 +3,8 @@
 
 use super::app::{self, App};
 use super::fs;
+use super::customicons;
+use feather_core::customicons::Pictures;
 use feather_core::folderviews::FolderViews;
 use feather_core::notes::Notes;
 use feather_core::settings::Settings;
@@ -29,8 +31,8 @@ pub fn roots() -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// 匯出檔的文字：`settings`、側欄圖片與背景圖由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視、備註與狀態用目前的
-pub fn text(settings: &Settings, logo: Option<Vec<u8>>, background: Option<Vec<u8>>) -> Result<String, String> {
+/// 匯出檔的文字：`settings`、側欄圖片、背景圖與位置圖示由呼叫的人給（設定視窗裡看到的樣子），資料夾檢視、備註與狀態用目前的
+pub fn text(settings: &Settings, logo: Option<Vec<u8>>, background: Option<Vec<u8>>, icons: &Pictures) -> Result<String, String> {
     let (views, notes, statuses) = match app::app_opt() {
         Some(a) => {
             a.notes_reload();
@@ -39,7 +41,7 @@ pub fn text(settings: &Settings, logo: Option<Vec<u8>>, background: Option<Vec<u
         None => (FolderViews::default(), Notes::default(), Statuses::default()),
     };
     let background = background.as_deref().filter(|b| feather_core::background::jpeg_size(b).is_some());
-    transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), background, super::update::VERSION, &roots())
+    transfer::export(settings, &views, &notes, &statuses, logo.as_deref().filter(|_| settings.custom_logo), background, icons, super::update::VERSION, &roots())
 }
 
 /// 讀一個匯出檔（整份看得懂才回傳）
@@ -80,6 +82,10 @@ pub fn summary(p: &Package) -> String {
     if p.background.is_some() {
         lines.push(tr!("・背景圖", "• Background picture", "• 背景画像").to_string());
     }
+    let icons = p.icons.len();
+    if icons > 0 {
+        lines.push(trf!("・{icons} 個自訂圖示", "• {icons} custom icons", "• カスタムアイコン {icons} 個"));
+    }
     lines.join("\n")
 }
 
@@ -110,7 +116,9 @@ impl App {
         let dir = feather_core::paths::parent(&app::settings_path()?).ok_or(tr!("設定檔位置無效。", "Invalid settings file location.", "設定ファイルの場所が無効です。"))?;
         let current = self.settings.clone();
         let logo = app::logo_path().ok().and_then(|path| std::fs::read(path).ok());
-        app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo, super::background::saved())?)?;
+        // 位置圖示關著也備份：匯入的內容有圖示時，現在這一套會被換掉
+        let old_icons = customicons::pictures(&customicons::Changes::new());
+        app::write_atomic(&feather_core::paths::join(&dir, BEFORE_IMPORT), &text(&current, logo, super::background::saved(), &old_icons)?)?;
 
         // 這台電腦自己的狀態留著
         let mut new = p.settings;
@@ -125,7 +133,12 @@ impl App {
         if let Some(bytes) = &p.background {
             app::write_atomic_bytes(&picture, bytes)?;
         }
-        if let Err(e) = app::write_settings(&new) {
+        let icons = if p.icons.is_empty() { Ok(()) } else { customicons::replace_all(&p.icons) };
+        if let Err(e) = icons.and_then(|_| app::write_settings(&new)) {
+            // 位置圖示也放回去
+            if !p.icons.is_empty() {
+                let _ = customicons::replace_all(&old_icons);
+            }
             // 設定沒寫成：原本的背景圖放回去
             if p.background.is_some() {
                 let _ = match &old {

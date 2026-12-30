@@ -1,6 +1,6 @@
 //! 設定的匯出與匯入（換電腦用，見設定視窗的「匯入與匯出」）。
 //!
-//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、狀態、自訂的側欄圖片與背景圖。
+//! 一個 JSON 檔：設定、每個資料夾的檢視、備註、狀態、自訂的側欄圖片、背景圖與位置圖示。
 //!
 //! - 桌面、文件、下載等資料夾和使用者資料夾底下的路徑寫成代號（`%DESKTOP%\…`、`%USERPROFILE%\…`），
 //!   匯入時換成那台電腦的位置：換了帳號名稱、桌面改由 OneDrive 保管都對得上
@@ -9,6 +9,7 @@
 use crate::background;
 use crate::base64;
 use crate::brand::Logo;
+use crate::customicons::{self, Pictures};
 use crate::folderviews::FolderViews;
 use crate::json::{self, Value};
 use crate::notes::Notes;
@@ -48,6 +49,8 @@ pub struct Package {
     pub logo: Option<Vec<u8>>,
     /// 背景圖（JPEG）：這裡只看檔頭，能不能解碼由 win/backup.rs 檢查
     pub background: Option<Vec<u8>>,
+    /// 自訂的位置圖示（舊版匯出的檔案沒有這一段：是空的）
+    pub icons: Pictures,
 }
 
 /// 路徑開頭是某個 `roots` 的資料夾時換成它的代號。好幾個都符合時取最深的那一個
@@ -109,7 +112,7 @@ fn parsed(text: &str, change: &dyn Fn(&str) -> Option<String>) -> Result<Value, 
 
 /// 匯出檔的文字。`roots`：（代號, 這台電腦上的資料夾）
 #[allow(clippy::too_many_arguments)]
-pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses: &Statuses, logo: Option<&[u8]>, background: Option<&[u8]>, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
+pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses: &Statuses, logo: Option<&[u8]>, background: Option<&[u8]>, icons: &Pictures, app_version: &str, roots: &[(&str, String)]) -> Result<String, String> {
     let portable = |v: &str| to_portable(v, roots);
     let mut main = parsed(&settings.to_json(), &portable)?;
     if let Value::Obj(items) = &mut main {
@@ -122,8 +125,9 @@ pub fn export(settings: &Settings, views: &FolderViews, notes: &Notes, statuses:
     let logo = logo.map_or("null".to_string(), |b| json::quote(&base64::encode(b)));
     // 沒有背景圖時不寫這一段，檔案和以前一樣
     let background = background.map_or(String::new(), |b| format!(",\n\"Background\": {}", json::quote(&base64::encode(b))));
+    let icons = if icons.is_empty() { String::new() } else { format!(",\n\"Icons\": {}", customicons::to_json(icons)) };
     Ok(format!(
-        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Statuses\": {},\n\"Logo\": {logo}{background}\n}}\n",
+        "{{\n\"Kind\": {},\n\"Version\": {VERSION},\n\"App\": {},\n\"Settings\": {},\n\"FolderViews\": {},\n\"Notes\": {},\n\"Statuses\": {},\n\"Logo\": {logo}{background}{icons}\n}}\n",
         json::quote(KIND),
         json::quote(app_version),
         json::write(&main),
@@ -169,10 +173,12 @@ pub fn import(text: &str, roots: &[(&str, String)]) -> Result<Package, String> {
         Some(Value::Str(s)) => base64::decode(s).filter(|b| background::jpeg_size(b).is_some()),
         _ => None,
     };
+    let icons = customicons::from_json(root.get("Icons"));
     settings.custom_logo &= logo.is_some();
+    settings.custom_icons &= !icons.is_empty();
     settings.background.enabled &= picture.is_some();
     settings.validate()?;
-    Ok(Package { settings, views, notes, statuses, logo, background: picture })
+    Ok(Package { settings, views, notes, statuses, logo, background: picture, icons })
 }
 
 #[cfg(test)]
@@ -206,7 +212,7 @@ mod tests {
         let waiting = Mark::new(State::Waiting, Ymd::new(2027, 1, 5));
         statuses.set(r"C:\Users\amy\code\a.txt", Some(waiting));
         statuses.set_file(r"C:\Users\amy\code\a.txt", Some(FileKey { volume: 1, id: 2 }));
-        let text = export(&s, &FolderViews::default(), &notes, &statuses, None, None, "0.2.5", &old).unwrap();
+        let text = export(&s, &FolderViews::default(), &notes, &statuses, None, None, &Pictures::new(), "0.2.5", &old).unwrap();
         assert!(!text.to_lowercase().contains(r"c:\\users\\amy\\"), "{text}");
         assert!(text.contains(r"%DESKTOP%\\專案"), "{text}");
         let got = import(&text, &new).unwrap();
@@ -246,7 +252,7 @@ mod tests {
         s.recent_searches.push(crate::recent::RecentSearch { text: "私人的搜尋".into(), global: true, recursive: true, category: crate::category::Category::All, date: None, size: None });
         s.add_group("照片", None).unwrap();
         let logo = Logo::from_decoded(2, 2, vec![0xFF00_00FF; 4]).unwrap().encode();
-        let text = export(&s, &FolderViews::default(), &Notes::default(), &Statuses::default(), Some(&logo), None, "0.2.5", &roots).unwrap();
+        let text = export(&s, &FolderViews::default(), &Notes::default(), &Statuses::default(), Some(&logo), None, &Pictures::new(), "0.2.5", &roots).unwrap();
         let got = import(&text, &roots).unwrap();
         assert_eq!(got.logo.as_deref(), Some(logo.as_slice()));
         assert!(got.settings.custom_logo);
@@ -273,7 +279,7 @@ mod tests {
         let look = background::Look { enabled: true, opacity: 75, blur: 20, align: background::Align { x: 0, y: 2 }, title_bar: false, title_blur: Some(40) };
         let s = Settings { background: look, ..Settings::default() };
         let picture = background::tests::jpeg_header(1920, 1080);
-        let write = |s: &Settings, picture: Option<&[u8]>| export(s, &FolderViews::default(), &Notes::default(), &Statuses::default(), None, picture, "0.2.9", &roots).unwrap();
+        let write = |s: &Settings, picture: Option<&[u8]>| export(s, &FolderViews::default(), &Notes::default(), &Statuses::default(), None, picture, &Pictures::new(), "0.2.9", &roots).unwrap();
         let got = import(&write(&s, Some(&picture)), &roots).unwrap();
         assert_eq!((got.settings.background, got.background), (look, Some(picture)));
         // 圖片壞掉：略過並關掉，其他值留著
@@ -293,5 +299,20 @@ mod tests {
         assert!(got.logo.is_none() && !got.settings.custom_logo);
         // 沒有「Statuses」的舊匯出檔照樣讀得進來
         assert!(got.statuses.is_empty());
+    }
+
+    #[test]
+    fn custom_icons_come_along() {
+        let on = Settings { custom_icons: true, ..Settings::default() };
+        let export = |icons: &Pictures| export(&on, &FolderViews::default(), &Notes::default(), &Statuses::default(), None, None, icons, "0.3.0", &[]).unwrap();
+        let icons: Pictures = [("desktop", Logo { width: 1, height: 1, pixels: vec![0xFF12_3456] }.encode())].into();
+        let got = import(&export(&icons), &[]).unwrap();
+        assert!(got.settings.custom_icons);
+        assert_eq!(got.icons, icons);
+        // 沒有圖（或舊版的檔案）：不寫這一段，匯入後是關的
+        let text = export(&Pictures::new());
+        assert!(!text.contains("\"Icons\""));
+        let got = import(&text, &[]).unwrap();
+        assert!(got.icons.is_empty() && !got.settings.custom_icons);
     }
 }
