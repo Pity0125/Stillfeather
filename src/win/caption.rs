@@ -5,7 +5,8 @@
 //! （layout.rs 的 relayout），所以換來換去時下面的內容不會動。拖曳、連點放大、貼齊靠
 //! `WM_NCHITTEST` 回傳對應的位置，由 Windows 處理；放大鈕回傳 `HTMAXBUTTON`，Windows 11 才會出現貼齊版面選單。
 
-use super::app::App;
+use super::app::{id, App};
+use super::settings_dialog;
 use super::sys::*;
 use super::theme;
 use super::util::*;
@@ -248,8 +249,17 @@ impl App {
             EnableMenuItem(menu, item as u32, MF_BYCOMMAND | if on { 0 } else { MF_GRAYED });
         }
         SetMenuDefaultItem(menu, SC_CLOSE as u32, 0);
+        // 這份選單是 Windows 的，用完要拿掉加上去的項目
+        let page = settings_dialog::P_BACKGROUND;
+        let link = id::SETTINGS_PAGE as usize + page;
+        let text = wide(settings_dialog::link_text(page));
+        let added = !self.picker_mode() && AppendMenuW(menu, MF_SEPARATOR, link + 1, std::ptr::null()) != 0 && AppendMenuW(menu, MF_STRING, link, text.as_ptr()) != 0;
         let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, std::ptr::null());
-        if command != 0 {
+        DeleteMenu(menu, link as u32, MF_BYCOMMAND);
+        DeleteMenu(menu, link as u32 + 1, MF_BYCOMMAND);
+        if added && command as usize == link {
+            PostMessageW(hwnd, WM_COMMAND, link, 0);
+        } else if command != 0 {
             PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
         }
     }

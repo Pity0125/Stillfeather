@@ -320,7 +320,7 @@ impl App {
                     self.set_view_mode(mode);
                 }
             }
-            Cmd::Settings => self.open_settings(),
+            Cmd::Settings => self.open_settings(settings_dialog::FIRST_PAGE),
             Cmd::EditPath => self.begin_address_edit(),
             Cmd::Search => self.open_search(),
             Cmd::Refresh => {

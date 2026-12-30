@@ -20,6 +20,7 @@ use super::clipboard;
 use super::fileops;
 use super::dropmenu::RegKey;
 use super::placeicons;
+use super::settings_dialog;
 use super::fs::{self, FolderListing, FsError};
 use super::sys::*;
 use super::theme::{self, glyph};
@@ -1245,7 +1246,8 @@ impl App {
 
     /// 大標籤的選單（在標題上按右鍵，或在側欄的空白處）：新增標籤（放在這個標籤下面）；
     /// 自訂標籤可以改名、刪除；往上移、往下移（同拖曳標題）。
-    pub(super) fn section_menu(&mut self, section: Option<Section>, pt: POINT) {
+    /// 最下面是「側欄設定」，按在左上角的圖示上（`logo`）時多「左上角圖示設定」。
+    pub(super) fn section_menu(&mut self, section: Option<Section>, pt: POINT, logo: bool) {
         const ADD: u16 = 1;
         const RENAME: u16 = 2;
         const REMOVE: u16 = 3;
@@ -1264,8 +1266,17 @@ impl App {
             items.push((UP, tr!("往上移", "Move up", "上へ移動"), p > 0));
             items.push((DOWN, tr!("往下移", "Move down", "下へ移動"), p + 1 < sections.len()));
         }
+        if !self.picker_mode() {
+            items.push((0, "", true));
+            for page in [settings_dialog::P_BRAND, settings_dialog::P_SIDEBAR] {
+                if logo || page == settings_dialog::P_SIDEBAR {
+                    items.push((id::SETTINGS_PAGE + page as u16, settings_dialog::link_text(page), true));
+                }
+            }
+        }
         let Some(cmd) = app::popup_menu(self.hwnd, &items, pt) else { return };
         match (cmd, section, pos) {
+            (c, _, _) if c >= id::SETTINGS_PAGE => self.open_settings((c - id::SETTINGS_PAGE) as usize),
             (ADD, _, _) => self.new_section(section),
             (RENAME, Some(Section::Group(i)), _) => self.rename_section(i),
             (REMOVE, Some(Section::Group(i)), _) => self.remove_section(i),
@@ -1747,14 +1758,14 @@ impl App {
         };
         // 側欄的空白處、大標籤的標題、空標籤裡的提示：標籤的選單（新增、改名、刪除、移動）
         let Some(node) = self.nodes.get(&item) else {
-            self.section_menu(None, pt);
+            self.section_menu(None, pt, false);
             return;
         };
         if node.kind == NodeKind::Info || node.kind == NodeKind::Header {
             let header = if node.kind == NodeKind::Header { item } else { send(self.tree, TVM_GETNEXTITEM, TVGN_PARENT, item) };
             let section = self.section_of(header);
             if node.kind == NodeKind::Header || section.is_some_and(|s| matches!(s, Section::Group(_))) {
-                self.section_menu(section, pt);
+                self.section_menu(section, pt, false);
             }
             return;
         }

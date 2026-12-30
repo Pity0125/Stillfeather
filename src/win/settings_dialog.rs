@@ -175,22 +175,24 @@ pub(super) const IDC_WAIT: usize = 32514;
 /// 分類
 const P_TEXT: usize = 0;
 const P_THEME: usize = 1;
-const P_BRAND: usize = 2;
-const P_BROWSE: usize = 3;
-const P_PREVIEW: usize = 4;
+pub const P_BRAND: usize = 2;
+pub const P_BROWSE: usize = 3;
+pub const P_PREVIEW: usize = 4;
 const P_WINDOWS: usize = 5;
 const P_ABOUT: usize = 6;
 const P_SHORTCUTS: usize = 7;
 const P_FEEDBACK: usize = 8;
-const P_COLUMNS: usize = 9;
-const P_STARTUP: usize = 10;
+pub const P_COLUMNS: usize = 9;
+pub const P_STARTUP: usize = 10;
 const P_BACKUP: usize = 11;
 const P_MENU: usize = 12;
-const P_SIDEBAR: usize = 13;
-const P_BACKGROUND: usize = 14;
-const PAGES: usize = 15;
+pub const P_SIDEBAR: usize = 13;
+pub const P_BACKGROUND: usize = 14;
+pub const PAGES: usize = 15;
 /// 左邊導覽由上到下的順序。「左上角圖示」（P_BRAND）、「背景」（P_BACKGROUND）不在導覽上：它們和主題是「個人化」的三個分頁
 const NAV_ORDER: [usize; PAGES - 2] = [P_THEME, P_TEXT, P_SIDEBAR, P_BROWSE, P_COLUMNS, P_PREVIEW, P_MENU, P_STARTUP, P_SHORTCUTS, P_WINDOWS, P_BACKUP, P_ABOUT, P_FEEDBACK];
+/// 從設定按鈕打開時先顯示的分類
+pub const FIRST_PAGE: usize = NAV_ORDER[0];
 /// 導覽分組：這些位置前面多留一點空、畫一條線（外觀｜視窗各區｜開啟與操作｜其他）
 const NAV_GROUPS: [usize; 3] = [2, 7, 10];
 
@@ -1903,6 +1905,20 @@ fn reset_text(page: usize) -> String {
     trf!("還原「{}」的預設值", "Restore “{}” defaults", "「{}」の既定値に戻す", reset_name(page))
 }
 
+/// 各處右鍵選單裡直接打開這個分類的項目
+pub fn link_text(page: usize) -> &'static str {
+    match page {
+        P_PREVIEW => tr!("預覽視窗設定…", "Preview settings…", "プレビューの設定…"),
+        P_BROWSE => tr!("檔案瀏覽設定…", "Browsing settings…", "参照の設定…"),
+        P_COLUMNS => tr!("清單欄位設定…", "List column settings…", "一覧の列の設定…"),
+        P_SIDEBAR => tr!("側欄設定…", "Sidebar settings…", "サイドバーの設定…"),
+        P_BRAND => tr!("左上角圖示設定…", "Top-left logo settings…", "左上のロゴの設定…"),
+        P_STARTUP => tr!("起始畫面設定…", "Startup settings…", "起動時の設定…"),
+        P_BACKGROUND => tr!("背景設定…", "Background settings…", "背景の設定…"),
+        _ => tr!("設定…", "Settings…", "設定…"),
+    }
+}
+
 /// 切換到某個分類：只顯示它的控制項，左邊的導覽跟著標示，「還原預設值」換成這個分類的
 fn show_page(dlg: HWND, st: &mut State, page: usize) {
     st.page = page.min(PAGES - 1);
@@ -2073,8 +2089,8 @@ pub enum Outcome {
     Import(Box<Package>),
 }
 
-/// 顯示對話方塊（強制回應）。取消時回傳 None。`integration` 是和 Windows 整合目前的狀態。
-pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option<Outcome> {
+/// 顯示對話方塊（強制回應），先開 `page` 那個分類。取消時回傳 None。`integration` 是和 Windows 整合目前的狀態。
+pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usize) -> Option<Outcome> {
     let t = app::theme();
     let work = modal::work_area(owner);
     let percent = modal::layout_percent(t.text_size, &work, t.dpi, base_w(), BASE_H);
@@ -3083,13 +3099,13 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
     let raw = Box::into_raw(st);
     unsafe {
         SetWindowLongPtrW(dlg, GWLP_USERDATA, raw as isize);
-        show_page(dlg, &mut *raw, NAV_ORDER[0]);
+        show_page(dlg, &mut *raw, page);
         for k in SIZE_KINDS {
             set_size(&*raw, k, (*raw).size(k));
         }
         EnableWindow(owner, 0);
         ShowWindow(dlg, SW_SHOW);
-        SetFocus((*raw).nav[NAV_ORDER[0]]);
+        SetFocus((*raw).nav[nav_page(page)]);
         // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
         let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |msg| nav_key(dlg, &mut *raw, msg.hwnd, msg.wParam as u32));
         DIALOG.store(0, Ordering::Relaxed);

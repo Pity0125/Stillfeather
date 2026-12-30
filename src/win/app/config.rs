@@ -50,7 +50,17 @@ impl App {
         }
     }
 
-    pub(super) fn open_settings(&mut self) {
+    /// 各處右鍵選單最下面的「…設定」：按了直接打開設定的那個分類
+    pub(in crate::win) fn settings_menu(&mut self, page: usize, pt: POINT) {
+        if self.picker_mode() {
+            return;
+        }
+        if let Some(cmd) = popup_menu(self.hwnd, &[(id::SETTINGS_PAGE + page as u16, settings_dialog::link_text(page), true)], pt) {
+            self.open_settings((cmd - id::SETTINGS_PAGE) as usize);
+        }
+    }
+
+    pub(in crate::win) fn open_settings(&mut self, page: usize) {
         self.hide_preview();
         let current = self.settings.clone();
         let exe = current_exe_path();
@@ -61,7 +71,7 @@ impl App {
             picker: shellreg::picker_choice(),
             in_use: shellreg::in_use_choice(),
         };
-        let result = settings_dialog::show(self.hwnd, &current, was);
+        let result = settings_dialog::show(self.hwnd, &current, was, page);
         // 設定視窗裡點選時已經先套用到主視窗看效果（preview_settings）：原本的設定在這裡
         let original = self.settings_backup.take();
         // 還沒存檔的背景圖不再用，下面套用設定時換上存著的那一張

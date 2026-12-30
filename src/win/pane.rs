@@ -15,6 +15,9 @@ pub(super) const NETWORK_HIDDEN_VERBS: &[&str] = &["open", "explore", "opennewwi
 pub(super) const BACKGROUND_HIDDEN_VERBS: &[&str] = &["paste", "properties", "refresh", "powershell"];
 
 /// Stillfeather 的右鍵命令在精簡右鍵選單裡的代號（見 feather_core::menufilter::BUILTINS）
+/// 空白處選單最下面的「檔案瀏覽設定」
+const BROWSE_SETTINGS: u16 = id::SETTINGS_PAGE + settings_dialog::P_BROWSE as u16;
+
 pub(super) fn menu_key(cmd: u16) -> &'static str {
     match cmd {
         id::OPEN => "open",
@@ -43,6 +46,7 @@ pub(super) fn menu_key(cmd: u16) -> &'static str {
 }
 use super::app::{self, id, App, NavKind, TIMER_SELECTION, WM_APP_RENAME, WM_APP_SELECTION};
 use super::preview;
+use super::settings_dialog;
 use super::sys::*;
 use super::theme::{self, glyph};
 use super::util::*;
@@ -2232,7 +2236,10 @@ impl App {
                 organize.push(Cmd::new(id::OPEN_POWERSHELL, powershell_text(), glyph::TERMINAL));
             }
             let shell = (!tab_search && !folder.is_empty()).then(|| Source::Background(folder.clone()));
-            let last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)];
+            let mut last = vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)];
+            if !self.picker_mode() {
+                last.push(Cmd::new(BROWSE_SETTINGS, settings_dialog::link_text(settings_dialog::P_BROWSE), glyph::SETTINGS));
+            }
             ([Part::Ours(view), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)], shell, BACKGROUND_HIDDEN_VERBS)
         };
         let default = (!entries.is_empty()).then_some(id::OPEN);
@@ -2261,7 +2268,12 @@ impl App {
     /// 精簡右鍵選單：和完整版同樣的分段，只留使用者要的命令。空白處最上面多「檢視」「排序方式」
     /// （接著重新整理），復原移到貼上那一段（和檔案總管相同）
     fn compact_parts<'a>(&self, full: &[Part<'a>], on_items: bool, status: Option<app::StatusMenu>, show: &[String], hidden: &[String]) -> Vec<Part<'a>> {
-        let keep = |cmds: &[Cmd<'a>]| shellmenu::keep_cmds(cmds, menu_key, show, hidden);
+        let keep = |cmds: &[Cmd<'a>]| {
+            let mut kept = shellmenu::keep_cmds(cmds, menu_key, show, hidden);
+            // 「檔案瀏覽設定」不在勾選清單裡，一定留著
+            kept.extend(cmds.iter().filter(|c| c.id == BROWSE_SETTINGS));
+            kept
+        };
         let on = |k: &str| menufilter::shown(k, menufilter::builtin_default(k), show, hidden);
         let mut out: Vec<Part> = full
             .iter()
@@ -3135,6 +3147,11 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 if msg == WM_RBUTTONDOWN && a.blank_rpress(side, wparam, lparam) {
                     return 0;
                 }
+            }
+            // 欄位標題上按右鍵（清單會當成自己的空白處）：清單欄位的設定
+            WM_CONTEXTMENU if wparam as HWND == header_of(hwnd) && lparam != -1 => {
+                PostMessageW(a.hwnd, app::WM_APP_SETTINGS_MENU, settings_dialog::P_COLUMNS, lparam);
+                return 0;
             }
             WM_RBUTTONUP => {
                 if a.group_header_rrelease(side, lparam) {

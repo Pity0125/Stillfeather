@@ -1373,6 +1373,12 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             }
             0
         }
+        WM_RBUTTONUP => {
+            let mut pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+            ClientToScreen(hwnd, &mut pt);
+            PostMessageW(a.hwnd, app::WM_APP_SETTINGS_MENU, super::settings_dialog::P_PREVIEW, ((pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16)) as i32 as LPARAM);
+            0
+        }
         WM_LBUTTONDBLCLK => {
             zoom_reset(&mut a.preview, hwnd, &body_rect(&client_rect(hwnd)));
             0

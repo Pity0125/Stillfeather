@@ -404,6 +404,8 @@ impl App {
             items.push((id::TAB_LOCK, if locked { tr!("解除鎖定", "Unlock tab", "タブのロックを解除") } else { tr!("鎖定分頁", "Lock tab", "タブをロック") }, locked || lockable));
             items.push((id::TAB_CLOSE, tr!("關閉分頁\tCtrl+W", "Close tab\tCtrl+W", "タブを閉じる\tCtrl+W"), !locked));
         }
+        items.push((0, "", true));
+        items.push((id::SETTINGS_PAGE + settings_dialog::P_STARTUP as u16, settings_dialog::link_text(settings_dialog::P_STARTUP), true));
         let labels: Vec<_> = items.iter().map(|(id, text, _)| match shortcut_command(*id) {
             Some(cmd) => self.keymap.with_hint(text.split('\t').next().unwrap_or(text), cmd, "\t"),
             None => text.to_string(),
@@ -432,6 +434,7 @@ impl App {
                 self.remember_locked();
             }
             id::TAB_CLOSE => self.close_tab_unless_locked(side, index),
+            c if c >= id::SETTINGS_PAGE => self.open_settings((c - id::SETTINGS_PAGE) as usize),
             _ => {}
         }
     }

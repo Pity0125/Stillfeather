@@ -107,6 +107,8 @@ pub const WM_APP_BEGIN_RENAME: u32 = WM_APP + 18;
 pub const WM_APP_SELECTION: u32 = WM_APP + 19;
 /// 另一個 Stillfeather 視窗拖過來的分頁收下了（見 detach.rs）
 pub const WM_APP_MERGE: u32 = WM_APP + 23;
+/// 在螢幕座標 lParam 顯示只有「…設定」的右鍵選單，wParam 是設定的分類（見 `App::settings_menu`）
+pub const WM_APP_SETTINGS_MENU: u32 = WM_APP + 49;
 /// 設定 › 意見回報關掉設定視窗後才寄好：在狀態列說明結果（見 settings_dialog::send_feedback）
 pub const WM_APP_FEEDBACK: u32 = WM_APP + 24;
 /// 改名時按 Tab：上一個存完（或沒有改）之後改下一個
@@ -282,6 +284,8 @@ pub mod id {
     pub const SHARING_SETTINGS: u16 = 216;
     /// 精簡右鍵選單的「顯示其他選項」
     pub const MORE_OPTIONS: u16 = 217;
+    /// 右鍵選單的「…設定」：SETTINGS_PAGE + settings_dialog 的分類編號
+    pub const SETTINGS_PAGE: u16 = 340;
     pub const TAB_NEW: u16 = 220;
     pub const TAB_DUPLICATE: u16 = 221;
     pub const TAB_MOVE_LEFT: u16 = 222;
@@ -1594,7 +1598,8 @@ impl App {
             id::COPY_ACROSS => self.copy_across(),
             id::HIDDEN => self.toggle_hidden(),
             id::PROPERTIES => self.properties(),
-            id::SETTINGS => self.open_settings(),
+            id::SETTINGS => self.open_settings(settings_dialog::FIRST_PAGE),
+            c if (id::SETTINGS_PAGE..id::SETTINGS_PAGE + settings_dialog::PAGES as u16).contains(&c) => self.open_settings((c - id::SETTINGS_PAGE) as usize),
             id::HELP => self.show_help(),
             id::OPEN => self.open_selection(self.active_side()),
             id::OPEN_NEW_TAB => self.open_in_new_tab(),

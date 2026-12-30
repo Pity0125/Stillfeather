@@ -591,6 +591,7 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
         (tr!("滑鼠側鍵", "Mouse side buttons", "マウスのサイドボタン"), tr!("上一頁／下一頁", "Back/forward", "戻る／進む")),
         (tr!("上一頁／下一頁按鈕按右鍵", "Right-click Back or Forward", "「戻る」または「進む」を右クリック"), tr!("列出去過的資料夾，點了直接跳過去", "List the folders you've been to and jump straight to one", "訪れたフォルダーを一覧表示し、直接移動します")),
         (tr!("分頁上按右鍵", "Right-click a tab", "タブを右クリック"), tr!("鎖定分頁（不會不小心關掉，下次開啟時還在）、複製路徑、調整順序", "Lock the tab (it can't be closed by accident and is still there next time), copy its path, or move it", "タブのロック（誤って閉じることがなく、次に開いたときも残ります）、パスのコピー、順序の変更")),
+        (tr!("預覽、欄位標題、清單與側欄的空白處按右鍵", "Right-click the preview, column headings, or empty space in the list or sidebar", "プレビュー、列の見出し、一覧やサイドバーの空白部分を右クリック"), tr!("最下面的「…設定」直接打開那個地方的設定", "The settings item at the bottom opens the settings for that part", "いちばん下の「…の設定」で、その場所の設定を直接開きます")),
         (tr!("分頁上按中鍵", "Middle-click a tab", "タブを中クリック"), tr!("關閉分頁", "Close the tab", "タブを閉じる")),
         (tr!("資料夾上按中鍵", "Middle-click a folder", "フォルダーを中クリック"), tr!("在新分頁開啟並切過去（按住 Shift 時在背景開，不切過去）；清單、側欄與路徑列都可以", "Open it in a new tab and switch to it (hold Shift to open it in the background); works in the list, the sidebar and the path bar", "新しいタブで開いて切り替えます（Shiftキーを押しながらだと、切り替えずにバックグラウンドで開きます）。一覧、サイドバー、パスバーのいずれでも使えます")),
         (tr!("拖曳側欄的標籤標題", "Drag a sidebar section heading", "サイドバーのセクション見出しをドラッグ"), tr!("調整「常用位置」「磁碟」與自訂標籤的順序", "Reorder Favorites, Drives and your own sections", "お気に入り、ドライブ、自分のセクションの順序を変更")),

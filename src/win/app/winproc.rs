@@ -178,12 +178,17 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.history_menu(src == a.back_btn);
                 return 0;
             }
+            // 預覽窗格：只有「…設定」。預覽窗格裡可能是別的執行緒的視窗送來的，不在它等待時開選單
+            if lparam != -1 && (src == a.inspector.hwnd || IsChild(a.inspector.hwnd, src) != 0) {
+                PostMessageW(hwnd, WM_APP_SETTINGS_MENU, settings_dialog::P_PREVIEW, lparam);
+                return 0;
+            }
             // 側欄卡片上樹狀圖以外的空白處：新增標籤
             if src == hwnd && lparam != -1 && !a.picker_mode() {
                 let mut p = pt;
                 ScreenToClient(hwnd, &mut p);
                 if a.layout.sidebar.contains(p.x, p.y) {
-                    a.section_menu(None, pt);
+                    a.section_menu(None, pt, a.layout.brand.contains(p.x, p.y));
                     return 0;
                 }
             }
@@ -346,6 +351,10 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                     Err(e) => trf!("{e} 內容還留在 設定 › 意見回報，可以再送一次或改到 GitHub 回報。", "{e} It's still in Settings › Feedback, so you can send it again or report it on GitHub.", "{e} 内容は「設定 › フィードバック」に残っているので、もう一度送信するか、GitHubで報告できます。"),
                 });
             }
+            return 0;
+        }
+        WM_APP_SETTINGS_MENU => {
+            a.settings_menu(wparam, POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) });
             return 0;
         }
         WM_APP_MERGE => {
