@@ -180,7 +180,10 @@ impl App {
                 let button = self.caption_buttons().into_iter().find(|(_, r)| r.contains(p.x, p.y)).map(|(b, _)| b);
                 // 最上緣拖曳改高度；按鈕上面留窄一點，比較好按
                 let edge = if IsZoomed(hwnd) != 0 { 0 } else { frame(hwnd) / if button.is_some() { 2 } else { 1 } };
-                Some(if p.y < edge { HTTOP } else { button.map_or(HTCAPTION, Button::hit) })
+                // 左右兩端是角落，可以斜著拉
+                let (corner, width) = (2 * frame(hwnd), client_rect(hwnd).width());
+                let top = if p.x < corner { HTTOPLEFT } else if p.x >= width - corner { HTTOPRIGHT } else { HTTOP };
+                Some(if p.y < edge { top } else { button.map_or(HTCAPTION, Button::hit) })
             }
             WM_NCMOUSEMOVE => {
                 let hot = Button::from_hit(wparam);
