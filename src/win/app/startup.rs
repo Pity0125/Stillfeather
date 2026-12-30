@@ -179,6 +179,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         empty_btn: 0,
         toolbar_btn: 0,
         bin_toolbar: Default::default(),
+        toolbar_cover: Default::default(),
         dual_btn: 0,
         sort_btn: 0,
         view_btn: 0,

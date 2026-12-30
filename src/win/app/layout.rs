@@ -109,6 +109,59 @@ impl App {
         }
     }
 
+    /// 開著背景圖時，搬動、顯示或隱藏動作列的子視窗之前先蓋住這一列。它們底下是沒有蓋上底色的原圖，
+    /// 搬走後、主視窗重畫之前會露出來（閃一下黑塊）。回傳要交給 [`Self::uncover_toolbar`]：外層已經蓋著時是否
+    pub(super) fn cover_toolbar(&self, changing: bool) -> bool {
+        // 拖邊框、拖分隔線時每一步都在搬，不能每次都擷取畫面
+        if !changing || !self.backdrop.shown() || self.backdrop.sizing() || self.drag.is_some() || self.toolbar_cover.borrow().is_some() || unsafe { IsWindowVisible(self.hwnd) } == 0 {
+            return false;
+        }
+        let l = &self.layout;
+        let row = RECT { left: l.content_left, top: l.top_row.bottom, right: l.content_right, bottom: l.strips[0].top };
+        let cover = anim::Crossfade::cover(self.hwnd, row, anim::CROSSFADE_MS);
+        unsafe {
+            DwmFlush();
+        }
+        *self.toolbar_cover.borrow_mut() = Some(cover);
+        true
+    }
+
+    /// 底下全部畫好才淡出（沒開動畫時是直接拿掉，要等畫好的那一格真的顯示出來）
+    pub(super) fn uncover_toolbar(&self, covered: bool) {
+        if !covered {
+            return;
+        }
+        unsafe {
+            RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_UPDATENOW | RDW_NOCHILDREN);
+            for h in self.toolbar_windows() {
+                UpdateWindow(h);
+            }
+            if !anim::enabled() {
+                DwmFlush();
+            }
+        }
+        let cover = self.toolbar_cover.borrow_mut().take();
+        drop(cover);
+    }
+
+    fn toolbar_windows(&self) -> impl Iterator<Item = HWND> + '_ {
+        self.action_buttons.iter().copied().chain([self.chips, self.empty_btn, self.sort_btn, self.view_btn])
+    }
+
+    /// 重排會不會動到動作列上看得到的東西
+    fn toolbar_moves(&self, pos: &[(HWND, RECT, bool)]) -> bool {
+        self.toolbar_windows().any(|h| {
+            pos.iter().find(|p| p.0 == h).is_some_and(|(_, to, show)| unsafe {
+                let shown = GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_VISIBLE != 0;
+                let mut r = RECT::default();
+                GetWindowRect(h, &mut r);
+                let mut at = POINT { x: r.left, y: r.top };
+                ScreenToClient(self.hwnd, &mut at);
+                shown != *show || (shown && RECT::new(at.x, at.y, r.width(), r.height()) != *to)
+            })
+        })
+    }
+
     /// 搜尋框的 ×：正在搜尋（取消）、框裡有字（清掉），或正在看搜尋結果、最近使用的檔案（回到資料夾）
     pub(super) fn clear_visible(&self) -> bool {
         self.active_tab().is_some_and(|t| t.working() || !t.query.is_empty() || t.search_mode)
@@ -399,6 +452,7 @@ impl App {
         }
         let sidebar_resized = l.sidebar.width() != self.layout.sidebar.width();
         let inspector_toggled = (l.inspector.width() > 0) != (self.layout.inspector.width() > 0);
+        let covered = self.backdrop.shown() && self.toolbar_moves(&pos) && self.cover_toolbar(true);
         self.layout = l;
         // 工具列圖示的大小換了（設定改了，或視窗變窄、變寬而放大縮小）：換工具列按鈕的圖示字型，重畫這一列
         if fit != self.theme.icon_size {
@@ -427,6 +481,7 @@ impl App {
             self.bar_reset(bar);
         }
         invalidate(self.inspector.hwnd);
+        self.uncover_toolbar(covered);
         // 窗格出現或收起來（視窗拉寬拉窄、單雙欄）：跟上目前的選取
         if inspector_toggled {
             self.sync_inspector();

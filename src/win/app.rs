@@ -760,6 +760,8 @@ pub struct App {
     toolbar_btn: HWND,
     /// 工具列目前是不是資源回收筒的樣子（刪除鈕的提示跟著換，見 update_action_states）
     bin_toolbar: std::cell::Cell<bool>,
+    /// 正在蓋住動作列（見 cover_toolbar）
+    toolbar_cover: std::cell::RefCell<Option<anim::Crossfade>>,
     dual_btn: HWND,
     /// 「排序」「檢視」下拉選單按鈕
     pub(super) sort_btn: HWND,
@@ -1320,6 +1322,7 @@ impl App {
         for (i, (b, on)) in self.action_buttons.iter().zip(states).enumerate() {
             controls::set_enabled(*b, if recycle { i == DELETE_BUTTON && selected } else { on });
         }
+        let covered = self.cover_toolbar(self.bin_toolbar.get() != recycle);
         // 直接用 ShowWindow（視窗縮小時 IsWindowVisible 一律是否，util::show 會以為已經藏好了）
         if let Some(new_folder) = self.action_buttons.first() {
             let shown = !self.toolbar_hidden();
@@ -1338,6 +1341,7 @@ impl App {
                 self.set_tooltip(*delete, TTM_UPDATETIPTEXTW);
             }
         }
+        self.uncover_toolbar(covered);
     }
 
     /// 讓共用的導覽、搜尋與動作列反映作用中欄位的分頁。
@@ -1362,9 +1366,12 @@ impl App {
         controls::set_enabled(self.up_btn, can_up);
         controls::set_enabled(self.refresh_btn, !path.is_empty() || self.shows_drives(side));
         // 「本機」和「網路」頁沒有東西可以依類型、日期、大小篩選
+        let chips = !self.hides_chips(side) && !self.toolbar_hidden();
+        let chips_changed = self.picker.is_none() && chips != (unsafe { GetWindowLongPtrW(self.chips, GWL_STYLE) } as u32 & WS_VISIBLE != 0);
+        let covered = self.cover_toolbar(chips_changed);
         if self.picker.is_none() {
             unsafe {
-                ShowWindow(self.chips, if self.hides_chips(side) || self.toolbar_hidden() { SW_HIDE } else { SW_SHOWNA });
+                ShowWindow(self.chips, if chips { SW_SHOWNA } else { SW_HIDE });
             }
         }
         self.sync_drive_views();
@@ -1406,6 +1413,7 @@ impl App {
         }
         // 篩選籤可能變多或變少（換了資料夾）：動作按鈕要不要帶文字跟著重新判斷
         self.sync_action_labels();
+        self.uncover_toolbar(covered);
         // 顯示的資料夾換了（導覽、切換分頁、雙欄、搜尋）：自動重新整理改監看新的資料夾
         self.sync_watches();
         self.sync_crumb_menu();

@@ -257,6 +257,10 @@ impl Backdrop {
         self.alpha != 0
     }
 
+    pub(super) fn sizing(&self) -> bool {
+        self.sizing
+    }
+
     /// 畫的時候用的圖（視窗用戶區的大小）
     fn current(&self) -> Option<&Picture> {
         self.stretched.as_ref().or(self.picture.as_ref())

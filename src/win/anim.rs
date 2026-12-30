@@ -305,11 +305,32 @@ impl Crossfade {
         Crossfade { overlays: Vec::new(), ms: 0.0 }
     }
 
+    /// 只蓋住 `area`，不影響其他地方正在進行的淡化（外層的淡化還沒更新完，不能提早淡出）。
+    /// 沒開動畫時也蓋，丟棄時直接拿掉、不淡出
+    pub fn cover(owner: HWND, area: RECT, ms: f64) -> Crossfade {
+        let before = OVERLAYS.with(|o| std::mem::take(&mut *o.borrow_mut()));
+        let cover = Crossfade::capture(owner, &[area], ms);
+        // 上一次蓋的還在淡出：已經半透明、擋不住了，換成剛擷取的
+        let (same, others): (Vec<_>, Vec<_>) = before.into_iter().partition(|(_, r)| *r == area);
+        OVERLAYS.with(|o| o.borrow_mut().extend(others));
+        if !cover.overlays.is_empty() {
+            for (h, _) in same {
+                FADES.with(|f| f.borrow_mut().remove(&h));
+                unsafe { DestroyWindow(h) };
+            }
+        }
+        cover
+    }
+
     /// `areas` 為 owner 用戶區座標。
     pub fn begin(owner: HWND, areas: &[RECT], ms: f64) -> Crossfade {
         if !enabled() || ms <= 0.0 || areas.is_empty() {
             return Crossfade::none();
         }
+        Crossfade::capture(owner, areas, ms)
+    }
+
+    fn capture(owner: HWND, areas: &[RECT], ms: f64) -> Crossfade {
         unsafe {
             if IsWindowVisible(owner) == 0 || IsIconic(owner) != 0 {
                 return Crossfade::none();
