@@ -113,7 +113,7 @@ impl App {
     /// 搬走後、主視窗重畫之前會露出來（閃一下黑塊）。回傳要交給 [`Self::uncover_toolbar`]：外層已經蓋著時是否
     pub(super) fn cover_toolbar(&self, changing: bool) -> bool {
         // 拖邊框、拖分隔線時每一步都在搬，不能每次都擷取畫面
-        if !changing || !self.backdrop.shown() || self.backdrop.sizing() || self.drag.is_some() || self.toolbar_cover.borrow().is_some() || unsafe { IsWindowVisible(self.hwnd) } == 0 {
+        if !changing || !self.backdrop.shown() || self.backdrop.sizing() || self.drag.is_some() || self.toolbar_cover.borrow().is_some() || unsafe { IsWindowVisible(self.hwnd) } == 0 || cloaked(self.hwnd) {
             return false;
         }
         let l = &self.layout;

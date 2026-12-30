@@ -516,3 +516,17 @@ pub fn windows_build() -> u32 {
 pub fn scale(v: i32, dpi: u32) -> i32 {
     unsafe { MulDiv(v, dpi as i32, 96) }
 }
+
+/// 視窗照常建立、繪製，但不出現在畫面上（DWM 的 cloak）；`false` 是亮出來
+pub fn cloak(hwnd: HWND, on: bool) {
+    let on = on as BOOL;
+    unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &on as *const BOOL as *const std::ffi::c_void, 4);
+    }
+}
+
+/// 視窗正被 [`cloak`] 藏著（或在別的虛擬桌面）：使用者看不到
+pub fn cloaked(hwnd: HWND) -> bool {
+    let mut why = 0u32;
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut why as *mut u32 as *mut std::ffi::c_void, 4) >= 0 && why != 0 }
+}

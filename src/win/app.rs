@@ -158,6 +158,8 @@ pub const TIMER_SELECTION: usize = 19;
 pub const TIMER_WHATS_NEW: usize = 21;
 /// 把鎖定的分頁先寫進 session.json（見 `App::remember_locked_later`）
 pub const TIMER_LOCKED: usize = 30;
+/// 啟動時等背景圖的上限（毫秒，見 startup::reveal）
+const REVEAL_MS: u64 = 250;
 /// 視窗在最前面時定時讀磁碟的剩餘空間（見 `refresh_drive_space`）
 pub const TIMER_SPACE: usize = 22;
 /// 細線捲軸淡出（見 scrollbar.rs）

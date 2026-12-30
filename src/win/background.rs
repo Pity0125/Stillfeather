@@ -241,6 +241,8 @@ pub struct Backdrop {
     /// 視窗大小變了、新的還沒讀好時，拉伸 `picture` 成現在的大小
     stretched: Option<Picture>,
     loading: bool,
+    /// 啟動時視窗還沒最大化：先照最大化後的大小讀
+    expected: Option<(i32, i32)>,
     /// 讀的途中設定或大小又變了：讀完再讀一次
     again: bool,
     /// 子視窗目前的不透明度；0 是沒有設成半透明
@@ -255,6 +257,15 @@ impl Backdrop {
     /// 現在有圖可以鋪
     pub(super) fn shown(&self) -> bool {
         self.alpha != 0
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.loading
+    }
+
+    /// 啟動時正照著最大化後的大小讀
+    pub(super) fn maximizing(&self) -> bool {
+        self.expected.is_some()
     }
 
     pub(super) fn sizing(&self) -> bool {
@@ -424,6 +435,19 @@ impl App {
         self.sync_caption();
     }
 
+    /// 啟動、視窗還沒顯示時先開始讀。`maximized`：等一下會最大化，那時用戶區就是工作區
+    pub(super) fn start_backdrop(&mut self, maximized: bool) {
+        if maximized {
+            let work = app::monitor_info(unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) }).rcWork;
+            self.backdrop.expected = Some((work.width(), work.height()));
+            if !self.settings.background.title_bar {
+                self.backdrop.expected = Some((work.width(), work.height() - self.caption_room()));
+            }
+        }
+        self.sync_backdrop();
+        self.backdrop.expected = None;
+    }
+
     /// 主視窗標題列的顏色：頁面底色；有背景圖時和視窗最上緣一樣，混上圖片的顏色
     pub(super) fn caption_color(&self) -> COLORREF {
         let (b, plain) = (&self.backdrop, self.theme.pal.background);
@@ -492,7 +516,7 @@ impl App {
             return;
         }
         // 圖片換上時標題列才跟著換：先算好那時的大小，不必馬上再讀一次
-        let size = self.backdrop_size(self.backdrop.look.title_bar);
+        let size = self.backdrop.expected.unwrap_or_else(|| self.backdrop_size(self.backdrop.look.title_bar));
         // 縮到最小時沒有大小：還原時會收到 WM_SIZE，那時再讀（on_backdrop_timer）
         if size.0 <= 0 || size.1 <= 0 {
             self.backdrop.again = true;
@@ -588,7 +612,9 @@ impl App {
                 SetWindowLongPtrW(self.hwnd, GWL_STYLE, style as isize);
             }
             if (was == 0) != (alpha == 0) {
-                RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                // 啟動時還藏著：reveal 會一次畫好
+                let now = if cloaked(self.hwnd) { 0 } else { RDW_UPDATENOW };
+                RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN | now);
             } else {
                 redraw_parent(self.hwnd, std::ptr::null());
             }

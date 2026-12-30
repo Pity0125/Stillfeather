@@ -79,7 +79,7 @@ impl App {
             let (mut r, mut at) = (RECT::default(), POINT { x: 0, y: 0 });
             GetWindowRect(self.hwnd, &mut r);
             ClientToScreen(self.hwnd, &mut at);
-            at.y - r.top - if IsZoomed(self.hwnd) != 0 { frame(self.hwnd) } else { 0 }
+            at.y - r.top - if IsZoomed(self.hwnd) != 0 || self.backdrop.maximizing() { frame(self.hwnd) } else { 0 }
         }
     }
 

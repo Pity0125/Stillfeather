@@ -1083,6 +1083,8 @@ pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 pub const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+pub const DWMWA_CLOAK: u32 = 13;
+pub const DWMWA_CLOAKED: u32 = 14;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 pub const DWMWA_BORDER_COLOR: u32 = 34;
 pub const DWMWA_CAPTION_COLOR: u32 = 35;
@@ -2001,6 +2003,7 @@ extern "system" {
 #[cfg_attr(windows, link(name = "dwmapi", kind = "raw-dylib"))]
 extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const c_void, size: u32) -> HRESULT;
+    pub fn DwmGetWindowAttribute(hwnd: HWND, attr: u32, value: *mut c_void, size: u32) -> HRESULT;
     /// 等到下一次畫面合成完成
     pub fn DwmFlush() -> HRESULT;
 }

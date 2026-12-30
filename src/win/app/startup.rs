@@ -313,6 +313,8 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     });
     APP.store(Box::into_raw(boxed), Ordering::Release);
     let a = app();
+    // 背景圖先在背景讀，和建立介面同時進行
+    a.start_backdrop(maximized);
     a.create_children();
     a.create_picker_controls();
     dragdrop::register(a.lists[0], dragdrop::DropWindow::List(Side::Left));
@@ -341,13 +343,13 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     // 起始畫面的分頁（上次的分頁或指定的資料夾；選擇器與獨立視窗不開）：在顯示視窗之前，畫面一出現就是最後的樣子
     let restored = !a.detached && !a.picker_mode() && a.open_startup_tabs();
     a.update_chrome();
+    // 先藏著，畫好才亮出來：視窗一出現時還沒畫的子視窗是白的
+    cloak(hwnd, true);
     unsafe {
         ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED as i32 } else { SW_SHOWNORMAL });
-        UpdateWindow(hwnd);
     }
-    // 背景圖等視窗顯示後才讀
-    a.sync_backdrop();
-    crate::win::crashlog::crumb_value("效能：主視窗顯示（啟動後毫秒）", crate::win::since_start_ms());
+    reveal(hwnd);
+    let a = app();
     a.focus_list(Side::Left);
     if a.picker_mode() {
         // 選擇器：不開指定的路徑、不檢查更新；從程式指定（或上次用）的資料夾開始
@@ -399,6 +401,35 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         }
     }
     msg.wParam as i32
+}
+
+/// 啟動時藏著的主視窗全部畫好，亮出來。有背景圖時先等它套上（換標題列、子視窗變半透明都會閃），已經讀好的資料夾也一起
+/// 放進來。最多等 `REVEAL_MS`：讀得慢時先用純色，之後再換上。在這裡等而不用計時器：後面的步驟可能卡住
+/// （例如開檔視窗要開離線的網路位置），視窗不能一直看不到
+fn reveal(hwnd: HWND) {
+    if app().backdrop.loading() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(REVEAL_MS);
+        loop {
+            unsafe {
+                let mut msg: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut msg, hwnd, WM_APP_WORKER, WM_APP_WORKER, 1 /* PM_REMOVE */) != 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+            // 處理訊息時改了狀態：重新拿
+            if !app().backdrop.loading() || std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    unsafe {
+        RedrawWindow(hwnd, std::ptr::null(), 0, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        // 等畫好的內容真的交給 DWM
+        DwmFlush();
+    }
+    cloak(hwnd, false);
+    crate::win::crashlog::crumb_value("效能：主視窗顯示（啟動後毫秒）", crate::win::since_start_ms());
 }
 
 /// 刪掉 exe 旁邊改名讓位的舊 exe（還在執行的刪不掉，下次啟動再試）

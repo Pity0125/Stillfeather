@@ -284,7 +284,7 @@ impl App {
     pub(in crate::win) fn crossfade(&self, areas: Vec<RECT>, ms: f64) -> anim::Crossfade {
         let fade = anim::Crossfade::begin(self.hwnd, &areas, ms);
         // 蓋著的那層真的顯示出來，底下才能動：不然子視窗搬走後露出的原圖會先閃出來
-        if self.backdrop.shown() {
+        if self.backdrop.shown() && !cloaked(self.hwnd) {
             unsafe {
                 DwmFlush();
             }

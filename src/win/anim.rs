@@ -332,7 +332,8 @@ impl Crossfade {
 
     fn capture(owner: HWND, areas: &[RECT], ms: f64) -> Crossfade {
         unsafe {
-            if IsWindowVisible(owner) == 0 || IsIconic(owner) != 0 {
+            // 還沒亮出來的主視窗（見 startup::reveal）也不蓋：覆蓋層是另外的視窗，會自己先出現
+            if IsWindowVisible(owner) == 0 || IsIconic(owner) != 0 || super::util::cloaked(owner) {
                 return Crossfade::none();
             }
             // 上一次的淡化還在進行（例如新分頁先變空白、內容隨後才讀到）：

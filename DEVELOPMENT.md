@@ -446,7 +446,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
   - 拖曳、連點、貼齊由 `WM_NCHITTEST` 回傳的位置交給 Windows；標題列右鍵的系統選單不會自己跳出來，由 `system_menu` 叫出；放大鈕要回傳 `HTMAXBUTTON` 才有 Windows 11 的貼齊版面選單。按鈕上的按下不能交給 `DefWindowProc`，會畫出舊樣式的按鈕。
   - 主視窗只畫三顆按鈕，選擇器另外畫標題文字。`caption_color`（圖片上緣的平均色）仍會設給 Windows 的標題列和外框。
   - **標題列模糊**（`BackgroundTitleBlur`，沒有另外調過時不寫、和 `BackgroundBlur` 相同）：讀圖時只對最上面那一段多算一次（`top_band`），再往下一個標題列的高度慢慢過渡（`background::mix_top`），存在同一張圖裡。
-- **讀取**：在背景執行緒依視窗大小解碼、裁切（`cover`，九宮格決定保留哪裡）、模糊（縮小後 `box_blur` 再 `enlarge`），主視窗先出現再換上。改視窗大小時先拉伸舊的，停下 120 毫秒後才重算。
+- **讀取**：在背景執行緒依視窗大小解碼、裁切（`cover`，九宮格決定保留哪裡）、模糊（縮小後 `box_blur` 再 `enlarge`）。啟動時和建立介面同時讀（`start_backdrop`）；主視窗先用 DWM 的 cloak 藏著，套上圖、全部畫好才亮出來（`startup::reveal`，沒有背景圖時也是畫好才亮出來），不然還沒畫的子視窗、換標題列、子視窗變半透明都會閃白。最多等 250 毫秒（`REVEAL_MS`，在進訊息迴圈之前等，後面的啟動步驟卡住時視窗也看得到），超過就先用純色再換上。藏著的時候不能開淡化的覆蓋層（另外的視窗，會自己先出現，見 `util::cloaked`）。代價是沒有 Windows 的開窗動畫；有背景圖時視窗晚約 0.1 秒出現，但一出現就是完整的。改視窗大小時先拉伸舊的，停下 120 毫秒後才重算。
 - **設定**：`Background`、`BackgroundOpacity`（70～100）、`BackgroundBlur`（0～100）、`BackgroundAlign`、`BackgroundTitleBar`（預設開啟）、`BackgroundTitleBlur`；都是預設值時不寫進設定檔，值不對時用預設值。
 - **預覽**：選好還沒儲存的圖放在暫存資料夾（`background::Draft`，用完就刪）。只改了這一頁時走 `App::preview_backdrop`，不重新套用整個主視窗，拉桿才跟得上。
 - **拉桿**（`src/win/slider.rs`）：Windows 內建的 `msctls_trackbar32`，用 `NM_CUSTOMDRAW` 換掉外觀，鍵盤與螢幕閱讀器照舊。

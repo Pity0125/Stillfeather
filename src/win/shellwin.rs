@@ -103,7 +103,6 @@ const KNOWN_GUIDS: &[(u128, &str)] = &[
 const SWC_BROWSER: i32 = 1;
 const SWFO_NEEDDISPATCH: i32 = 0x1;
 const SWFO_INCLUDEPENDING: i32 = 0x2;
-const DWMWA_CLOAK: u32 = 13;
 const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
 const CLSCTX_ALL: u32 = 0x17;
 const VT_EMPTY: u16 = 0;
@@ -920,8 +919,7 @@ unsafe fn create_helper() -> HWND {
     let title = wide("Stillfeather");
     let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(), 0, 0, 0, 0, 0, 0, 0, instance, std::ptr::null());
     if hwnd != 0 {
-        let cloak: BOOL = 1;
-        DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak as *const BOOL as *const c_void, std::mem::size_of::<BOOL>() as u32);
+        super::util::cloak(hwnd, true);
     }
     hwnd
 }
