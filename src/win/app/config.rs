@@ -291,7 +291,7 @@ impl App {
 
     pub(in crate::win) fn apply_settings(&mut self, new: Settings) {
         let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::THEME_MS);
-        let compact_changed = new.compact_rows != self.settings.compact_rows;
+        let icons_changed = new.compact_rows != self.settings.compact_rows || new.tree_icon_size != self.settings.tree_icon_size;
         // 收合、展開側欄或收合時的圖示大小換了：側欄重建
         let rail_changed = new.sidebar_collapsed != self.settings.sidebar_collapsed
             || (new.sidebar_collapsed && new.rail_icon_size != self.settings.rail_icon_size);
@@ -324,7 +324,7 @@ impl App {
             self.theme.set_text_size(self.settings.text_size);
             self.apply_fonts();
         }
-        if compact_changed || text_changed {
+        if icons_changed || text_changed {
             self.rebuild_icons();
         }
         // 工具列圖示的大小：下面 relayout 依設定（放不下時縮小一點）換工具列按鈕的圖示字型、把按鈕放大
@@ -354,7 +354,7 @@ impl App {
     }
 
     fn rebuild_icons(&mut self) {
-        let mut old = std::mem::replace(&mut self.icons, Icons::new(self.theme.dpi, self.settings.compact_rows, self.theme.fonts.body_height));
+        let mut old = std::mem::replace(&mut self.icons, Icons::new(self.theme.dpi, self.settings.compact_rows, self.theme.fonts.body_height, self.settings.tree_icon_size));
         for list in self.lists {
             send(list, LVM_SETIMAGELIST, LVSIL_SMALL, self.icons.list);
         }

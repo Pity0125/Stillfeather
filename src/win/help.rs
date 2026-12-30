@@ -901,9 +901,9 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
             Block::Section(s(tr!("收合側欄", "Collapsing the sidebar", "サイドバーを折りたたむ"))),
             Block::Text(collapse),
             Block::Text(s(tr!(
-                "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。圖示大小在 設定 › 側欄 調整；下次開啟時照上次收合或展開。",
-                "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Change the icon size in Settings › Sidebar; Stillfeather opens the sidebar the way you left it.",
-                "折りたたんでいる間は、アイコンにマウスを合わせると名前が表示されます（ドライブの場合は空き容量も表示されます）。クリック、右クリック、ドラッグアンドドロップはこれまでどおり使えます。アイコンサイズは「設定 › サイドバー」で変更できます。Stillfeatherは前回閉じたときの状態でサイドバーを開きます。"
+                "收合時滑鼠停在圖示上看名稱（磁碟還有剩餘空間），點選、右鍵與拖放照舊。展開、收合時的圖示大小在 設定 › 側欄 各自調整；下次開啟時照上次收合或展開。",
+                "While collapsed, hover an icon to see its name (and the free space of a drive); clicking, right-clicking and drag-and-drop work as before. Settings › Sidebar has separate icon sizes for the open and collapsed sidebar; Stillfeather opens the sidebar the way you left it.",
+                "折りたたんでいる間は、アイコンにマウスを合わせると名前が表示されます（ドライブの場合は空き容量も表示されます）。クリック、右クリック、ドラッグアンドドロップはこれまでどおり使えます。アイコンサイズは「設定 › サイドバー」で、展開時と折りたたみ時を別々に変更できます。Stillfeatherは前回閉じたときの状態でサイドバーを開きます。"
             ))),
             Block::Text(s(tr!(
                 "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 側欄 關掉「側欄顯示磁碟容量」，磁碟照樣列出。想一次看到更多項目，或覺得箭頭和縮排太佔位置，在同一頁打開「側欄緊湊排列」。",

@@ -429,6 +429,8 @@ pub struct Settings {
     pub compact_hide: Vec<String>,
     /// 收合側欄的圖示大小（百分比，Rust 版專用；見 [`RAIL_SIZES`]）。只是外觀：看不懂就用預設值
     pub rail_icon_size: u32,
+    /// 展開的側欄的圖示大小（百分比，級距同 [`RAIL_SIZES`]）
+    pub tree_icon_size: u32,
     /// 側欄、分頁與「本機」頁的位置圖示改用 Windows 的圖示（Rust 版專用；關著是 Stillfeather 自己畫的簡約圖示）。
     /// 只是外觀：看不懂就用預設值
     pub windows_icons: bool,
@@ -536,6 +538,7 @@ impl Default for Settings {
             compact_show: Vec::new(),
             compact_hide: Vec::new(),
             rail_icon_size: 100,
+            tree_icon_size: 100,
             windows_icons: false,
             custom_icons: false,
             status_views: STATUS_VIEWS_DEFAULT.to_vec(),
@@ -1017,6 +1020,9 @@ impl Settings {
         }
         s.windows_icons = matches!(root.get("WindowsIcons"), Some(Value::Bool(true)));
         s.custom_icons = matches!(root.get("CustomIcons"), Some(Value::Bool(true)));
+        if let Some(n) = int("SidebarOpenIconSize") {
+            s.tree_icon_size = n.clamp(RAIL_SIZE_MIN as i64, RAIL_SIZE_MAX as i64) as u32;
+        }
         if let Some(n) = int("SidebarIconSize") {
             s.rail_icon_size = n.clamp(RAIL_SIZE_MIN as i64, RAIL_SIZE_MAX as i64) as u32;
         }
@@ -1067,7 +1073,7 @@ impl Settings {
             format!("[\n{}\n  ]", items.join(",\n"))
         };
         format!(
-            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"WindowsIcons\": {},\n  \"CustomIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},{}\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
+            "{{\n  \"ThemeMode\": {},\n  \"Theme\": {},\n  \"AccentColor\": {},\n  \"BackgroundColor\": {},\n  \"SidebarWidth\": {},\n  \"SplitPercent\": {},\n  \"CompactRows\": {},\n  \"ShowExtensions\": {},\n  \"IconMarks\": {},\n  \"ShowHidden\": {},\n  \"Preview\": {},\n  \"ImagePreview\": {},\n  \"PdfPreview\": {},\n  \"SpacePreview\": {},\n  \"PersonalizeCollapsed\": {},\n  \"ViewMode\": {},\n  \"UpdateReminders\": {},\n  \"RestoreTabs\": {},\n  \"Startup\": {},\n  \"StartupFolders\": {},\n  \"StartFolder\": {},\n  \"SidebarCollapsed\": {},\n  \"SidebarDriveSpace\": {},\n  \"SidebarCompact\": {},\n  \"DrivesCollapsed\": {},\n  \"ToolbarCollapsed\": {},\n  \"SecondPane\": {},\n  \"SecondPaneFolder\": {},\n  \"NewTab\": {},\n  \"PreviewPane\": {},\n  \"PreviewPaneWidth\": {},\n  \"PreviewPaneHidden\": {},\n  \"PreviewDownloaded\": {},\n  \"SidebarIconSize\": {},\n  \"SidebarOpenIconSize\": {},\n  \"WindowsIcons\": {},\n  \"CustomIcons\": {},\n  \"StatusViews\": {},\n  \"MediaFolderIcons\": {},\n  \"ShowFolderSizes\": {},\n  \"Language\": {},\n  \"FoldersOnTop\": {},\n  \"TextSize\": {},\n  \"IconSize\": {},\n  \"MenuSize\": {},\n  \"NameWidth\": {},\n  \"NameWidthDual\": {},\n  \"HiddenColumns\": {},\n  \"NoteWidth\": {},\n  \"NoteWidthDual\": {},\n  \"ColumnWidths\": {},\n  \"ColumnWidthsDual\": {},\n  \"ShowBrand\": {},\n  \"CustomLogo\": {},\n  \"ShowBrandName\": {},\n  \"LogoSize\": {},\n  \"LogoOffsetX\": {},\n  \"LogoOffsetY\": {},{}\n  \"LastVersion\": {},\n  \"WelcomeTips\": {},\n  \"DefaultPins\": {},\n  \"ICloudPinned\": {},\n  \"BookmarkGroups\": {},\n  \"SidebarOrder\": {},\n  \"CollapsedSections\": {},\n  \"RecentSearches\": {},\n  \"CompactMenu\": {},\n  \"CompactMenuShow\": {},\n  \"CompactMenuHide\": {},\n  \"DoubleClickUp\": {},\n  \"Shortcuts\": {},\n  \"Favorites\": {}\n}}",
             json::quote(self.theme_mode.as_str()),
             json::quote(&self.theme),
             opt(&self.accent_color),
@@ -1103,6 +1109,7 @@ impl Settings {
             pane_hidden,
             self.preview_downloaded,
             self.rail_icon_size,
+            self.tree_icon_size,
             self.windows_icons,
             self.custom_icons,
             views,
@@ -1290,6 +1297,7 @@ mod tests {
             compact_show: vec!["note".into(), "n:\"a\"".into()],
             compact_hide: vec!["copy".into()],
             rail_icon_size: 150,
+            tree_icon_size: 125,
             windows_icons: true,
             custom_icons: true,
             status_views: vec![ViewMode::Medium, ViewMode::Tiles],
@@ -1403,6 +1411,10 @@ mod tests {
         let d = Settings::default();
         assert!(!d.sidebar_collapsed);
         assert_eq!(d.rail_icon_size, RAIL_SIZES[0]);
+        assert_eq!(d.tree_icon_size, RAIL_SIZES[0]);
+        // 展開、收合的圖示大小各記各的
+        let s = Settings::from_json(r#"{"SidebarOpenIconSize": 1}"#).unwrap();
+        assert_eq!((s.tree_icon_size, s.rail_icon_size), (RAIL_SIZE_MIN, RAIL_SIZES[0]));
         assert_eq!(d.status_views, STATUS_VIEWS_DEFAULT);
         // 預設值本身就是整理過的樣子（照檢視選單的順序）
         assert_eq!(clean_status_views(STATUS_VIEWS_DEFAULT), STATUS_VIEWS_DEFAULT);

@@ -7,7 +7,7 @@
 //! 側欄可以收合成只剩圖示（見 tree/rail.rs）。
 
 mod rail;
-pub(super) use rail::{paint_place_sample, paint_rail_sample, rail_width};
+pub(super) use rail::{paint_place_sample, paint_size_sample, rail_width};
 
 use super::app::{self, id, App, NavKind, Node, NodeKind, WorkerMsg, WM_APP_TREE_RESET};
 use super::anim;
@@ -92,8 +92,8 @@ pub(super) struct SectionDrag {
     slot: Option<usize>,
 }
 
-/// 緊湊排列時每一層的縮排（也是展開箭頭的寬度）
-const COMPACT_INDENT: i32 = 10;
+/// 緊湊排列時每一層的縮排（也是展開箭頭的寬度）：圖示的左緣剛好對齊標籤標題
+const COMPACT_INDENT: i32 = 14;
 /// 側欄的列高與文字上下的留白（邏輯像素）：平常、緊湊排列
 const ROW: (i32, i32) = (36, 16);
 const COMPACT_ROW: (i32, i32) = (28, 8);
@@ -147,26 +147,20 @@ impl App {
         send(self.tree, TVM_SETTEXTCOLOR, 0, p.sidebar_ink as LPARAM);
         send(self.tree, TVM_SETLINECOLOR, 0, p.sidebar_muted as LPARAM);
         // 列高至少容得下內容文字（文字調大時跟著加高）；收合時跟著圖示大小
-        let (row_h, room) = if self.tree_compact() { COMPACT_ROW } else { ROW };
-        let item_h = if self.rail() { self.rail_row_height() } else { self.s(row_h).max(self.theme.fonts.body_height + self.s(room)) };
+        let compact = self.tree_compact();
+        let (row_h, room) = if compact { COMPACT_ROW } else { ROW };
+        // 圖示放大時也跟著加高
+        let item_h = if self.rail() { self.rail_row_height() } else { self.s(row_h).max(self.theme.fonts.body_height + self.s(room)).max(self.icons.tree_slot + self.s(room / 2)) };
         send(self.tree, TVM_SETITEMHEIGHT, item_h as usize, 0);
         // 「側欄緊湊排列」：列高較矮，每一層只縮排一點，展開箭頭緊貼圖示（像檔案總管）
-        let compact = self.tree_compact();
-        if compact {
-            send(self.tree, TVM_SETINDENT, self.s(COMPACT_INDENT) as usize, 0);
-        } else if self.tree_compacted {
-            send(self.tree, TVM_SETINDENT, (self.icons.tree_slot + self.tree_indent_extra).max(0) as usize, 0);
-        }
-        self.tree_compacted = compact;
-        // 縮排小到最上層的箭頭放不下時，最上層也留一格給它（TVS_LINESATROOT；不畫線，整列是自己畫的）
-        let root_button = compact && (send(self.tree, TVM_GETINDENT, 0, 0) as i32) < self.s(16);
+        // 圖示放大時縮排不變（樹狀圖自己會跟著圖示加寬）
+        let indent = if compact { self.s(COMPACT_INDENT) } else { self.s(crate::win::icons::TREE_SLOT) + self.tree_indent_extra };
+        send(self.tree, TVM_SETINDENT, indent.max(0) as usize, 0);
         // 收合時名稱用自己的提示框（rail_hover），關掉樹狀圖內建的那一個
         unsafe {
             let style = GetWindowLongPtrW(self.tree, GWL_STYLE);
             let tips = TVS_NOTOOLTIPS as isize;
-            let root = TVS_LINESATROOT as isize;
-            let mut want = if self.rail() { style | tips } else { style & !tips };
-            want = if root_button { want | root } else { want & !root };
+            let want = if self.rail() { style | tips } else { style & !tips };
             if want != style {
                 SetWindowLongPtrW(self.tree, GWL_STYLE, want);
             }
@@ -1010,6 +1004,7 @@ impl App {
             self.draw_rail_row(hdc, item, row, hot);
             return;
         }
+        self.sync_tree_fonts();
         let p = self.theme.pal;
         let f = &self.theme.fonts;
         theme::fill(hdc, &row, p.sidebar);
@@ -1054,16 +1049,13 @@ impl App {
             return;
         }
 
-        // 樹狀圖算好的文字位置（TVM_GETITEMRECT 只取文字範圍：RECT 開頭先放項目代碼）
-        let mut tr = RECT::default();
-        (&mut tr as *mut RECT as *mut HTREEITEM).write_unaligned(item);
-        if send(self.tree, TVM_GETITEMRECT, 1, &mut tr as *mut RECT as LPARAM) == 0 {
-            return;
-        }
+        // 圖示緊接在這一層的縮排後面。不用樹狀圖算的文字位置：縮排比圖示窄時它會在圖示左邊補空白，
+        // 而展開箭頭的感應範圍仍照縮排算，兩邊會對不上
+        let indent = send(self.tree, TVM_GETINDENT, 0, 0) as i32;
         let slot = self.icons.tree_slot;
-        let icon_right = tr.left - self.s(3);
-        let icon_top = row.top + (row.height() - slot) / 2;
-        let icon = RECT { left: icon_right - slot, top: icon_top, right: icon_right, bottom: icon_top + slot };
+        // 6：樹狀圖在圖示與文字前面各固定留 3 像素（不跟 DPI 放大），位置和它算的一樣
+        let icon = RECT::new(row.left + self.tree_level(item) * indent + 6 - self.s(3), row.top + (row.height() - slot) / 2, slot, slot);
+        let text_left = icon.right + self.s(3);
 
         if kind == Some(NodeKind::Info) {
             let r = RECT { left: icon.left, right: row.right - self.s(8), ..row };
@@ -1091,10 +1083,6 @@ impl App {
         it.hItem = item;
         send(self.tree, TVM_GETITEMW, 0, &mut it as *mut TVITEMW as LPARAM);
         if it.cChildren != 0 {
-            let mut indent = send(self.tree, TVM_GETINDENT, 0, 0) as i32;
-            if !self.tree_compact() {
-                indent = indent.max(self.s(16));
-            }
             let br = RECT { left: icon.left - indent, top: row.top, right: icon.left, bottom: row.bottom };
             let g = if expanded { glyph::SORT_DOWN } else { glyph::CHEVRON_RIGHT };
             theme::draw_text(hdc, &g.to_string(), &br, f.icon_small, p.sidebar_muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1104,12 +1092,12 @@ impl App {
             let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Device) | Some(NodeKind::Recent) | Some(NodeKind::Projects) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc) | Some(NodeKind::Network));
             // 自訂的圖片或系統的小圖示（和清單一樣大），不加底色方塊；沒有時畫簡約的
             let pinned = matches!(kind, Some(NodeKind::Favorite { .. }));
-            if !placeicons::look(place, &node.path, pinned).is_some_and(|l| placeicons::draw(hdc, &icon, &l, self.s(16))) {
+            if !placeicons::look(place, &node.path, pinned).is_some_and(|l| placeicons::draw(hdc, &icon, &l, self.tree_icon_px(16))) {
                 self.draw_place_icon(hdc, &icon, place, badge, fill);
             }
         }
 
-        let mut text = RECT { left: tr.left + self.s(2), right: row.right - self.s(10), ..row };
+        let mut text = RECT { left: text_left + self.s(2), right: row.right - self.s(10), ..row };
         let font = if selected { f.body_bold } else { f.body };
         if merge {
             // 右邊寫放開會怎樣；側欄窄到放不下名稱時只靠外框
@@ -1176,6 +1164,35 @@ impl App {
         }
     }
 
+    /// 在第幾層（標籤標題是 0）
+    fn tree_level(&self, item: HTREEITEM) -> i32 {
+        let up = |i: HTREEITEM| send(self.tree, TVM_GETNEXTITEM, TVGN_PARENT, i) as HTREEITEM;
+        std::iter::successors(Some(up(item)), |&i| Some(up(i))).take_while(|&i| i != 0).count() as i32
+    }
+
+    /// 側欄圖示裡的長度（邏輯像素）照「側欄圖示大小」放大
+    fn tree_icon_px(&self, v: i32) -> i32 {
+        self.s(v * self.settings.tree_icon_size as i32 / 100)
+    }
+
+    /// 圖示大小或 DPI 換了：重建側欄圖示的字型
+    fn sync_tree_fonts(&mut self) {
+        let (pct, dpi) = (self.settings.tree_icon_size, self.theme.dpi);
+        let key = if pct == 100 { 0 } else { (pct as u64) << 32 | dpi as u64 };
+        if self.tree_fonts.0 == key {
+            return;
+        }
+        for font in self.tree_fonts.1 {
+            if font != 0 {
+                unsafe {
+                    DeleteObject(font);
+                }
+            }
+        }
+        let make = |points: i32| if key == 0 { 0 } else { theme::icon_font(self.theme.fonts.icon_face, points, pct, dpi) };
+        self.tree_fonts = (key, [make(11), make(8)]);
+    }
+
     /// 位置圖示：最上層（常用位置、磁碟）放在淡色圓角方塊裡，子資料夾只畫彩色圖形。
     unsafe fn draw_place_icon(&self, hdc: HDC, icon: &RECT, place: Place, badge: bool, background: COLORREF) {
         let p = &self.theme.pal;
@@ -1185,12 +1202,14 @@ impl App {
         let color = if p.dark { theme::blend(rgb(255, 255, 255), base, 0.2) } else { base };
         if badge {
             let tint = theme::blend(color, background, if p.dark { 0.26 } else { 0.18 });
-            theme::round_rect(hdc, &icon, self.s(7), Some(tint), None);
+            theme::round_rect(hdc, &icon, self.tree_icon_px(7), Some(tint), None);
         }
         if let Some(stroke) = cloud_stroke(place) {
-            super::smooth::cloud(hdc, &icon, self.s(if badge { 14 } else { 15 }), stroke, color);
+            super::smooth::cloud(hdc, &icon, self.tree_icon_px(if badge { 14 } else { 15 }), stroke, color);
         } else {
-            let font = if badge { self.theme.fonts.icon_small } else { self.theme.fonts.icon };
+            let f = &self.theme.fonts;
+            let [icon_font, small_font] = if self.tree_fonts.0 == 0 { [f.icon, f.icon_small] } else { self.tree_fonts.1 };
+            let font = if badge { small_font } else { icon_font };
             theme::draw_text(hdc, &g.to_string(), &icon, font, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }

@@ -54,12 +54,12 @@ unsafe fn draw_tag(hdc: HDC, t: &theme::Theme, icon: &RECT, tag: &str, color: CO
     theme::draw_text(hdc, tag, &r, f.small_bold, p.sidebar_ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 
-/// 設定裡「收合側欄的圖示大小」旁的預覽：常用位置、資料夾、磁碟各一個，和側欄上一樣大
-pub(in crate::win) unsafe fn paint_rail_sample(hdc: HDC, area: RECT, percent: u32) {
+/// 設定裡圖示大小的預覽：常用位置、資料夾、磁碟各一個，和側欄上一樣大。`rail`：收合的側欄（有小標籤），否則是展開的
+pub(in crate::win) unsafe fn paint_size_sample(hdc: HDC, area: RECT, percent: u32, rail: bool) {
     let t = app::theme();
     let p = &t.pal;
     theme::round_rect(hdc, &area, t.s(10), Some(p.sidebar), Some(p.line));
-    let size = t.s(badge(percent));
+    let size = t.s(if rail { badge(percent) } else { crate::win::icons::TREE_SLOT * percent as i32 / 100 });
     let font = theme::icon_font_px(t.fonts.icon_face, size * 52 / 100);
     let mut x = area.left + t.s(14);
     let y = (area.top + area.bottom - size) / 2;
@@ -71,7 +71,7 @@ pub(in crate::win) unsafe fn paint_rail_sample(hdc: HDC, area: RECT, percent: u3
         let icon = RECT::new(x, y, size, size);
         let drawn = placeicons::look(place, &sample_path(place), false).is_some_and(|l| placeicons::draw(hdc, &icon, &l, windows_px(size)));
         let color = if drawn { p.sidebar_muted } else { draw_badge(hdc, t, &icon, place, p.sidebar, font) };
-        if let Some(tag) = tag {
+        if let Some(tag) = tag.filter(|_| rail) {
             draw_tag(hdc, t, &icon, tag, color);
         }
         x += size + t.s(14);

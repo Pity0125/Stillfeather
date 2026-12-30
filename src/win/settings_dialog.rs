@@ -298,7 +298,7 @@ fn view_pill_text(m: ViewMode) -> &'static str {
     }
 }
 
-/// 四種大小，各有四個級距、一個下拉選單與一塊預覽
+/// 五種大小，各有四個級距、一個下拉選單與一塊預覽
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SizeKind {
     Text,
@@ -306,9 +306,11 @@ enum SizeKind {
     Menu,
     /// 收合側欄的圖示（在「側欄」）
     Rail,
+    /// 展開的側欄的圖示（在「側欄」）
+    Tree,
 }
 
-const SIZE_KINDS: [SizeKind; 4] = [SizeKind::Text, SizeKind::Icon, SizeKind::Menu, SizeKind::Rail];
+const SIZE_KINDS: [SizeKind; 5] = [SizeKind::Text, SizeKind::Icon, SizeKind::Menu, SizeKind::Rail, SizeKind::Tree];
 
 impl SizeKind {
     fn steps(self) -> &'static [u32; 4] {
@@ -316,7 +318,7 @@ impl SizeKind {
             SizeKind::Text => &TEXT_SIZES,
             SizeKind::Icon => &ICON_SIZES,
             SizeKind::Menu => &MENU_SIZES,
-            SizeKind::Rail => &RAIL_SIZES,
+            SizeKind::Rail | SizeKind::Tree => &RAIL_SIZES,
         }
     }
 
@@ -326,6 +328,7 @@ impl SizeKind {
             SizeKind::Icon => s.icon_size,
             SizeKind::Menu => s.menu_size,
             SizeKind::Rail => s.rail_icon_size,
+            SizeKind::Tree => s.tree_icon_size,
         }
     }
 
@@ -431,10 +434,10 @@ struct State {
     nav_lines: [i32; 3],
     /// 各分類的控制項（切換分類時顯示或隱藏）
     pages: [Vec<HWND>; PAGES],
-    size_menus: [HWND; 4],
+    size_menus: [HWND; 5],
     /// 選到的大小（百分比）與各塊預覽的位置（依 [`SizeKind`]）
-    size_choice: std::cell::Cell<[u32; 4]>,
-    size_previews: [RECT; 4],
+    size_choice: std::cell::Cell<[u32; 5]>,
+    size_previews: [RECT; 5],
     /// 狀態列檢視按鈕的八個選項與下面的說明
     view_pills: [HWND; 8],
     views_note: HWND,
@@ -1163,6 +1166,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             controls::set_checked(st.drive_space, s.sidebar_drive_space);
             controls::set_checked(st.sidebar_compact, s.sidebar_compact);
             set_window_text(st.sidebar, &s.sidebar_width.to_string());
+            set_size(st, SizeKind::Tree, s.tree_icon_size);
             set_size(st, SizeKind::Rail, s.rail_icon_size);
         }
         P_THEME => {
@@ -2029,6 +2033,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.icon_size = st.size(SizeKind::Icon);
     s.menu_size = st.size(SizeKind::Menu);
     s.rail_icon_size = st.size(SizeKind::Rail);
+    s.tree_icon_size = st.size(SizeKind::Tree);
     s.status_views = checked_views(st);
     s.hidden_columns = st.columns.iter().zip(OPTIONAL_COLUMNS).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, col)| col).collect();
     s.theme_mode = st.segments.iter().position(|h| controls::is_checked(*h)).map_or(ThemeMode::System, |i| THEMES[i]);
@@ -2169,9 +2174,9 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         brand_tabs: [0; 3],
         nav_lines: [0; 3],
         pages: Default::default(),
-        size_menus: [0; 4],
+        size_menus: [0; 5],
         size_choice: std::cell::Cell::new(SIZE_KINDS.map(|k| k.of(current))),
-        size_previews: [RECT::default(); 4],
+        size_previews: [RECT::default(); 5],
         view_pills: [0; 8],
         columns: [0; 10],
         views_note: 0,
@@ -2752,12 +2757,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         st.sidebar_compact = h;
         let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width", "サイドバーの幅"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels", "{SIDEBAR_MIN}–{SIDEBAR_MAX} ピクセル"), y);
         st.sidebar = h;
+        let sample_h = |px: i32| scale(px * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12);
+        let y = size_row(&mut st, p, SizeKind::Tree, tr!("側欄圖示大小", "Sidebar icon size", "サイドバーのアイコンサイズ"), glyph::SIDEBAR, tr!("側欄展開時的圖示；放大時列高跟著加高", "Icons in the open sidebar; rows grow to fit", "サイドバーを開いているときのアイコン。大きくすると行も高くなります"), sample_h(super::icons::TREE_SLOT), y);
         let toggle_key = app::app_opt().and_then(|a| a.keymap.combos(feather_core::keymap::Cmd::ToggleSidebar).first().map(|c| c.label()));
         let rail_note = match toggle_key {
             Some(key) => trf!("按側欄右緣的小箭頭或 {}，把側欄收合成圖示", "The arrow on the sidebar's edge or {} collapses it to icons", "サイドバーの端の矢印または {} で、サイドバーをアイコン表示に折りたたみます", key),
             None => tr!("按側欄右緣的小箭頭，把側欄收合成圖示", "The arrow on the sidebar's edge collapses it to icons", "サイドバーの端の矢印で、サイドバーをアイコン表示に折りたたみます").to_string(),
         };
-        let y = size_row(&mut st, p, SizeKind::Rail, tr!("收合側欄圖示大小", "Collapsed icon size", "折りたたみ時のアイコンサイズ"), glyph::SIDEBAR, &rail_note, scale(28 * RAIL_SIZES[3] as i32 / 100, t.dpi) + k(12), y);
+        let y = size_row(&mut st, p, SizeKind::Rail, tr!("收合側欄圖示大小", "Collapsed icon size", "折りたたみ時のアイコンサイズ"), glyph::SIDEBAR, &rail_note, sample_h(28), y);
         debug_assert!(y - k(14) <= bar_top, "側欄放不下：{y} > {bar_top}");
     }
 
@@ -3314,7 +3321,10 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     P_TEXT => paint_preview(buf.hdc, st),
                     P_BROWSE => paint_icon_preview(buf.hdc, st),
                     P_MENU => paint_menu_preview(buf.hdc, st),
-                    P_SIDEBAR => super::tree::paint_rail_sample(buf.hdc, st.size_previews[SizeKind::Rail as usize], st.size(SizeKind::Rail)),
+                    P_SIDEBAR => {
+                        super::tree::paint_size_sample(buf.hdc, st.size_previews[SizeKind::Tree as usize], st.size(SizeKind::Tree), false);
+                        super::tree::paint_size_sample(buf.hdc, st.size_previews[SizeKind::Rail as usize], st.size(SizeKind::Rail), true);
+                    }
                     _ => {}
                 }
                 for y in st.nav_lines {
@@ -3343,7 +3353,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             match cid {
                 c if (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&c) => show_page(hwnd, st, (c - NAV_FIRST) as usize),
-                c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + 4).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
+                c if (SIZE_MENU_FIRST..SIZE_MENU_FIRST + SIZE_KINDS.len() as u16).contains(&c) => pick_size(hwnd, st, SIZE_KINDS[(c - SIZE_MENU_FIRST) as usize]),
                 TAB_THEME => show_page(hwnd, st, P_THEME),
                 TAB_LOGO => show_page(hwnd, st, P_BRAND),
                 TAB_BACKGROUND => show_page(hwnd, st, P_BACKGROUND),

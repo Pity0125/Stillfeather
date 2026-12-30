@@ -613,6 +613,7 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 | Text size (file names, sidebar, tabs, menus, dialogs) | Text & language | 100–150%, also from the View menu |
 | Toolbar icon size | Browsing | 100–175% |
 | Right-click menu size | Right-click menu | 100–150% |
+| Sidebar icon size | Sidebar | 100–175% (open sidebar) |
 | Collapsed sidebar icon size | Sidebar | 100–175% |
 | Compact list | Browsing | Shorter rows, more on screen |
 | Compact sidebar | Sidebar | Shorter rows, arrows next to the icons and a smaller indent per level, like File Explorer |

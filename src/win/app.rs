@@ -894,10 +894,10 @@ pub struct App {
     pub(super) list_wash: [COLORREF; 2],
     pub(super) tree_fx: RowFx<HTREEITEM>,
     pub(super) tree_top: HTREEITEM,
-    /// 樹狀圖自己決定的縮排比圖示格寬多少（關掉「側欄緊湊排列」時還原用）
+    /// 樹狀圖自己決定的縮排比圖示格寬多少（平常的縮排用）
     pub(super) tree_indent_extra: i32,
-    /// 樹狀圖現在是緊湊排列的縮排
-    pub(super) tree_compacted: bool,
+    /// 側欄圖示的字型（一般、小）與它們的大小（百分比、DPI 合成一個數）；圖示大小是 100% 時用 `Fonts` 的，不建立
+    pub(super) tree_fonts: (u64, [HFONT; 2]),
     /// 查過沒有子資料夾、拿掉了展開箭頭的節點（見 `apply_arrows`）
     pub(super) tree_leaves: std::collections::HashSet<HTREEITEM>,
     /// 側欄反白目前對齊的位置（資料夾路徑或最近使用的檔案；見 `sync_sidebar_selection`）

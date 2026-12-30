@@ -19,6 +19,9 @@ const BLANK_KEY: &str = "\\blank";
 /// 系統影像清單裡指定的圖示：「\\sys:索引」
 const SYS_PREFIX: &str = "\\sys:";
 
+/// 側欄圖示一格的邊長（邏輯像素，圖示大小 100% 時）
+pub const TREE_SLOT: i32 = 22;
+
 pub struct Icons {
     pub list: HIMAGELIST,
     pub tree: HIMAGELIST,
@@ -44,8 +47,9 @@ pub struct Icons {
 }
 
 impl Icons {
-    /// `text_px`：清單文字（`Fonts::body`）的單行高度；文字調大時列高跟著加高，字才不會被切掉
-    pub fn new(dpi: u32, compact: bool, text_px: i32) -> Icons {
+    /// `tree_pct`：側欄圖示的大小（百分比）。`text_px`：清單文字（`Fonts::body`）的單行高度；文字調大時列高跟著加高，字才不會被切掉
+    pub fn new(dpi: u32, compact: bool, text_px: i32, tree_pct: u32) -> Icons {
+        let tree_slot = scale(TREE_SLOT * tree_pct as i32 / 100, dpi);
         let icon_px = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
         let row_px = if compact { icon_px + scale(4, dpi) } else { (icon_px + scale(8, dpi)).max(scale(28, dpi)) };
         let row_px = row_px.max(text_px + scale(if compact { 6 } else { 12 }, dpi));
@@ -53,7 +57,7 @@ impl Icons {
         let (list, tree) = unsafe {
             (
                 (cc.image_list_create)(icon_px, row_px, ILC_COLOR32 | ILC_MASK, 32, 32),
-                (cc.image_list_create)(scale(22, dpi), scale(22, dpi), ILC_COLOR32 | ILC_MASK, 1, 1),
+                (cc.image_list_create)(tree_slot, tree_slot, ILC_COLOR32 | ILC_MASK, 1, 1),
             )
         };
         let mut icons = Icons {
@@ -63,7 +67,7 @@ impl Icons {
             icon_px,
             row_px,
             tree_blank: I_IMAGENONE,
-            tree_slot: scale(22, dpi),
+            tree_slot,
             big: [0; 2],
             big_px: [0; 2],
             order: Vec::new(),

@@ -134,7 +134,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     let (ws, first) = Workspace::new();
     let mut tabs_map = HashMap::new();
     tabs_map.insert(first, Tab::new());
-    let icons = Icons::new(theme.dpi, settings.compact_rows, theme.fonts.body_height);
+    let icons = Icons::new(theme.dpi, settings.compact_rows, theme.fonts.body_height, settings.tree_icon_size);
     // 程式要求一律顯示隱藏的項目（FOS_FORCESHOWHIDDEN）
     let show_hidden = settings.show_hidden || pick.as_ref().is_some_and(|p| p.req.show_hidden);
     let default_view = settings.view_mode;
@@ -254,7 +254,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         tree_fx: RowFx::default(),
         tree_top: 0,
         tree_indent_extra: 0,
-        tree_compacted: false,
+        tree_fonts: (0, [0; 2]),
         tree_leaves: Default::default(),
         sidebar_key: None,
         tree_keyboard: false,
