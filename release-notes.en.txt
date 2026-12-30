@@ -1,7 +1,4 @@
-Background picture all the way to the top:
-• With a background picture on, it now runs behind the minimize and close buttons instead of stopping at a plain strip; to keep the standard title bar, turn it off in Settings › Personalization › Background
-• The title bar can have its own blur
-• Lock a tab: right-click it and choose "Lock tab" so it can't be closed by accident and is still there next time
-• Right-click the preview, an empty part of the list, the column headings, the sidebar or a tab to open its settings
-• The Name column widens to fit the longest file name
-• Fixed the toolbar flashing black when changing folders with a background picture on
+Custom icons:
+• Use your own pictures for the icons in the sidebar, tabs and This PC: 22 places in all, including Desktop, Downloads, drives and the Recycle Bin
+• Turn on "Custom icons" in Settings › Personalization › Theme & colors, then press "Choose icons…"; it's off by default
+• Places you don't change keep their current style, and exporting your settings includes your icons

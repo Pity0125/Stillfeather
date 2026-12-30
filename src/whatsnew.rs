@@ -15,6 +15,14 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.8.3",
+        items: &[(
+            "側欄、分頁和「本機」頁上的圖示可以換成自己的圖片：在「設定 › 個人化 › 主題與顏色」勾選「自訂圖示」。",
+            "Use your own pictures for the icons in the sidebar, tabs and This PC: turn on Custom icons in Settings › Personalization › Theme & colors.",
+            "サイドバー、タブ、「PC」のアイコンを自分の画像に変えられます（設定 › 個人用設定 › テーマと色 ›「カスタムアイコン」）。",
+        )],
+    },
+    Release {
         version: "0.2.8.2",
         items: &[(
             "背景圖一路鋪到視窗最上面，標題列可以另外調模糊，也可以換回 Windows 原本的：「設定 › 個人化 › 背景」。",
