@@ -291,7 +291,9 @@ try {
             # 救援腳本：Stillfeather 打不開、或安裝資料夾被直接刪掉時，用它改回 Windows 檔案總管
             Copy-Item -Force (Join-Path $root 'RestoreExplorer.cmd') $dist
             Write-Host ''
-            Write-Host "發佈：在 GitHub 建立標籤 v$version 的正式版 Release，上傳 dist 裡的 StillfeatherSetup.exe、update.json、update.json.sig 與 RestoreExplorer.cmd 四個檔案。"
+            # 四段的版本號是 Beta 版：以 pre-release 發佈，只有開了「接收 Beta 版更新」的人會收到
+            $kind = if (($version -split '\.').Count -gt 3) { 'Beta 版 Release（一定要勾「Set as a pre-release」）' } else { '正式版 Release' }
+            Write-Host "發佈：在 GitHub 建立標籤 v$version 的$kind，上傳 dist 裡的 StillfeatherSetup.exe、update.json、update.json.sig 與 RestoreExplorer.cmd 四個檔案。"
             Write-Host '發佈前先把 StillfeatherSetup.exe 丟到 https://www.virustotal.com 掃描一次（見 DEVELOPMENT.md「發佈新版本」）。'
         } else {
             Write-Host '沒有產生 update.json：Cargo.toml 的 repository 還沒填 GitHub 專案網址（例如 https://github.com/帳號/專案）。' -ForegroundColor Yellow

@@ -390,6 +390,8 @@ pub struct Settings {
     pub view_mode: ViewMode,
     /// 有新版本時提醒（Rust 版專用）；設定裡的「不要啟用更新提醒」就是把它關掉
     pub update_reminders: bool,
+    /// 也收 Beta 版（四段的版本號）的更新；沒開就只收大版本
+    pub update_beta: bool,
     /// 開啟 Stillfeather 時要開什麼（Rust 版專用；舊版的「RestoreTabs」開著就是上次的分頁）
     pub startup: Startup,
     /// `Startup::Folders` 時要開的資料夾，依分頁順序（見 [`clean_startup_folders`]）
@@ -514,6 +516,7 @@ impl Default for Settings {
             personalize_collapsed: false,
             view_mode: ViewMode::Details,
             update_reminders: true,
+            update_beta: false,
             startup: Startup::Restore,
             startup_folders: Vec::new(),
             start_folder: None,
@@ -843,6 +846,7 @@ impl Settings {
             ("DoubleClickUp", &mut s.double_click_up),
             ("PersonalizeCollapsed", &mut s.personalize_collapsed),
             ("UpdateReminders", &mut s.update_reminders),
+            ("UpdateBeta", &mut s.update_beta),
             ("RestoreTabs", &mut restore_tabs),
             ("MediaFolderIcons", &mut s.media_folder_icons),
             ("ShowFolderSizes", &mut s.show_folder_sizes),
@@ -1046,6 +1050,8 @@ impl Settings {
             let title_blur = bg.title_blur.map_or(String::new(), |n| format!("\n  \"BackgroundTitleBlur\": {n},"));
             format!("\n  \"Background\": {},\n  \"BackgroundOpacity\": {},\n  \"BackgroundBlur\": {},\n  \"BackgroundAlign\": {},\n  \"BackgroundTitleBar\": {},{title_blur}", bg.enabled, bg.opacity, bg.blur, json::quote(bg.align.key()), bg.title_bar)
         };
+        // 沒開的人設定檔不變
+        let background = if self.update_beta { format!("{background}\n  \"UpdateBeta\": true,") } else { background };
         let startup_folders = format!("[{}]", self.startup_folders.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(", "));
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
         let collapsed = format!("[{}]", self.collapsed_sections.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
@@ -1264,6 +1270,7 @@ mod tests {
             personalize_collapsed: true,
             view_mode: ViewMode::Tiles,
             update_reminders: false,
+            update_beta: true,
             startup: Startup::Folders,
             startup_folders: vec![r"D:\工作".into(), paths::DRIVES_PAGE.into()],
             start_folder: Some(r"D:\工作".into()),
@@ -1596,6 +1603,16 @@ mod tests {
         assert!(Settings::from_json("{}").unwrap().update_reminders);
         let s = Settings { update_reminders: false, ..Settings::default() };
         assert!(!Settings::from_json(&s.to_json()).unwrap().update_reminders);
+    }
+
+    #[test]
+    fn update_beta_is_off_by_default() {
+        assert!(!Settings::from_json("{}").unwrap().update_beta);
+        assert!(!Settings::default().to_json().contains("UpdateBeta"));
+        let mut s = Settings { update_beta: true, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()).unwrap(), s);
+        s.background.enabled = true;
+        assert_eq!(Settings::from_json(&s.to_json()).unwrap(), s);
     }
 
     #[test]

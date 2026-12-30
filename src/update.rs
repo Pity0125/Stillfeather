@@ -17,6 +17,8 @@ pub const MANIFEST_FILE: &str = "update.json";
 /// 自動檢查的間隔：每天開啟時最多檢查一次
 pub const CHECK_INTERVAL_SECS: u64 = 20 * 3600;
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+/// 發佈清單（一版約 15 KB）
+pub const MAX_RELEASES_BYTES: u64 = 4 * 1024 * 1024;
 /// update.json 的簽章檔：網址是 update.json 的網址加上這個字尾
 pub const SIGNATURE_SUFFIX: &str = ".sig";
 pub const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
@@ -37,6 +39,30 @@ const MAX_URL_LEN: usize = 2048;
 pub fn manifest_url(repository: &str) -> Option<String> {
     let (owner, repo) = github_repo(repository)?;
     Some(format!("https://github.com/{owner}/{repo}/releases/latest/download/{MANIFEST_FILE}"))
+}
+
+/// 收 Beta 版時讀的發佈清單（GitHub API，新的在前面）：Beta 版以 pre-release 發佈，`releases/latest` 不會指到它
+pub fn releases_url(repository: &str) -> Option<String> {
+    let (owner, repo) = github_repo(repository)?;
+    Some(format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=20"))
+}
+
+/// 發佈清單裡版本最新的一個（Beta 與正式版都算）的 update.json 網址；沒有附 update.json 的略過。
+/// 讀不懂清單時回傳 Err，沒有可用的版本是 Ok(None)
+pub fn newest_release(repository: &str, text: &str) -> Result<Option<String>, String> {
+    let bad = || tr!("看不懂 GitHub 的發佈清單。", "Couldn't read the release list from GitHub.", "GitHubのリリース一覧を読み取れませんでした。").to_string();
+    let (owner, repo) = github_repo(repository).ok_or_else(bad)?;
+    let Ok(Value::Arr(releases)) = json::parse(text) else { return Err(bad()) };
+    let newest = releases.iter().filter_map(|r| {
+        let Some(Value::Str(tag)) = r.get("tag_name") else { return None };
+        // 標籤會放進網址
+        let safe = tag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+        let draft = matches!(r.get("draft"), Some(Value::Bool(true)));
+        let Some(Value::Arr(assets)) = r.get("assets") else { return None };
+        let ready = assets.iter().any(|a| matches!(a.get("name"), Some(Value::Str(n)) if n == MANIFEST_FILE));
+        (safe && !draft && ready).then_some((Version::parse(tag)?, tag))
+    });
+    Ok(newest.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, tag)| format!("https://github.com/{owner}/{repo}/releases/download/{tag}/{MANIFEST_FILE}")))
 }
 
 fn github_repo(repository: &str) -> Option<(&str, &str)> {
@@ -139,6 +165,11 @@ impl Version {
         };
         Some(Version { parts, pre })
     }
+}
+
+/// Beta 版：四段的版本號（`0.2.9.1`）或預覽版（`0.3.0-beta.1`）。三段以內的是大版本
+pub fn is_beta(version: &str) -> bool {
+    Version::parse(version).is_some_and(|v| v.parts.len() > 3 || !v.pre.is_empty())
 }
 
 impl Ord for Version {
@@ -284,8 +315,9 @@ pub enum Offer {
     Skipped,
 }
 
-pub fn offer(current: &str, m: &Manifest, skipped: Option<&str>, manual: bool) -> Offer {
-    if !is_newer(&m.version, current) {
+/// `beta`：使用者要收 Beta 版。沒有的話只提醒大版本（發佈 Beta 時忘了勾 pre-release 也不會跳出來）
+pub fn offer(current: &str, m: &Manifest, skipped: Option<&str>, manual: bool, beta: bool) -> Offer {
+    if !is_newer(&m.version, current) || (!beta && is_beta(&m.version)) {
         Offer::UpToDate
     } else if !manual && skipped.is_some_and(|s| Version::parse(s) == Version::parse(&m.version)) {
         Offer::Skipped
@@ -587,6 +619,7 @@ mod tests {
 
     #[test]
     fn offers() {
+        let offer = |current, m, skipped, manual| super::offer(current, m, skipped, manual, false);
         let m = parse_manifest(&manifest_json("0.2.0", "https://a/b", SHA, "1", "")).unwrap();
         assert_eq!(offer("0.1.0", &m, None, false), Offer::Newer);
         assert_eq!(offer("0.2.0", &m, None, false), Offer::UpToDate);
@@ -595,6 +628,44 @@ mod tests {
         assert_eq!(offer("0.1.0", &m, Some("v0.2"), false), Offer::Skipped, "同一個版本的不同寫法");
         assert_eq!(offer("0.1.0", &m, Some("0.2.0"), true), Offer::Newer, "手動檢查不管略過");
         assert_eq!(offer("0.1.0", &m, Some("0.1.5"), false), Offer::Newer, "略過的是舊的版本");
+    }
+
+    #[test]
+    fn beta_versions() {
+        for v in ["0.2.9.1", "v0.2.9.1", "0.3.0-beta.1"] {
+            assert!(is_beta(v), "{v}");
+        }
+        for v in ["0.2.9", "v0.3.0", "1.0", "abc"] {
+            assert!(!is_beta(v), "{v}");
+        }
+        let manifest = |v| parse_manifest(&manifest_json(v, "https://a/b", SHA, "1", "")).unwrap();
+        let (beta, big) = (manifest("0.2.9.1"), manifest("0.2.10"));
+        for manual in [false, true] {
+            assert_eq!(super::offer("0.2.9", &beta, None, manual, false), Offer::UpToDate, "沒勾就不收 Beta");
+            assert_eq!(super::offer("0.2.9", &beta, None, manual, true), Offer::Newer);
+            // 用著 Beta 的人取消勾選：等下一個大版本
+            assert_eq!(super::offer("0.2.9.1", &big, None, manual, false), Offer::Newer);
+            assert_eq!(super::offer("0.2.9.1", &manifest("0.2.9"), None, manual, false), Offer::UpToDate, "不會退回舊的大版本");
+        }
+    }
+
+    #[test]
+    fn newest_of_release_list() {
+        let repo = "https://github.com/a/b";
+        let release = |tag: &str, draft: bool, asset: &str| format!(r#"{{"tag_name":"{tag}","draft":{draft},"prerelease":true,"assets":[{{"name":"StillfeatherSetup.exe"}},{{"name":"{asset}"}}]}}"#);
+        let list = |items: &[String]| newest_release(repo, &format!("[{}]", items.join(",")));
+        let url = |tag: &str| Ok(Some(format!("https://github.com/a/b/releases/download/{tag}/update.json")));
+        let ok = |tag: &str| release(tag, false, MANIFEST_FILE);
+        // 看版本，不看順序；Beta 和大版本一起比
+        assert_eq!(list(&[ok("v0.2.9"), ok("v0.2.9.2"), ok("v0.2.9.1")]), url("v0.2.9.2"));
+        assert_eq!(list(&[ok("v0.2.9.2"), ok("v0.2.10")]), url("v0.2.10"));
+        // 草稿、還沒附上 update.json、標籤不是版本或不能放進網址的略過
+        assert_eq!(list(&[ok("v0.2.9"), release("v0.3.0", true, MANIFEST_FILE), release("v0.3.1", false, "x"), ok("nightly"), ok("v0.4.0+/../x")]), url("v0.2.9"));
+        assert_eq!(list(&[]), Ok(None));
+        assert!(newest_release(repo, "{\"message\":\"rate limit\"}").is_err());
+        assert!(newest_release(repo, "nope").is_err());
+        assert_eq!(releases_url(repo).as_deref(), Some("https://api.github.com/repos/a/b/releases?per_page=20"));
+        assert_eq!(releases_url("https://gitlab.com/a/b"), None);
     }
 
     /// 以 Python cryptography 產生的測試向量（金鑰只用在這裡，私鑰已丟棄）。Windows 端以 CNG 驗證同一組

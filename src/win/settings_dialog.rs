@@ -16,7 +16,7 @@
 //! - 預覽：啟用快速預覽（總開關），底下是「預覽方式」下拉選單：懸停預覽或按鍵預覽
 //! - Windows 整合：設為預設檔案總管、攔截 Win+E（放在它下面，停用時就近說明原因）、
 //!   其他程式開啟或儲存檔案時也用 Stillfeather。這三項寫在登錄，不在設定檔（見 [`Integration`]）。
-//! - 關於與更新：目前版本、檢查更新、啟動時提醒更新
+//! - 關於與更新：目前版本、檢查更新、啟動時提醒更新、接收 Beta 版更新
 //! - 意見回報：寫下問題或建議按「送出」，在背景直接寄給開發者（不必填 email，見 feather_core::feedback）。
 //!   送出後可以直接關掉設定視窗，會繼續寄，寄好時主視窗的狀態列說明；沒寄出的文字下次開啟還在。
 //!   右下角的「到 GitHub 回報」是備用管道（說明寫明最好在這裡回報）：開 GitHub 的新增問題頁面，寫好的內容先複製到剪貼簿。
@@ -114,6 +114,7 @@ const PANE_ITEM_FIRST: u16 = 170;
 const T_DOWNLOADED: u16 = 68;
 const T_DEFAULT_FM: u16 = 35;
 const T_REMINDERS: u16 = 36;
+const T_BETA: u16 = 212;
 const T_PICKER: u16 = 37;
 const T_WIN_E: u16 = 38;
 const T_IN_USE: u16 = 34;
@@ -499,6 +500,7 @@ struct State {
     in_use_note: HWND,
     picker: HWND,
     reminders: HWND,
+    beta: HWND,
     /// 意見回報：文字框、「送出」、狀態（傳送中、已送出、失敗原因）
     feedback: HWND,
     feedback_send: HWND,
@@ -672,6 +674,28 @@ pub fn update_found(version: &str) -> bool {
     }
     UPDATE_READY.store(true, Ordering::Relaxed);
     true
+}
+
+/// 切換了「接收 Beta 版更新」：剛才檢查的結果不算了，「立即更新」變回「檢查更新」
+fn beta_changed() {
+    update_status("");
+    if UPDATE_READY.swap(false, Ordering::Relaxed) {
+        let button = UPDATE_BUTTON.load(Ordering::Relaxed);
+        if button != 0 {
+            set_window_text(button, check_label());
+            controls::clear_primary(button);
+            unsafe {
+                InvalidateRect(button, std::ptr::null(), 0);
+            }
+        }
+    }
+    if let Some(a) = app::app_opt() {
+        a.beta_toggled();
+    }
+}
+
+fn check_label() -> &'static str {
+    tr!("檢查更新", "Check for updates", "更新を確認")
 }
 
 /// 設定關閉後：使用者是不是按了「立即更新」（只回答一次）
@@ -1228,7 +1252,13 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             super::keylist::set_double_up(st.keys, s.double_click_up);
             sync_key_tabs(st);
         }
-        _ => controls::set_checked(st.reminders, s.update_reminders),
+        _ => {
+            controls::set_checked(st.reminders, s.update_reminders);
+            if controls::is_checked(st.beta) != s.update_beta {
+                controls::set_checked(st.beta, s.update_beta);
+                beta_changed();
+            }
+        }
     }
 }
 
@@ -2069,6 +2099,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.preview_pane_hidden = st.pane_items.iter().zip(PaneItem::ALL).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, item)| item).collect();
     s.preview_downloaded = controls::is_checked(st.downloaded);
     s.update_reminders = controls::is_checked(st.reminders);
+    s.update_beta = controls::is_checked(st.beta);
     // 超出範圍的是側欄寬度（在「側欄」）或左欄比例（在「檔案瀏覽」），其他（文字大小）在「文字與語言」；顏色在上面就檢查過了
     let page = if !(SIDEBAR_MIN..=SIDEBAR_MAX).contains(&s.sidebar_width) {
         P_SIDEBAR
@@ -2190,6 +2221,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         in_use_note: 0,
         picker: 0,
         reminders: 0,
+        beta: 0,
         feedback: 0,
         feedback_send: 0,
         feedback_note: 0,
@@ -3054,12 +3086,12 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         y += row_h + k(10);
         // 英文的「Check for updates」比較長
         let check_w = k(tr!(110, 150, 150));
-        check = button(dlg, CHECK_UPDATES, Kind::Text, tr!("檢查更新", "Check for updates", "更新を確認"), RECT::new(cx, y, check_w, row_h), &st.fonts);
+        check = button(dlg, CHECK_UPDATES, Kind::Text, check_label(), RECT::new(cx, y, check_w, row_h), &st.fonts);
         st.pages[p].push(check);
         update_note = note(dlg, "", RECT::new(cx + check_w + k(12), y + (row_h - note_h) / 2, right - cx - check_w - k(12), note_h), f_small);
         st.pages[p].push(update_note);
         y += row_h + k(18);
-        let (h, _) = toggle(
+        let (h, y) = toggle(
             &mut st,
             p,
             T_REMINDERS,
@@ -3069,6 +3101,17 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
             y,
         );
         st.reminders = h;
+        let (h, _) = toggle(
+            &mut st,
+            p,
+            T_BETA,
+            tr!("接收 Beta 版更新", "Get beta updates", "ベータ版の更新を受け取る"),
+            Some(tr!("Beta 版（四段版本號，例如 0.2.9.1）比較早拿到新功能和修正，但可能比較不穩定；沒勾就只收大版本（例如 0.2.9）。", "Beta versions (four-part numbers like 0.2.9.1) bring new features and fixes sooner, but may be less stable. When this is off, you only get full releases (like 0.2.9).", "ベータ版（0.2.9.1のような4つの数字のバージョン）では新機能や修正を早く使えますが、安定性が低いことがあります。オフにすると、正式版（0.2.9など）だけを受け取ります。")),
+            x0,
+            y,
+        );
+        st.beta = h;
+        controls::set_checked(h, current.update_beta);
     }
     // 意見回報：說明、多行文字框、「送出」與狀態
     {
@@ -3389,7 +3432,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                             UPDATE_NOW.store(true, Ordering::Relaxed);
                         }
                     } else {
-                        let text = if super::update::start_check(true) { tr!("正在檢查…", "Checking…", "確認中…") } else { tr!("這一版沒有設定更新來源", "This build has no update source", "このビルドには更新元がありません") };
+                        let text = if app::app().check_updates_now(controls::is_checked(st.beta)) { tr!("正在檢查…", "Checking…", "確認中…") } else { tr!("這一版沒有設定更新來源", "This build has no update source", "このビルドには更新元がありません") };
                         update_status(text);
                     }
                 }
@@ -3401,6 +3444,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 // 攔截 Win+E 只在設為預設檔案總管時有作用
                 T_DEFAULT_FM => win_e_changed(st),
+                T_BETA => beta_changed(),
                 c if c == IDOK as u16 => {
                     save(hwnd, st);
                 }
@@ -3412,7 +3456,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let edit_box = matches!(cid, ACCENT_EDIT | BG_EDIT | SIDEBAR_EDIT | SPLIT_EDIT);
             let skip = (NAV_FIRST..NAV_FIRST + PAGES as u16).contains(&cid)
                 || (KEY_TAB_FIRST..KEY_TAB_FIRST + 5).contains(&cid)
-                || matches!(cid, TAB_THEME | TAB_LOGO | TAB_BACKGROUND | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST | T_DOWNLOADED)
+                || matches!(cid, TAB_THEME | TAB_LOGO | TAB_BACKGROUND | LANG_MENU | SECOND_PANE | NEW_TAB | KEY_LIST | CHECK_UPDATES | T_DEFAULT_FM | T_WIN_E | T_IN_USE | T_PICKER | T_REMINDERS | T_BETA | T_START_PICK | T_START_RESET | T_START_DRIVES | START_LIST | START_ADD | START_CURRENT | FEEDBACK_EDIT | FEEDBACK_SEND | FEEDBACK_GITHUB | BACKUP_EXPORT | BACKUP_IMPORT | T_COMPACT_MENU | MENU_LIST | T_DOWNLOADED)
                 || (STARTUP_FIRST..STARTUP_FIRST + 3).contains(&cid)
                 || cid == IDOK as u16
                 || cid == IDCANCEL as u16

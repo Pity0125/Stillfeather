@@ -302,6 +302,7 @@ impl App {
         self.keymap = keymap::Keymap::with_overrides(&new.shortcuts).0;
         let text_changed = new.text_size != self.settings.text_size;
         self.settings = new;
+        self.sync_update_channel();
         // 右鍵選單每次打開時才照這個大小建立字型
         self.theme.menu_size = self.settings.menu_size;
         // 圖示樣式換了：側欄、分頁、「本機」頁重畫（下面的 apply_theme_to_controls 與重畫清單會一起做）

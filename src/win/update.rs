@@ -38,7 +38,8 @@ const TEMP_FOLDER: &str = "Stillfeather-update";
 
 /// 背景執行緒送回主視窗的結果
 pub enum Event {
-    Checked { manual: bool, result: Result<Manifest, String> },
+    /// `id`：第幾次檢查；`beta`：檢查時有沒有包含 Beta 版
+    Checked { id: u64, manual: bool, beta: bool, result: Result<Manifest, String> },
     Progress(u32),
     Downloaded(Result<String, String>),
 }
@@ -47,18 +48,41 @@ pub enum Event {
 #[derive(Default)]
 pub struct Ui {
     state: update::State,
-    /// 檢查到、還沒提醒的新版本（第二個值：是不是使用者按「檢查更新」找到的）
-    pending: Option<(Manifest, bool)>,
+    /// 檢查到、還沒提醒的新版本
+    pending: Option<Found>,
     /// 這次執行已經自動提醒過（按了「稍後」就不再打擾）
     prompted: bool,
-    checking: bool,
+    /// 正在檢查的（自動或手動，只算最新的一次）
+    checking: Option<Checking>,
+    last_id: u64,
+    /// 自動檢查包不包含 Beta 版：儲存的選擇。None：這個視窗不自動檢查
+    channel: Option<bool>,
     downloading: bool,
+}
+
+struct Found {
+    manifest: Manifest,
+    /// 使用者按「檢查更新」找到的
+    manual: bool,
+    beta: bool,
+}
+
+struct Checking {
+    id: u64,
+    beta: bool,
 }
 
 impl Ui {
     pub fn load() -> Ui {
         let state = state_path().ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| update::State::from_json(&t)).unwrap_or_default();
         Ui { state, ..Default::default() }
+    }
+
+    /// 檢查中的和找到的都作廢，下次再檢查
+    fn forget(&mut self) {
+        self.checking = None;
+        self.pending = None;
+        self.state.last_check = None;
     }
 
     fn save(&self) {
@@ -91,13 +115,28 @@ pub fn source_url() -> Option<String> {
 }
 
 /// 在背景檢查（結果以 [`Event::Checked`] 送回主視窗）。沒有設定更新來源時回傳 false。
-pub fn start_check(manual: bool) -> bool {
+/// `beta`：Beta 版也算
+fn start_check(id: u64, manual: bool, beta: bool) -> bool {
     let Some(url) = source_url() else { return false };
     std::thread::spawn(move || {
-        let result = fetch_manifest(&url);
-        app::post(WorkerMsg::Update(Event::Checked { manual, result }));
+        // 指定了測試用的網址時照它
+        let url = if beta && Some(&url) == update::manifest_url(REPOSITORY).as_ref() { newest_manifest_url() } else { Ok(url) };
+        let result = url.and_then(|u| fetch_manifest(&u));
+        app::post(WorkerMsg::Update(Event::Checked { id, manual, beta, result }));
     });
     true
+}
+
+fn no_release() -> String {
+    tr!("GitHub 上還沒有含 update.json 的正式版。", "There's no release with update.json on GitHub yet.", "GitHubには、update.jsonを含むリリースがまだありません。").into()
+}
+
+/// 收 Beta 版：從 GitHub 的發佈清單找版本最新的那一個。清單沒有簽章，只用來決定讀哪一份 update.json，
+/// 那一份照樣要有正確的簽章
+fn newest_manifest_url() -> Result<String, String> {
+    let url = update::releases_url(REPOSITORY).ok_or_else(no_release)?;
+    let bytes = fetch(&url, update::MAX_RELEASES_BYTES, &mut |_, _| {}).map_err(|(_, e)| e)?;
+    update::newest_release(REPOSITORY, &String::from_utf8_lossy(&bytes))?.ok_or_else(no_release)
 }
 
 fn no_key() -> &'static str {
@@ -117,7 +156,7 @@ fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     }
     let bytes = match fetch(url, update::MAX_MANIFEST_BYTES, &mut |_, _| {}) {
         Ok(b) => b,
-        Err((404, _)) => return Err(tr!("GitHub 上還沒有含 update.json 的正式版。", "There's no release with update.json on GitHub yet.", "GitHubには、update.jsonを含むリリースがまだありません。").into()),
+        Err((404, _)) => return Err(no_release()),
         Err((_, e)) => return Err(e),
     };
     let signature = match fetch(&update::signature_url(url), update::MAX_SIGNATURE_BYTES, &mut |_, _| {}) {
@@ -248,7 +287,8 @@ fn installed_dir() -> Option<String> {
 
 impl App {
     /// 啟動時排定第一次自動檢查
-    pub(super) fn schedule_update_check(&self) {
+    pub(super) fn schedule_update_check(&mut self) {
+        self.updates.channel = Some(self.settings.update_beta);
         unsafe {
             SetTimer(self.hwnd, TIMER_CHECK, FIRST_CHECK_MS, std::ptr::null());
         }
@@ -261,21 +301,66 @@ impl App {
         }
         // 上次更新留下的安裝程式（安裝程式早就結束了）
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join(TEMP_FOLDER));
+        self.check_if_due();
+    }
+
+    fn check_if_due(&mut self) {
         let u = &self.updates;
-        if self.settings.update_reminders && !u.checking && !u.downloading && u.pending.is_none() && !u.prompted && u.state.due(now()) {
-            self.updates.checking = start_check(false);
+        let Some(beta) = u.channel else { return };
+        if self.settings.update_reminders && u.checking.is_none() && !u.downloading && u.pending.is_none() && !u.prompted && u.state.due(now()) {
+            self.start_check(false, beta);
+        }
+    }
+
+    /// 設定的「檢查更新」。`beta`：現在勾著的（可能還沒儲存）。沒有設定更新來源時回傳 false
+    pub(super) fn check_updates_now(&mut self, beta: bool) -> bool {
+        self.start_check(true, beta)
+    }
+
+    /// 只算最新的一次檢查：還在跑的舊檢查作廢（結果的編號對不上）
+    fn start_check(&mut self, manual: bool, beta: bool) -> bool {
+        self.updates.last_id += 1;
+        let id = self.updates.last_id;
+        let started = start_check(id, manual, beta);
+        self.updates.checking = started.then_some(Checking { id, beta });
+        started
+    }
+
+    /// 設定裡切換了「接收 Beta 版更新」（還沒儲存）：檢查中的和找到的都不算了，關閉設定時照儲存的選擇再檢查
+    pub(super) fn beta_toggled(&mut self) {
+        self.updates.forget();
+    }
+
+    /// 套用了設定（儲存、匯入、別的視窗改的）：要不要收 Beta 版變了就重來。預覽的不算
+    pub(super) fn sync_update_channel(&mut self) {
+        let beta = self.settings.update_beta;
+        if self.settings_backup.is_some() || self.updates.channel.is_none_or(|c| c == beta) {
+            return;
+        }
+        self.updates.channel = Some(beta);
+        self.updates.prompted = false;
+        // 剛按了「立即更新」的留著
+        if self.updates.pending.as_ref().is_none_or(|p| p.beta != beta) {
+            self.updates.forget();
+            self.check_if_due();
         }
     }
 
     pub(super) fn on_update_event(&mut self, event: Event) {
         match event {
-            Event::Checked { manual, result } => {
-                self.updates.checking = false;
+            Event::Checked { id, manual, beta, result } => {
+                if self.updates.checking.as_ref().is_none_or(|c| c.id != id) {
+                    return;
+                }
+                self.updates.checking = None;
                 match result {
                     Ok(m) => {
-                        self.updates.state.last_check = Some(now());
-                        self.updates.save();
-                        let offer = update::offer(VERSION, &m, self.updates.state.skipped.as_deref(), manual);
+                        // 勾選還沒儲存時檢查的，不能代替自動檢查
+                        if self.updates.channel.is_none_or(|c| c == beta) {
+                            self.updates.state.last_check = Some(now());
+                            self.updates.save();
+                        }
+                        let offer = update::offer(VERSION, &m, self.updates.state.skipped.as_deref(), manual, beta);
                         crumb(if offer == Offer::Newer { "更新：有新版本" } else { "更新：已是最新版本" });
                         if manual {
                             if offer == Offer::Newer {
@@ -288,7 +373,7 @@ impl App {
                         }
                         // 自動檢查：關掉提醒的話不跳出來（例如檢查途中剛好在設定裡關掉）
                         if offer == Offer::Newer && (manual || (self.settings.update_reminders && !self.updates.prompted)) {
-                            self.updates.pending = Some((m, manual));
+                            self.updates.pending = Some(Found { manifest: m, manual, beta });
                             self.try_update_prompt();
                         }
                     }
@@ -331,7 +416,7 @@ impl App {
         unsafe {
             KillTimer(self.hwnd, TIMER_PROMPT);
         }
-        let Some((m, manual)) = self.updates.pending.take() else { return };
+        let Some(Found { manifest: m, manual, .. }) = self.updates.pending.take() else { return };
         self.updates.prompted = true;
         self.hide_preview();
         let installed = installed_dir().is_some();
@@ -403,7 +488,7 @@ impl App {
     /// 剛關掉更新提醒的話，自動檢查找到的就不提醒了。
     pub(super) fn after_settings_closed(&mut self) {
         if settings_dialog::take_update_now() {
-            if let Some((m, _)) = self.updates.pending.take() {
+            if let Some(Found { manifest: m, .. }) = self.updates.pending.take() {
                 self.updates.prompted = true;
                 unsafe {
                     KillTimer(self.hwnd, TIMER_PROMPT);
@@ -412,9 +497,15 @@ impl App {
                 return;
             }
         }
-        if !self.settings.update_reminders && matches!(self.updates.pending, Some((_, false))) {
+        if !self.settings.update_reminders && self.updates.pending.as_ref().is_some_and(|p| !p.manual) {
             self.updates.pending = None;
         }
+        // 切換後檢查過，卻按「取消」：照儲存的選擇重來
+        let beta = self.settings.update_beta;
+        if self.updates.pending.as_ref().is_some_and(|p| p.beta != beta) || self.updates.checking.as_ref().is_some_and(|c| c.beta != beta) {
+            self.updates.forget();
+        }
+        self.check_if_due();
         self.try_update_prompt();
     }
 }

@@ -206,6 +206,15 @@ pub fn set_primary(hwnd: HWND) {
     }
 }
 
+/// 變回一般按鈕
+pub fn clear_primary(hwnd: HWND) {
+    unsafe {
+        if let Some(d) = data(hwnd) {
+            d.primary = false;
+        }
+    }
+}
+
 /// 圖示按鈕改成低調樣式（例如側欄標頭的說明按鈕），平時不搶程式名稱的視線。
 pub fn set_subtle(hwnd: HWND) {
     unsafe {
