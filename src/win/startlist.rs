@@ -42,13 +42,12 @@ struct Row {
     /// 本機硬碟上已經不在了（開啟時會略過）
     missing: bool,
     glyph: char,
-    /// 「Windows 預設」圖示樣式時畫的系統圖示
-    system: Option<placeicons::Source>,
+    /// 是哪種位置（圖示照目前的圖示樣式與自訂圖示畫）
+    place: Option<Place>,
 }
 
 impl Row {
     fn new(path: &str) -> Row {
-        let windows = app::theme().windows_icons;
         let (name, detail, icon, place) = if path == paths::DRIVES_PAGE {
             (paths::drives_page_title().to_string(), tr!("列出所有磁碟和剩餘空間", "All drives and their free space", "すべてのドライブと空き容量").to_string(), glyph::THIS_PC, Some(Place::ThisPc))
         } else if path == paths::NETWORK_PAGE {
@@ -65,8 +64,7 @@ impl Row {
             (name, paths::friendly(path), icon, place)
         };
         let missing = paths::drive_root(path).is_some_and(|r| matches!(fs::drive_kind(&r), DriveKind::Fixed)) && !fs::is_dir(path);
-        let system = place.filter(|_| windows && !missing).map(|p| placeicons::source(p, path, false));
-        Row { path: path.to_string(), name, detail, missing, glyph: icon, system }
+        Row { path: path.to_string(), name, detail, missing, glyph: icon, place }
     }
 }
 
@@ -587,7 +585,8 @@ unsafe fn paint(hwnd: HWND, d: &Data) {
             }
             let icon = d.k(20);
             let ir = RECT::new(r.left + d.k(12), r.top + (r.height() - icon) / 2, icon, icon);
-            let drawn = row.system.as_ref().is_some_and(|s| placeicons::draw(dc, &ir, s, t.s(16)));
+            let look = row.place.filter(|_| !row.missing).and_then(|p| placeicons::look(p, &row.path, false));
+            let drawn = look.is_some_and(|l| placeicons::draw(dc, &ir, &l, t.s(16)));
             if !drawn {
                 let color = if row.missing { p.muted } else { p.accent };
                 theme::draw_text(dc, &row.glyph.to_string(), &ir, t.fonts.icon, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

@@ -295,6 +295,8 @@ impl App {
         self.theme.menu_size = self.settings.menu_size;
         // 圖示樣式換了：側欄、分頁、「本機」頁重畫（下面的 apply_theme_to_controls 與重畫清單會一起做）
         self.theme.windows_icons = self.settings.windows_icons;
+        self.theme.custom_icons = self.settings.custom_icons;
+        crate::win::customicons::refresh();
         // 側欄的圖示：設定裡可能換了圖片（檔案換了，設定值不一定變），一律重讀、重建
         self.logo = load_logo(&self.settings);
         self.logo_gen = self.logo_gen.wrapping_add(1);

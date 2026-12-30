@@ -429,12 +429,14 @@ pub struct Theme {
     pub menu_size: u32,
     /// 位置圖示用 Windows 的（見 placeicons.rs）
     pub windows_icons: bool,
+    /// 位置圖示換成自己的圖片（沒換的照 `windows_icons`，見 customicons.rs）
+    pub custom_icons: bool,
 }
 
 impl Theme {
     pub fn new(settings: &Settings, dpi: u32) -> Theme {
         let pal = Palette::from_settings(settings);
-        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size, settings.icon_size), pal, dpi, text_size: settings.text_size, icon_size: settings.icon_size, menu_size: settings.menu_size, windows_icons: settings.windows_icons }
+        Theme { brushes: Brushes::new(&pal), fonts: Fonts::new(dpi, settings.text_size, settings.icon_size), pal, dpi, text_size: settings.text_size, icon_size: settings.icon_size, menu_size: settings.menu_size, windows_icons: settings.windows_icons, custom_icons: settings.custom_icons }
     }
 
     pub fn set_palette(&mut self, settings: &Settings) {

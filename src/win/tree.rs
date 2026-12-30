@@ -1098,9 +1098,9 @@ impl App {
 
         if let Some((node, place)) = self.nodes.get(&item).and_then(|n| Some((n, place_of(n)?))) {
             let badge = matches!(kind, Some(NodeKind::Favorite { .. }) | Some(NodeKind::Drive) | Some(NodeKind::Device) | Some(NodeKind::Recent) | Some(NodeKind::Projects) | Some(NodeKind::Recycle) | Some(NodeKind::ThisPc) | Some(NodeKind::Network));
-            // Windows 樣式：系統的小圖示（和清單一樣大），不加底色方塊；取不到時照畫簡約的
+            // 自訂的圖片或系統的小圖示（和清單一樣大），不加底色方塊；沒有時畫簡約的
             let pinned = matches!(kind, Some(NodeKind::Favorite { .. }));
-            if !(self.theme.windows_icons && placeicons::draw(hdc, &icon, &placeicons::source(place, &node.path, pinned), self.s(16))) {
+            if !placeicons::look(place, &node.path, pinned).is_some_and(|l| placeicons::draw(hdc, &icon, &l, self.s(16))) {
                 self.draw_place_icon(hdc, &icon, place, badge, fill);
             }
         }
@@ -2018,6 +2018,32 @@ pub(super) enum Place {
 }
 
 impl Place {
+    /// 全部的種類，照設定「自訂圖示」列出的順序（同 feather_core::customicons::KINDS）
+    pub(super) const ALL: [Place; 22] = [
+        Place::ThisPc,
+        Place::Home,
+        Place::Desktop,
+        Place::Documents,
+        Place::Downloads,
+        Place::Pictures,
+        Place::Music,
+        Place::Videos,
+        Place::Cloud,
+        Place::ICloud,
+        Place::Folder,
+        Place::Recent,
+        Place::Projects,
+        Place::RecycleBin,
+        Place::SystemDrive,
+        Place::Drive,
+        Place::Removable,
+        Place::NetworkDrive,
+        Place::Disc,
+        Place::Phone,
+        Place::Network,
+        Place::Computer,
+    ];
+
     /// 圖形與顏色（避開綠色，與篩選籤的色點同一系列）。
     pub(super) fn style(self, accent: COLORREF) -> (char, COLORREF) {
         use theme::glyph;

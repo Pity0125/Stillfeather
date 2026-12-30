@@ -515,7 +515,7 @@ pub fn tab_model(side: Side) -> tabs::Model {
             })
             .collect(),
         locked: g.tabs.iter().map(|id| a.tabs.get(id).is_some_and(|t| t.locked)).collect(),
-        icons: g.tabs.iter().map(|id| tab_icon(a.tabs.get(id), a.theme.windows_icons)).collect(),
+        icons: g.tabs.iter().map(|id| tab_icon(a.tabs.get(id))).collect(),
         selected: g.selected,
         outline: a.card_border(side.index()),
     }
@@ -540,8 +540,8 @@ pub fn tab_strip(side: Side) -> HWND {
     }
 }
 
-/// 分頁標題前面的圖示：`windows` 是圖示樣式用 Windows 的
-fn tab_icon(tab: Option<&Tab>, windows: bool) -> tabs::TabIcon {
+/// 分頁標題前面的圖示
+fn tab_icon(tab: Option<&Tab>) -> tabs::TabIcon {
     use super::tree::Place;
     let (glyph, place) = match tab {
         Some(t) if t.display_path() == paths::DRIVES_PAGE && !t.search_mode => (glyph::THIS_PC, Some(Place::ThisPc)),
@@ -555,12 +555,12 @@ fn tab_icon(tab: Option<&Tab>, windows: bool) -> tabs::TabIcon {
         Some(_) => (glyph::FOLDER, Some(Place::Folder)),
         None => (glyph::FOLDER, None),
     };
-    let system = place.filter(|_| windows).map(|place| {
+    let look = place.and_then(|place| {
         let path = tab.map(Tab::display_path).unwrap_or_default();
         let place = if place == Place::Folder { super::tree::folder_place(&path) } else { place };
-        super::placeicons::source(place, &path, false)
+        super::placeicons::look(place, &path, false)
     });
-    tabs::TabIcon { glyph, system }
+    tabs::TabIcon { glyph, look }
 }
 
 pub fn chip_model() -> chips::Model {

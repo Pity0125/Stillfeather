@@ -9,7 +9,7 @@ fn badge(percent: u32) -> i32 {
     (28 * percent as i32 + 50) / 100
 }
 
-/// Windows 樣式的圖示邊長（實際像素）：沒有底色方塊，佔方塊的七分之五（100% 是 20）
+/// 自訂圖片與 Windows 樣式的圖示邊長（實際像素）：沒有底色方塊，佔方塊的七分之五（100% 是 20）
 fn windows_px(badge: i32) -> i32 {
     (badge * 5 + 3) / 7
 }
@@ -69,8 +69,8 @@ pub(in crate::win) unsafe fn paint_rail_sample(hdc: HDC, area: RECT, percent: u3
             break;
         }
         let icon = RECT::new(x, y, size, size);
-        let windows = t.windows_icons && placeicons::draw(hdc, &icon, &placeicons::source(place, &sample_path(place), false), windows_px(size));
-        let color = if windows { p.sidebar_muted } else { draw_badge(hdc, t, &icon, place, p.sidebar, font) };
+        let drawn = placeicons::look(place, &sample_path(place), false).is_some_and(|l| placeicons::draw(hdc, &icon, &l, windows_px(size)));
+        let color = if drawn { p.sidebar_muted } else { draw_badge(hdc, t, &icon, place, p.sidebar, font) };
         if let Some(tag) = tag {
             draw_tag(hdc, t, &icon, tag, color);
         }
@@ -233,12 +233,11 @@ impl App {
 
         let Some(place) = self.nodes.get(&item).and_then(place_of) else { return };
         let icon = RECT::new(cx - badge / 2, cy - badge / 2, badge, badge);
-        let windows = self.theme.windows_icons
-            && self.nodes.get(&item).is_some_and(|n| {
-                let pinned = matches!(n.kind, NodeKind::Favorite { .. });
-                placeicons::draw(hdc, &icon, &placeicons::source(place, &n.path, pinned), windows_px(badge))
-            });
-        let color = if windows {
+        let drawn = self.nodes.get(&item).is_some_and(|n| {
+            let pinned = matches!(n.kind, NodeKind::Favorite { .. });
+            placeicons::look(place, &n.path, pinned).is_some_and(|l| placeicons::draw(hdc, &icon, &l, windows_px(badge)))
+        });
+        let color = if drawn {
             p.sidebar_muted
         } else {
             let font = self.rail_font(badge * 52 / 100);

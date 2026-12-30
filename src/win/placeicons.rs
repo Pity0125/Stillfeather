@@ -8,8 +8,13 @@
 //! - 其他資料夾：和清單一樣的一般資料夾圖示
 //! - USB、網路磁碟、光碟機：系統內建圖示
 //!
+//! 開著「自訂圖示」時，換過圖片的種類先畫使用者的圖片（customicons.rs），沒換的才照上面的樣式。
+//! 呼叫端用 [`look`] 決定某個位置要畫什麼，用 [`draw`] 畫。
+//!
 //! 取不到時 [`draw`] 回傳 false，呼叫端改畫簡約的圖示。圖示記在 UI 執行緒的快取裡，同一個來源和大小只取一次。
 
+use super::app;
+use super::customicons;
 use super::icons;
 use super::sys::*;
 use super::tree::{self, Place};
@@ -39,9 +44,64 @@ pub enum Source {
     Stock(i32),
 }
 
-/// 某種位置要用哪個圖示。`path` 是它指向的資料夾或磁碟（虛擬位置用不到）；
+/// 某個位置要畫的圖示：先試使用者的圖片，再試 Windows 的
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Look {
+    custom: Option<&'static str>,
+    system: Option<Source>,
+}
+
+/// 照目前的設定，某個位置要畫什麼（參數同 [`source`]）。簡約樣式而且沒開自訂圖示時是 None
+pub(super) fn look(place: Place, path: &str, pinned: bool) -> Option<Look> {
+    let t = app::theme();
+    if !t.custom_icons && !t.windows_icons {
+        return None;
+    }
+    let custom = t.custom_icons.then(|| {
+        // 釘選的磁碟根目錄、分頁開著磁碟根目錄：算磁碟
+        kind(if place == Place::Folder && paths::is_drive_root(path) { tree::drive_place(path) } else { place })
+    });
+    Some(Look { custom, system: t.windows_icons.then(|| source(place, path, pinned)) })
+}
+
+/// 在 `area` 中央畫邊長 `px` 的圖示。沒有可以畫的回傳 false（呼叫端改畫簡約的）。
+/// 簡約樣式時，自訂的圖片和旁邊的底色方塊一樣大（填滿 `area`），才不會小一圈
+pub unsafe fn draw(hdc: HDC, area: &RECT, look: &Look, px: i32) -> bool {
+    let own = if look.system.is_some() { px } else { px.max(area.width().min(area.height())) };
+    look.custom.is_some_and(|kind| customicons::draw(hdc, area, kind, own)) || look.system.as_ref().is_some_and(|s| draw_system(hdc, area, s, px))
+}
+
+/// 這種位置在自訂圖示裡的代號（feather_core::customicons::KINDS）
+pub(super) fn kind(place: Place) -> &'static str {
+    match place {
+        Place::ThisPc => "this-pc",
+        Place::Home => "home",
+        Place::Desktop => "desktop",
+        Place::Documents => "documents",
+        Place::Downloads => "downloads",
+        Place::Pictures => "pictures",
+        Place::Music => "music",
+        Place::Videos => "videos",
+        Place::Cloud => "onedrive",
+        Place::ICloud => "icloud",
+        Place::Folder => "folder",
+        Place::Recent => "recent",
+        Place::Projects => "projects",
+        Place::RecycleBin => "recycle-bin",
+        Place::SystemDrive => "system-drive",
+        Place::Drive => "drive",
+        Place::Removable => "removable-drive",
+        Place::NetworkDrive => "network-drive",
+        Place::Disc => "disc",
+        Place::Phone => "phone",
+        Place::Network => "network",
+        Place::Computer => "computer",
+    }
+}
+
+/// 某種位置的系統圖示從哪裡來。`path` 是它指向的資料夾或磁碟（虛擬位置用不到）；
 /// `pinned`：常用位置上的項目，一般資料夾也問實際的路徑
-pub(super) fn source(place: Place, path: &str, pinned: bool) -> Source {
+fn source(place: Place, path: &str, pinned: bool) -> Source {
     match place {
         Place::ThisPc => Source::Shell(THIS_PC),
         Place::RecycleBin => Source::Shell(RECYCLE_BIN),
@@ -86,8 +146,8 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
 
-/// 在 `area` 中央畫邊長 `px` 的圖示。取不到時回傳 false
-pub unsafe fn draw(hdc: HDC, area: &RECT, source: &Source, px: i32) -> bool {
+/// 在 `area` 中央畫邊長 `px` 的系統圖示。取不到時回傳 false
+unsafe fn draw_system(hdc: HDC, area: &RECT, source: &Source, px: i32) -> bool {
     let Some(index) = index_of(source) else { return false };
     let icon = sized(index, px);
     if icon == 0 {
@@ -161,4 +221,14 @@ unsafe fn virtual_index(name: &str) -> Option<i32> {
     let ok = SHGetFileInfoW(pidl as *const u16, 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_PIDL | SHGFI_SYSICONINDEX);
     CoTaskMemFree(pidl);
     (ok != 0).then_some(info.iIcon)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_place_has_its_own_picture() {
+        assert_eq!(Place::ALL.map(kind), feather_core::customicons::KINDS);
+    }
 }

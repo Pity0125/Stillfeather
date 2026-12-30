@@ -379,9 +379,9 @@ unsafe fn paint_card(hwnd: HWND, d: &Card) {
         // 左邊：磁碟圖示（和側欄的磁碟同一套）
         let slot = t.s(40);
         let icon = RECT::new(t.s(14), (rect.height() - slot) / 2, slot, slot);
-        // Windows 樣式：系統的磁碟圖示，不加底色方塊；取不到時照畫簡約的
-        let windows = t.windows_icons && placeicons::draw(dc, &icon, &placeicons::source(d.drive.place, &d.drive.root, false), t.s(36));
-        if !windows {
+        // 自訂的圖片或系統的磁碟圖示，不加底色方塊；沒有時畫簡約的
+        let drawn = placeicons::look(d.drive.place, &d.drive.root, false).is_some_and(|l| placeicons::draw(dc, &icon, &l, t.s(36)));
+        if !drawn {
             let (glyph, base) = d.drive.place.style(p.accent);
             let color = if p.dark { theme::blend(rgb(255, 255, 255), base, 0.2) } else { base };
             theme::round_rect(dc, &icon, t.s(9), Some(theme::blend(color, fill, if p.dark { 0.26 } else { 0.18 })), None);

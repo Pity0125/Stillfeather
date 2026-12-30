@@ -69,16 +69,16 @@ impl Action {
 #[derive(Clone)]
 pub struct TabIcon {
     pub glyph: char,
-    /// Windows 樣式時的系統圖示（簡約樣式是 None；取不到時畫 `glyph`）
-    pub system: Option<placeicons::Source>,
+    /// 自訂的圖片或 Windows 的圖示（都沒有時是 None；畫不出來時畫 `glyph`）
+    pub look: Option<placeicons::Look>,
 }
 
 /// 畫分頁標題前面的圖示：`area` 是圖示那一格（靠左）
 unsafe fn draw_tab_icon(dc: HDC, icon: Option<&TabIcon>, area: &RECT, color: COLORREF) {
     let t = app::theme();
-    if let Some(source) = icon.and_then(|i| i.system.as_ref()) {
+    if let Some(look) = icon.and_then(|i| i.look.as_ref()) {
         let px = t.st(16);
-        if placeicons::draw(dc, &RECT { right: area.left + px, ..*area }, source, px) {
+        if placeicons::draw(dc, &RECT { right: area.left + px, ..*area }, look, px) {
             return;
         }
     }
@@ -209,7 +209,7 @@ fn show_ghost(screen: POINT, icon: Option<TabIcon>, title: &str, hint: &str) {
         }
         let changed = GHOST_TEXT.with(|g| {
             let mut g = g.borrow_mut();
-            let same = g.as_ref().is_some_and(|x| x.icon.as_ref().map(|i| (i.glyph, &i.system)) == icon.as_ref().map(|i| (i.glyph, &i.system)) && x.title == title && x.hint == hint);
+            let same = g.as_ref().is_some_and(|x| x.icon.as_ref().map(|i| (i.glyph, &i.look)) == icon.as_ref().map(|i| (i.glyph, &i.look)) && x.title == title && x.hint == hint);
             if !same {
                 *g = Some(GhostText { icon, title: title.to_string(), hint: hint.to_string() });
             }
