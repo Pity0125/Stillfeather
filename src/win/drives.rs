@@ -76,6 +76,8 @@ impl Drive {
 struct Page {
     side: Side,
     cards: Vec<HWND>,
+    /// 網路磁碟機從第幾張開始（排在最後面，見 `App::drive_list`）
+    network: usize,
     selected: Option<usize>,
     scroll: i32,
 }
@@ -111,7 +113,7 @@ pub fn create(parent: HWND, side: Side) -> HWND {
             GetModuleHandleW(std::ptr::null()),
             std::ptr::null(),
         );
-        let page = Box::new(Page { side, cards: Vec::new(), selected: None, scroll: 0 });
+        let page = Box::new(Page { side, cards: Vec::new(), network: 0, selected: None, scroll: 0 });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(page) as isize);
         hwnd
     }
@@ -138,6 +140,7 @@ pub(super) fn set(view: HWND, drives: &[Drive], selected: Option<&str>) {
             }
             p.scroll = 0;
         }
+        p.network = drives.iter().take_while(|d| d.kind != DriveKind::Network).count();
         for (c, d) in p.cards.clone().into_iter().zip(drives) {
             if let Some(card) = card(c).filter(|card| card.drive != *d) {
                 card.drive = d.clone();
@@ -231,16 +234,17 @@ fn card_height() -> i32 {
     t.fonts.body_height * 2 + t.s(48)
 }
 
-fn grid(width: i32, count: usize) -> Grid {
+/// 有網路磁碟機又有其他磁碟時分成兩組，像檔案總管
+fn grid(width: i32, p: &Page) -> Grid {
     let t = app::theme();
-    Grid::new(width - 2 * t.s(8), count, t.s(250), t.s(360), card_height(), t.s(8))
+    Grid::new(width - 2 * t.s(8), p.cards.len(), t.s(250), t.s(360), card_height(), t.s(8)).grouped(p.network, t.fonts.body_height + t.s(14))
 }
 
 unsafe fn layout(view: HWND) {
     let Some(p) = page(view) else { return };
     let pad = app::theme().s(8);
     let rc = client_rect(view);
-    let g = grid(rc.width(), p.cards.len());
+    let g = grid(rc.width(), p);
     p.scroll = p.scroll.min(g.height() + 2 * pad - rc.height()).max(0);
     let (scroll, cards) = (p.scroll, p.cards.clone());
     for (i, c) in cards.into_iter().enumerate() {
@@ -255,7 +259,7 @@ pub(super) fn scroll_range(view: HWND) -> Option<Range> {
     unsafe {
         let p = page(view)?;
         let rc = client_rect(view);
-        let content = grid(rc.width(), p.cards.len()).height() + 2 * app::theme().s(8);
+        let content = grid(rc.width(), p).height() + 2 * app::theme().s(8);
         let r = Range { min: 0, max: content - 1, page: rc.height(), pos: p.scroll };
         (rc.height() > 0 && r.scrollable()).then_some(r)
     }
@@ -283,8 +287,9 @@ unsafe fn reveal(view: HWND, index: usize) {
     let Some(p) = page(view) else { return };
     let pad = app::theme().s(8);
     let rc = client_rect(view);
-    let (_, y, _, h) = grid(rc.width(), p.cards.len()).card(index);
-    let top = y.min(p.scroll);
+    let g = grid(rc.width(), p);
+    let (_, y, _, h) = g.card(index);
+    let top = g.reveal_top(index).min(p.scroll);
     let scroll = if y + h + 2 * pad > p.scroll + rc.height() { y + h + 2 * pad - rc.height() } else { top };
     if scroll != p.scroll {
         p.scroll = scroll;
@@ -347,12 +352,36 @@ unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-/// 底色和清單一樣
+/// 底色和清單一樣；分組時加上兩列標題（樣式同清單的分組標題）
 unsafe fn paint_page(hwnd: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
     let rc = client_rect(hwnd);
-    theme::fill(hdc, &rc, app::theme().pal.surface);
+    let t = app::theme();
+    let p = &t.pal;
+    if let Some((page, headers)) = page(hwnd).and_then(|page| Some((&*page, grid(rc.width(), page).headers()?))) {
+        let buf = Buffered::new(hdc, rc);
+        theme::fill(buf.hdc, &rc, p.surface);
+        let titles = [tr!("裝置和磁碟機", "Devices and drives", "デバイスとドライブ"), tr!("網路位置", "Network locations", "ネットワークの場所")];
+        let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+        for (title, (y, count)) in titles.into_iter().zip(headers) {
+            let top = t.s(8) + y - page.scroll;
+            let at = |left: i32| RECT { left, top, right: rc.right - t.s(12), bottom: top + t.fonts.body_height + t.s(8) };
+            let mut x = t.s(12);
+            theme::draw_text(buf.hdc, title, &at(x), t.fonts.body_bold, p.ink, flags);
+            x += theme::text_width(buf.hdc, title, t.fonts.body_bold) + t.s(6);
+            let count = format!("({count})");
+            theme::draw_text(buf.hdc, &count, &at(x), t.fonts.body, p.muted, flags);
+            x += theme::text_width(buf.hdc, &count, t.fonts.body) + t.s(10);
+            let line = at(x);
+            if line.right > x {
+                let mid = (line.top + line.bottom) / 2;
+                theme::fill(buf.hdc, &RECT { top: mid, bottom: mid + 1, ..line }, theme::blend(p.ink, p.surface, 0.14));
+            }
+        }
+    } else {
+        theme::fill(hdc, &rc, p.surface);
+    }
     EndPaint(hwnd, &ps);
 }
 
@@ -509,7 +538,7 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             if let Some(to) = to {
                 let view = GetParent(hwnd);
                 if let Some(p) = page(view) {
-                    let next = grid(client_rect(view).width(), p.cards.len()).step(d.index, to);
+                    let next = grid(client_rect(view).width(), p).step(d.index, to);
                     if let Some(&c) = p.cards.get(next) {
                         SetFocus(c);
                     }

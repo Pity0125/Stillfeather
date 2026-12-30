@@ -40,8 +40,9 @@ impl App {
         self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.drives && !t.search_mode)
     }
 
+    /// 網路磁碟機排在最後（「本機」頁分成兩組），其他照磁碟代號
     fn drive_list(&self) -> Vec<Drive> {
-        fs::drives()
+        let mut list: Vec<Drive> = fs::drives()
             .into_iter()
             .map(|(root, _)| Drive {
                 title: self.location_title(&root),
@@ -51,7 +52,9 @@ impl App {
                 root,
             })
             .chain(self.devices.iter().map(|d| Drive { root: d.path.clone(), title: d.name.clone(), kind: DriveKind::Device, place: Place::Phone, space: None }))
-            .collect()
+            .collect();
+        list.sort_by_key(|d| d.kind == DriveKind::Network);
+        list
     }
 
     /// 在背景找手機、相機等沒有磁碟代號的裝置（見 win/device.rs）。Stillfeather 自己開的選取視窗（選圖示、選資料夾）不找
