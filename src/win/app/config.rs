@@ -76,6 +76,8 @@ impl App {
         let original = self.settings_backup.take();
         // 還沒存檔的背景圖不再用，下面套用設定時換上存著的那一張
         self.draft_backdrop(None);
+        // 自訂圖示的草稿也是
+        crate::win::customicons::set_draft(Default::default());
         if let Some(settings_dialog::Outcome::Import(package)) = result {
             // 先改回預覽前的樣子，再整個換成匯入的
             if let Some(o) = original {
@@ -86,7 +88,7 @@ impl App {
             } else {
                 self.import_settings(*package);
             }
-        } else if let Some(settings_dialog::Outcome::Saved(new, want, picture)) = result {
+        } else if let Some(settings_dialog::Outcome::Saved(new, want, picture, icons)) = result {
             let new = *new;
             let lang = new.language.resolve(system_ui_langid());
             if current != *original.as_ref().unwrap_or(&self.settings) {
@@ -100,6 +102,9 @@ impl App {
                 Ok(()) => {
                     if let Err(e) = picture.apply() {
                         self.show_error(&trf!("無法儲存背景圖：{e}", "Couldn't save the background picture: {e}", "背景画像を保存できませんでした: {e}"));
+                    }
+                    if let Err(e) = crate::win::customicons::save(&icons) {
+                        self.show_error(&trf!("無法儲存自訂圖示：{e}", "Couldn't save the custom icons: {e}", "カスタムアイコンを保存できませんでした: {e}"));
                     }
                     // 預覽時已經是這個樣子：照樣套用一次（側欄圖示的檔案剛寫好，要重讀）
                     self.apply_settings(new);

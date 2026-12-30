@@ -1232,6 +1232,7 @@ pub const ASSOCSTR_DEFAULTICON: i32 = 15;
 /// SHGetStockIconInfo：只要系統影像清單的索引
 pub const SHGSI_SYSICONINDEX: u32 = 0x4000;
 pub const SIID_DRIVEREMOVE: i32 = 7;
+pub const SIID_DRIVEFIXED: i32 = 8;
 pub const SIID_DRIVENET: i32 = 9;
 pub const SIID_DRIVECD: i32 = 11;
 pub const SIID_DESKTOPPC: i32 = 94;

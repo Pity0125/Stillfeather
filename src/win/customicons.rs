@@ -149,6 +149,11 @@ pub fn refresh() {
     });
 }
 
+/// 這一種有沒有可以用的圖。`px`：接著要畫的大小
+pub fn has(kind: &'static str, px: i32) -> bool {
+    STORE.with(|s| sized(&mut s.borrow_mut(), kind, px).0 != 0)
+}
+
 /// 在 `area` 中央畫這一種的圖，最長邊 `px`，保持比例。沒有換過（或圖壞了）時回傳 false
 pub unsafe fn draw(hdc: HDC, area: &RECT, kind: &'static str, px: i32) -> bool {
     let (icon, w, h) = STORE.with(|s| sized(&mut s.borrow_mut(), kind, px));

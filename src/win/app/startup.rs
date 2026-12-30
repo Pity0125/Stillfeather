@@ -46,6 +46,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     crate::win::batchrename::register(hinst);
     crate::win::foldernames::register(hinst);
     crate::win::colorpick::register(hinst);
+    crate::win::iconpick::register(hinst);
 
     // 設定檔原本在不在：分得出全新安裝和從 0.1.8 以前更新上來（見 whatsnew.rs）
     let had_settings = settings_path().is_ok_and(|p| std::path::Path::new(&p).is_file());

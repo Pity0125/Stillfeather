@@ -71,6 +71,11 @@ pub unsafe fn draw(hdc: HDC, area: &RECT, look: &Look, px: i32) -> bool {
     look.custom.is_some_and(|kind| customicons::draw(hdc, area, kind, own)) || look.system.as_ref().is_some_and(|s| draw_system(hdc, area, s, px))
 }
 
+/// 只畫 Windows 的圖示，不管目前的設定（設定裡的樣本）
+pub(super) unsafe fn draw_windows(hdc: HDC, area: &RECT, place: Place, path: &str, px: i32) -> bool {
+    draw_system(hdc, area, &source(place, path, false), px)
+}
+
 /// 這種位置在自訂圖示裡的代號（feather_core::customicons::KINDS）
 pub(super) fn kind(place: Place) -> &'static str {
     match place {
@@ -115,6 +120,8 @@ fn source(place: Place, path: &str, pinned: bool) -> Source {
         Place::Phone => Source::Stock(SIID_DEVICECELLPHONE),
         Place::Network => Source::Shell(NETWORK),
         Place::Computer => Source::Stock(SIID_DESKTOPPC),
+        // 設定裡的樣本：沒有實際的磁碟
+        Place::SystemDrive | Place::Drive if path.is_empty() => Source::Stock(SIID_DRIVEFIXED),
         Place::SystemDrive | Place::Drive => Source::Path(paths::drive_root(path).unwrap_or_else(|| path.to_string())),
         // 釘選的磁碟根目錄、分頁開著磁碟根目錄：用磁碟的圖示
         Place::Folder if paths::is_drive_root(path) => source(tree::drive_place(path), path, pinned),

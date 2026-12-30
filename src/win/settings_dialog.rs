@@ -64,6 +64,9 @@ const SEG_DARK: u16 = 12;
 /// 圖示樣式：「簡約」「Windows 預設」
 const ICONS_SIMPLE: u16 = 56;
 const ICONS_WINDOWS: u16 = 57;
+/// 「自訂圖示」與「選擇圖示…」
+const T_CUSTOM_ICONS: u16 = 210;
+const ICONS_PICK: u16 = 211;
 /// 起始資料夾：「選擇資料夾…」與「改回使用者資料夾」
 const T_START_PICK: u16 = 14;
 const T_START_RESET: u16 = 15;
@@ -542,6 +545,12 @@ struct State {
     backdrop_saved: bool,
     /// 這次要怎麼處理背景圖（按「儲存」才寫入）
     backdrop_choice: background::Change,
+    /// 自訂圖示這次改了哪些（按「儲存」才寫入）；每改一次 `icon_gen` 加一，和上次預覽時的比
+    icon_changes: customicons::Changes,
+    icon_gen: u32,
+    previewed_icons: std::cell::Cell<u32>,
+    custom_icons: HWND,
+    icons_pick: HWND,
     /// 上次預覽時用的背景圖（見 [`State::backdrop_draft`]）
     previewed_draft: std::cell::RefCell<Option<String>>,
     /// 上次套用到主視窗預覽的設定（一樣就不再套用一次）
@@ -688,7 +697,8 @@ fn live_preview(dlg: HWND, st: &State) {
     s.language = st.base.language;
     let draft = st.backdrop_draft();
     let same_draft = *st.previewed_draft.borrow() == draft;
-    if same_draft && st.previewed.borrow().as_ref() == Some(&s) {
+    let same_icons = st.previewed_icons.replace(st.icon_gen) == st.icon_gen;
+    if same_draft && same_icons && st.previewed.borrow().as_ref() == Some(&s) {
         return;
     }
     // 只改了背景圖（拉桿一直動）：不必把整個主視窗重新套用一次
@@ -696,7 +706,7 @@ fn live_preview(dlg: HWND, st: &State) {
         let last = st.previewed.borrow();
         let last = last.as_ref().unwrap_or(&st.base);
         // 背景圖真的改了才算：只換側欄圖示的圖片時，設定值可能完全一樣
-        (!same_draft || last.background != s.background) && Settings { background: s.background, ..last.clone() } == s
+        same_icons && (!same_draft || last.background != s.background) && Settings { background: s.background, ..last.clone() } == s
     };
     *st.previewed_draft.borrow_mut() = draft.clone();
     if only_backdrop {
@@ -1135,6 +1145,9 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             check_one(&st.segments, THEMES.iter().position(|m| *m == s.theme_mode));
             check_one(&st.tiles, Some(themes::index_of(&s.theme)));
             check_one(&st.icon_styles, Some(s.windows_icons as usize));
+            // 選好的圖片留著（「還原預設值」只是不用它們）
+            controls::set_checked(st.custom_icons, s.custom_icons);
+            controls::set_enabled(st.icons_pick, s.custom_icons);
             set_window_text(st.accent, s.accent_color.as_deref().unwrap_or(""));
             set_window_text(st.background, s.background_color.as_deref().unwrap_or(""));
             controls::set_checked(st.custom, s.accent_color.is_some() || s.background_color.is_some());
@@ -1374,10 +1387,15 @@ fn picture_types() -> Vec<feather_core::picker::FileType> {
     ]
 }
 
+/// 用選擇器選一張圖片
+pub fn choose_picture(owner: HWND, title: &str) -> Option<String> {
+    let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
+    super::picker::choose_file(owner, title, tr!("使用這張圖片", "Use this picture", "この画像を使う"), picture_types(), &pictures)
+}
+
 /// 選一張背景圖，縮小後先放在暫存檔，按「儲存」才寫到設定檔旁邊。回傳有沒有換
 fn pick_backdrop(dlg: HWND, st: &mut State) -> bool {
-    let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
-    let Some(path) = super::picker::choose_file(dlg, tr!("選擇背景圖", "Choose a background picture", "背景画像を選択"), tr!("使用這張圖片", "Use this picture", "この画像を使う"), picture_types(), &pictures) else { return false };
+    let Some(path) = choose_picture(dlg, tr!("選擇背景圖", "Choose a background picture", "背景画像を選択")) else { return false };
     let draft = unsafe {
         let old = SetCursor(LoadCursorW(0, IDC_WAIT as *const u16));
         let r = background::Draft::from_picture(&path);
@@ -1399,9 +1417,7 @@ fn pick_backdrop(dlg: HWND, st: &mut State) -> bool {
 
 /// 「換成圖片…」：用 Stillfeather 的選擇器選一張圖片，在另一個程序解碼（第三方的解碼器出錯也不影響），按「儲存」才寫入
 fn pick_logo(dlg: HWND, st: &mut State) {
-    let types = picture_types();
-    let pictures = super::fs::known_folder(&super::fs::FOLDERID_PICTURES).unwrap_or_default();
-    let Some(path) = super::picker::choose_file(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo", "サイドバーロゴの画像を選択"), tr!("使用這張圖片", "Use this picture", "この画像を使う"), types, &pictures) else { return };
+    let Some(path) = choose_picture(dlg, tr!("選擇側欄圖示的圖片", "Choose a picture for the sidebar logo", "サイドバーロゴの画像を選択")) else { return };
     let decoded = unsafe {
         let old = SetCursor(LoadCursorW(0, IDC_WAIT as *const u16));
         let r = super::preview::decode_image(&path, feather_core::brand::MAX_EDGE as i32);
@@ -1438,7 +1454,7 @@ fn export_settings(dlg: HWND, st: &State) {
     let name = tr!("Stillfeather 設定.json", "Stillfeather settings.json", "Stillfeatherの設定.json");
     let Some(path) = super::picker::save_file(dlg, tr!("匯出設定", "Export settings", "設定をエクスポート"), tr!("匯出", "Export", "エクスポート"), settings_types(), "json", name, &documents) else { return };
     let logo = st.effective_logo().map(|l| l.encode());
-    let icons = if settings.custom_icons { customicons::pictures(&customicons::Changes::new()) } else { Default::default() };
+    let icons = if settings.custom_icons { customicons::pictures(&st.icon_changes) } else { Default::default() };
     match super::backup::text(&settings, logo, st.backdrop_bytes(), &icons).and_then(|text| app::write_atomic(&path, &text)) {
         Ok(()) => set_window_text(st.backup_note, &trf!("已匯出到 {path}", "Exported to {path}", "{path}にエクスポートしました")),
         Err(e) => super::dialog::error(dlg, tr!("無法匯出設定", "Couldn't export the settings", "設定をエクスポートできませんでした"), &e),
@@ -1987,6 +2003,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
     s.hidden_columns = st.columns.iter().zip(OPTIONAL_COLUMNS).filter(|(h, _)| !controls::is_checked(**h)).map(|(_, col)| col).collect();
     s.theme_mode = st.segments.iter().position(|h| controls::is_checked(*h)).map_or(ThemeMode::System, |i| THEMES[i]);
     s.windows_icons = controls::is_checked(st.icon_styles[1]);
+    s.custom_icons = controls::is_checked(st.custom_icons);
     // 沒有選任何主題（設定檔裡是更新的版本才有的主題）時保留原本的名稱
     if let Some(i) = st.tiles.iter().position(|h| controls::is_checked(*h)) {
         s.theme = PRESETS[i].id.to_string();
@@ -2085,8 +2102,8 @@ fn pick_color(dlg: HWND, target: HWND, fallback: COLORREF, accent: bool) {
 
 /// 設定視窗關掉後要做的事
 pub enum Outcome {
-    /// 按了「儲存」：新設定、和 Windows 整合的選項要不要開著、背景圖要怎麼處理（設定存好之後才動圖檔）
-    Saved(Box<Settings>, Integration, background::Change),
+    /// 按了「儲存」：新設定、和 Windows 整合的選項要不要開著、背景圖與自訂圖示要怎麼處理（設定存好之後才動圖檔）
+    Saved(Box<Settings>, Integration, background::Change, customicons::Changes),
     /// 在「匯入與匯出」確認要匯入
     Import(Box<Package>),
 }
@@ -2207,6 +2224,11 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         align: [0; 9],
         backdrop_saved: background::path().is_ok_and(|p| std::path::Path::new(&p).is_file()),
         backdrop_choice: background::Change::Keep,
+        icon_changes: Default::default(),
+        icon_gen: 0,
+        previewed_icons: std::cell::Cell::new(0),
+        custom_icons: 0,
+        icons_pick: 0,
         previewed_draft: std::cell::RefCell::new(None),
         previewed: std::cell::RefCell::new(None),
         backup_note: 0,
@@ -2353,7 +2375,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
             st.segments[i] = h;
             st.pages[p].push(h);
         }
-        y += row_h + k(14);
+        y += row_h + k(10);
         let h = label(dlg, tr!("主題", "Theme", "テーマ"), RECT::new(x0, y, k(label_w()) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         // 主題選項：四個一列，上面是小視窗預覽、下面是名稱
@@ -2372,7 +2394,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         y += rows * tile_h + (rows - 1) * gap + k(6);
         let h = note(dlg, tr!("每個主題都有調好的淺色與深色，跟著上面的深淺色切換。", "Each theme has tuned light and dark colors that follow the setting above.", "各テーマのライト／ダークは、上の設定に合わせて切り替わります。"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
-        y += note_h + k(16);
+        y += note_h + k(10);
         let h = label(dlg, tr!("圖示樣式", "Icon style", "アイコンのスタイル"), RECT::new(x0, y, k(label_w()) - k(8), row_h), f_normal);
         st.pages[p].push(h);
         for (i, (cid, text)) in [(ICONS_SIMPLE, tr!("簡約", "Minimal", "ミニマル")), (ICONS_WINDOWS, tr!("Windows 預設", "Windows default", "Windowsの既定"))].into_iter().enumerate() {
@@ -2381,9 +2403,14 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
             st.pages[p].push(h);
         }
         y += row_h + k(4);
-        let h = note(dlg, tr!("側欄、分頁和「本機」頁的資料夾與磁碟圖示。", "Folder and drive icons in the sidebar, tabs and This PC.", "サイドバー、タブ、PCのフォルダーとドライブのアイコンです。"), RECT::new(cx, y, ctrl_w, note_h), f_small);
+        let two = seg3 * 2 + k(6);
+        st.custom_icons = button(dlg, T_CUSTOM_ICONS, Kind::Toggle, tr!("自訂圖示", "Custom icons", "カスタムアイコン"), RECT::new(cx, y, two, row_h), &st.fonts);
+        st.icons_pick = button(dlg, ICONS_PICK, Kind::Text, tr!("選擇圖示…", "Choose icons…", "アイコンを選択…"), RECT::new(cx + two + k(6), y, seg3, row_h), &st.fonts);
+        st.pages[p].extend([st.custom_icons, st.icons_pick]);
+        y += row_h + k(4);
+        let h = note(dlg, tr!("側欄、分頁和「本機」頁的圖示，沒換的用上面的樣式。", "Sidebar, tabs and This PC. Unchanged icons use the style above.", "サイドバー、タブ、PCで使います。変更しないアイコンは上のスタイルです。"), RECT::new(cx, y, ctrl_w, note_h), f_small);
         st.pages[p].push(h);
-        y += note_h + k(14);
+        y += note_h + k(8);
         let (h, mut y) = toggle(
             &mut st,
             p,
@@ -3127,8 +3154,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         if let Some(p) = st.imported {
             return Some(Outcome::Import(p));
         }
-        let State { result, integration, backdrop_choice, .. } = *st;
-        result.map(|r| Outcome::Saved(Box::new(r), integration, backdrop_choice))
+        let State { result, integration, backdrop_choice, icon_changes, .. } = *st;
+        result.map(|r| Outcome::Saved(Box::new(r), integration, backdrop_choice, icon_changes))
     }
 }
 
@@ -3295,6 +3322,13 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
                 c if (THEME_FIRST..THEME_FIRST + PRESETS.len() as u16).contains(&c) => check_one(&st.tiles, Some((c - THEME_FIRST) as usize)),
                 ICONS_SIMPLE | ICONS_WINDOWS => check_one(&st.icon_styles, Some((cid - ICONS_SIMPLE) as usize)),
+                T_CUSTOM_ICONS => controls::set_enabled(st.icons_pick, controls::is_checked(st.custom_icons)),
+                ICONS_PICK => {
+                    if let Some(changes) = super::iconpick::show(hwnd, controls::is_checked(st.icon_styles[1]), &st.icon_changes) {
+                        st.icon_changes = changes;
+                        st.icon_gen += 1;
+                    }
+                }
                 T_CUSTOM => custom_changed(st),
                 T_BRAND | T_BRAND_NAME => brand_changed(st),
                 LOGO_SMALLER | LOGO_BIGGER | LOGO_LEFT | LOGO_RIGHT | LOGO_UP | LOGO_DOWN | LOGO_FIT_RESET => adjust_logo(st, cid),

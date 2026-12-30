@@ -7,7 +7,7 @@
 //! 側欄可以收合成只剩圖示（見 tree/rail.rs）。
 
 mod rail;
-pub(super) use rail::{paint_rail_sample, rail_width};
+pub(super) use rail::{paint_place_sample, paint_rail_sample, rail_width};
 
 use super::app::{self, id, App, NavKind, Node, NodeKind, WorkerMsg, WM_APP_TREE_RESET};
 use super::anim;

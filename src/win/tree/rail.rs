@@ -79,10 +79,28 @@ pub(in crate::win) unsafe fn paint_rail_sample(hdc: HDC, area: RECT, percent: u3
     DeleteObject(font);
 }
 
-/// 設定裡預覽用的路徑：文件資料夾、系統磁碟（其他種類用不到路徑）
+/// 設定「自訂圖示」裡的一格：換過的畫使用者的圖片，沒換的畫底（`windows`：Windows 的圖示，否則簡約的）
+pub(in crate::win) unsafe fn paint_place_sample(hdc: HDC, icon: &RECT, place: Place, background: COLORREF, windows: bool) {
+    let size = icon.width();
+    if crate::win::customicons::draw(hdc, icon, placeicons::kind(place), size) || (windows && placeicons::draw_windows(hdc, icon, place, &sample_path(place), size)) {
+        return;
+    }
+    let t = app::theme();
+    let font = theme::icon_font_px(t.fonts.icon_face, size * 52 / 100);
+    draw_badge(hdc, t, icon, place, background, font);
+    DeleteObject(font);
+}
+
+/// 設定裡預覽用的路徑：常用資料夾、系統磁碟（其他種類用不到路徑）
 fn sample_path(place: Place) -> String {
     match place {
+        Place::Desktop => fs::known_folder(&fs::FOLDERID_DESKTOP).unwrap_or_default(),
         Place::Documents => fs::known_folder(&fs::FOLDERID_DOCUMENTS).unwrap_or_default(),
+        Place::Downloads => fs::known_folder(&fs::FOLDERID_DOWNLOADS).unwrap_or_default(),
+        Place::Pictures => fs::known_folder(&fs::FOLDERID_PICTURES).unwrap_or_default(),
+        Place::Music => fs::known_folder(&fs::FOLDERID_MUSIC).unwrap_or_default(),
+        Place::Videos => fs::known_folder(&fs::FOLDERID_VIDEOS).unwrap_or_default(),
+        Place::Cloud => fs::known_folder(&fs::FOLDERID_SKYDRIVE).unwrap_or_default(),
         Place::SystemDrive => std::env::var("SystemDrive").map(|d| format!("{d}\\")).unwrap_or_default(),
         _ => String::new(),
     }
