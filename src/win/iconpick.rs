@@ -458,7 +458,10 @@ unsafe extern "system" fn list_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     st.pressed = hit(hwnd, st, x, y);
                     if let Some((row, _)) = st.pressed {
                         SetCapture(hwnd);
-                        focus_row(hwnd, row);
+                        // 只露出一半的列放開後才捲進來：現在就捲的話，放開時滑鼠下面已經不是同一個按鈕
+                        st.focus = row;
+                        super::access::set_name(hwnd, &st.spoken(row));
+                        invalidate(hwnd);
                     }
                 }
             }
@@ -468,7 +471,11 @@ unsafe extern "system" fn list_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             // ReleaseCapture 會送 WM_CAPTURECHANGED 進來，先拿出按下的地方
             let pressed = st.pressed.take();
             ReleaseCapture();
-            match pressed.filter(|p| hit(hwnd, st, x, y) == Some(*p)) {
+            let clicked = pressed.filter(|p| hit(hwnd, st, x, y) == Some(*p));
+            if let Some((row, _)) = pressed {
+                focus_row(hwnd, row);
+            }
+            match clicked {
                 Some((row, Part::Pick)) => pick(st, row),
                 Some((row, Part::Restore)) => restore(st, row..row + 1),
                 _ => {}

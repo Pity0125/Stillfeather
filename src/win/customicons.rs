@@ -100,12 +100,10 @@ pub fn from_picture(source: &str) -> Result<Logo, String> {
     logo.ok_or_else(|| tr!("圖片的大小不對。", "The picture has an invalid size.", "画像のサイズが無効です。").to_string())
 }
 
-/// 把設定裡改的寫進資料夾
+/// 把設定裡改的寫進資料夾。有一張寫不進去時其他的照樣寫，最後回傳第一個錯誤
 pub fn save(changes: &Changes) -> Result<(), String> {
-    for (kind, new) in changes {
-        write(kind, new.as_ref().map(Logo::encode).as_deref())?;
-    }
-    Ok(())
+    let results: Vec<_> = changes.iter().map(|(kind, new)| write(kind, new.as_ref().map(Logo::encode).as_deref())).collect();
+    results.into_iter().collect()
 }
 
 /// 整套換成 `pictures`（匯入設定）：裡面沒有的種類還原
@@ -137,16 +135,17 @@ pub fn set_draft(changes: Changes) {
     });
 }
 
-/// 設定重新套用時：檔案換過的種類下次畫的時候重讀（可能是另一個視窗改的）
-pub fn refresh() {
+/// 設定重新套用時：檔案換過的種類下次畫的時候重讀（可能是另一個視窗改的）。回傳有沒有換過
+pub fn refresh() -> bool {
     STORE.with(|s| {
         let mut s = s.borrow_mut();
         let changed: Vec<_> = s.files.iter().filter(|(k, old)| stamp(k) != **old).map(|(k, _)| *k).collect();
-        for kind in changed {
+        for kind in &changed {
             s.files.remove(kind);
             s.forget(kind);
         }
-    });
+        !changed.is_empty()
+    })
 }
 
 /// 這一種有沒有可以用的圖。`px`：接著要畫的大小

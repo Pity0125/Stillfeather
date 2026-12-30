@@ -42,6 +42,12 @@ impl App {
         }
         // 別的視窗換了背景圖（設定值一樣）
         self.sync_backdrop();
+        // 自訂圖示也是：圖片換了，側欄、分頁與「本機」頁重畫
+        if crate::win::customicons::refresh() {
+            unsafe {
+                RedrawWindow(self.hwnd, std::ptr::null(), 0, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            }
+        }
         let (views, error) = load_folder_views();
         if error.is_none() && LAST_VIEWS.lock().unwrap().as_ref() != Some(&views) {
             *LAST_VIEWS.lock().unwrap() = Some(views.clone());
