@@ -1201,7 +1201,7 @@ impl App {
 
     pub(super) fn apply_theme_to_controls(&mut self) {
         let p = self.theme.pal;
-        theme::style_caption(self.hwnd, &p, p.background);
+        theme::style_caption(self.hwnd, &p, self.caption_color());
         // 開著的對話方塊（例如跟著 Windows 換深淺色時開著的設定）標題列也跟著換
         theme::restyle_thread_captions(self.hwnd, &p);
         theme::apply_app_mode(p.dark);

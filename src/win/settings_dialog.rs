@@ -79,6 +79,7 @@ const BACKDROP_PICK: u16 = 184;
 const BACKDROP_REMOVE: u16 = 185;
 const OPACITY_BAR: u16 = 186;
 const BLUR_BAR: u16 = 187;
+const T_BACKDROP_TITLE: u16 = 188;
 const ALIGN_FIRST: u16 = 200;
 /// 「雙欄第二欄的位置」下拉選單
 const SECOND_PANE: u16 = 59;
@@ -524,6 +525,7 @@ struct State {
     backdrop_on: HWND,
     backdrop_pick: HWND,
     backdrop_remove: HWND,
+    backdrop_title: HWND,
     opacity: HWND,
     opacity_text: HWND,
     blur: HWND,
@@ -1146,6 +1148,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             slider::set_value(st.opacity, b.opacity);
             slider::set_value(st.blur, b.blur);
             check_one(&st.align, Some(b.align.index()));
+            controls::set_checked(st.backdrop_title, b.title_bar);
             backdrop_changed(st);
         }
         P_BROWSE => {
@@ -1333,6 +1336,8 @@ fn backdrop_changed(st: &State) {
     for h in st.align.iter().chain([&st.opacity, &st.blur]) {
         controls::set_enabled(*h, on);
     }
+    // Windows 10 不能自訂標題列的顏色
+    controls::set_enabled(st.backdrop_title, on && windows_build() >= feather_core::winver::WINDOWS_11);
     set_window_text(st.opacity_text, &format!("{}%", slider::value(st.opacity)));
     let blur = slider::value(st.blur);
     set_window_text(st.blur_text, &if blur == 0 { tr!("不模糊", "Off", "なし").to_string() } else { format!("{blur}%") });
@@ -1994,6 +1999,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
         opacity: slider::value(st.opacity),
         blur: slider::value(st.blur),
         align: st.align.iter().position(|h| controls::is_checked(*h)).map_or(Align::CENTER, Align::from_index),
+        title_bar: controls::is_checked(st.backdrop_title),
     };
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
@@ -2161,6 +2167,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         backdrop_on: 0,
         backdrop_pick: 0,
         backdrop_remove: 0,
+        backdrop_title: 0,
         opacity: 0,
         opacity_text: 0,
         blur: 0,
@@ -2520,6 +2527,21 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
             }
             y += row_h + note_h + k(16);
         }
+        let (h, next) = toggle(
+            &mut st,
+            p,
+            T_BACKDROP_TITLE,
+            tr!("標題列配合背景圖", "Match the title bar to the picture", "タイトルバーを背景画像に合わせる"),
+            Some(tr!(
+                "視窗最上面那一行改用圖片上緣的顏色。需要 Windows 11。",
+                "Colors the title bar to match the top edge of the picture. Requires Windows 11.",
+                "タイトルバーを画像の上端に合わせた色にします。Windows 11 が必要です。"
+            )),
+            x0,
+            y,
+        );
+        st.backdrop_title = h;
+        y = next;
         // 九宮格：圖片和視窗的比例不同時保留哪一部分
         name(&mut st, tr!("對齊", "Alignment", "配置"), y);
         let names = [

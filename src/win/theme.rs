@@ -544,6 +544,11 @@ pub fn restyle_thread_captions(main: HWND, pal: &Palette) {
 /// 文字用主要文字色，外框用細框線色。Windows 11 才支援自訂顏色，Windows 10 只套用深淺色。
 pub fn style_caption(hwnd: HWND, pal: &Palette, caption: COLORREF) {
     apply_title_bar(hwnd, pal.dark);
+    caption_colors(hwnd, pal, caption);
+}
+
+/// 只換標題列的顏色，深淺色不變（背景圖的拉桿一直動時用，不必重畫框線）
+pub fn caption_colors(hwnd: HWND, pal: &Palette, caption: COLORREF) {
     let set = |attr: u32, c: COLORREF| unsafe {
         DwmSetWindowAttribute(hwnd, attr, &c as *const COLORREF as *const std::ffi::c_void, 4);
     };

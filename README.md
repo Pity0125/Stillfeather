@@ -586,6 +586,7 @@ Put a photo or wallpaper behind the main window and the open/save windows (Setti
 
 - **Opacity** sets how much of the picture shows through; **Blur** calms a busy picture so file names stay readable. The main window shows changes as you drag
 - The picture always fills the window; a nine-way grid chooses which part to keep when some is cut off
+- The title bar takes its color from the top edge of the picture (Windows 11); turn this off if you prefer the theme color
 - One picture for both light and dark. A resized copy is stored, so moving the original is fine
 
 ### Eight themes, or your own colors

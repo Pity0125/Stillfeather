@@ -432,8 +432,9 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
   - 主視窗因此不能有 `WS_CLIPCHILDREN`（子視窗後面也要有圖），由 `layer_children` 切換；子視窗移動、顯示、隱藏時由 `child_proc` 重畫後面那一塊。開著時才建立的子視窗由 `WM_PARENTNOTIFY` 補上。
   - 拖邊框時（`backdrop_sizing`）暫時把全黑當成透明：分層的子視窗變大時，多出來的地方在畫好之前是全黑的，不這樣做會閃黑塊。
 - **圖片**：用選擇器選，交給快速預覽的工作程序解碼，縮到長邊 3840 以內，存成設定檔旁的 `background.jpg`（模糊前的圖，不記原本的路徑）。讀不到或壞掉時用純色，不跳錯誤。高對比模式不畫。
+- **標題列**：圖片鋪不到標題列（由 Windows 畫，只能是單一顏色）。讀圖時順便算上緣幾列像素的平均色（`background::top_color`），照不透明度和頁面底色混合後設成標題列的顏色（`App::caption_color`），只有 Windows 11 有作用；圖片上緣左右顏色差很多時仍看得出交界。改標題列顏色時走 `caption_color`，不要直接用 `pal.background`。
 - **讀取**：在背景執行緒依視窗大小解碼、裁切（`cover`，九宮格決定保留哪裡）、模糊（縮小後 `box_blur` 再 `enlarge`），主視窗先出現再換上。改視窗大小時先拉伸舊的，停下 120 毫秒後才重算。
-- **設定**：`Background`、`BackgroundOpacity`（70～100）、`BackgroundBlur`（0～100）、`BackgroundAlign`；都是預設值時不寫進設定檔，值不對時用預設值。
+- **設定**：`Background`、`BackgroundOpacity`（70～100）、`BackgroundBlur`（0～100）、`BackgroundAlign`、`BackgroundTitleBar`（預設開啟）；都是預設值時不寫進設定檔，值不對時用預設值。
 - **預覽**：選好還沒儲存的圖放在暫存資料夾（`background::Draft`，用完就刪）。只改了這一頁時走 `App::preview_backdrop`，不重新套用整個主視窗，拉桿才跟得上。
 - **拉桿**（`src/win/slider.rs`）：Windows 內建的 `msctls_trackbar32`，用 `NM_CUSTOMDRAW` 換掉外觀，鍵盤與螢幕閱讀器照舊。
 

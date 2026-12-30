@@ -10,6 +10,7 @@
 
 use super::app::{self, App, WorkerMsg};
 use super::sys::*;
+use super::theme;
 use super::util::*;
 use super::wic;
 use feather_core::background::{self as core, Align, Look};
@@ -123,6 +124,8 @@ fn cover(bytes: &[u8], size: (u32, u32), align: Align, out: &mut [u32]) -> Resul
 pub struct Picture {
     bitmap: HBITMAP,
     size: (i32, i32),
+    /// 上緣的顏色，標題列用（只有讀進來的圖才算）
+    top: Option<COLORREF>,
 }
 
 impl Picture {
@@ -138,7 +141,7 @@ impl Picture {
             if bitmap == 0 || bits.is_null() {
                 return Err("CreateDIBSection".into());
             }
-            let picture = Picture { bitmap, size: (w, h) };
+            let picture = Picture { bitmap, size: (w, h), top: None };
             fill(std::slice::from_raw_parts_mut(bits as *mut u32, w as usize * h as usize))?;
             Ok(picture)
         }
@@ -375,6 +378,20 @@ impl App {
         if render_again {
             self.load_backdrop();
         }
+        self.sync_caption();
+    }
+
+    /// 主視窗標題列的顏色：頁面底色；有背景圖時和視窗最上緣一樣，混上圖片的顏色
+    pub(super) fn caption_color(&self) -> COLORREF {
+        let (b, plain) = (&self.backdrop, self.theme.pal.background);
+        match b.picture.as_ref().and_then(|p| p.top) {
+            Some(top) if b.shown() && b.look.title_bar => theme::blend(top, plain, (255 - b.alpha) as f32 / 255.0),
+            _ => plain,
+        }
+    }
+
+    fn sync_caption(&self) {
+        theme::caption_colors(self.hwnd, &self.theme.pal, self.caption_color());
     }
 
     /// 設定視窗的預覽：用還沒存檔的圖片（None 是存著的那一張）。下次 sync_backdrop 才換上
@@ -446,7 +463,16 @@ impl App {
         std::thread::spawn(move || {
             let result = read(&file).ok_or_else(String::new).and_then(|bytes| unsafe {
                 CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-                let r = Picture::new(size, |out| render(&bytes, (size.0 as u32, size.1 as u32), &look, out));
+                let mut top = None;
+                let r = Picture::new(size, |out| {
+                    render(&bytes, (size.0 as u32, size.1 as u32), &look, out)?;
+                    top = core::top_color(out, size.0 as usize).map(|(r, g, b)| rgb(r, g, b));
+                    Ok(())
+                })
+                .map(|mut p| {
+                    p.top = top;
+                    p
+                });
                 CoUninitialize();
                 r
             });
@@ -485,6 +511,7 @@ impl App {
         } else {
             unsafe { redraw_parent(self.hwnd, std::ptr::null()) };
         }
+        self.sync_caption();
     }
 
     /// 所有直屬子視窗換成這個不透明度（0：取消半透明，恢復原本的畫法），整個視窗重畫

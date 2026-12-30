@@ -65,11 +65,13 @@ pub struct Look {
     pub opacity: u32,
     pub blur: u32,
     pub align: Align,
+    /// 標題列用圖片上緣的顏色（見 [`top_color`]）
+    pub title_bar: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { enabled: false, opacity: OPACITY_DEFAULT, blur: 0, align: Align::CENTER }
+        Look { enabled: false, opacity: OPACITY_DEFAULT, blur: 0, align: Align::CENTER, title_bar: true }
     }
 }
 
@@ -78,6 +80,19 @@ impl Look {
     pub fn alpha(&self) -> u8 {
         (self.opacity.clamp(OPACITY_MIN, OPACITY_MAX) * 255 / 100) as u8
     }
+}
+
+/// 標題列取色的高度：貼著標題列的這幾列像素
+const TOP_ROWS: usize = 8;
+
+/// 圖片最上緣的平均顏色（像素是 0x??RRGGBB，由上而下）。標題列只能是單一顏色，用它和圖片接得最自然
+pub fn top_color(pixels: &[u32], width: usize) -> Option<(u8, u8, u8)> {
+    let top = &pixels[..pixels.len().min(width.saturating_mul(TOP_ROWS))];
+    if top.is_empty() {
+        return None;
+    }
+    let mean = |shift: u32| ((top.iter().map(|p| (p >> shift & 0xFF) as u64).sum::<u64>() + top.len() as u64 / 2) / top.len() as u64) as u8;
+    Some((mean(16), mean(8), mean(0)))
 }
 
 /// 等比填滿 `win` 大小的範圍：圖片縮放後的大小，與裁切時左上角要略過多少（像素）
@@ -266,6 +281,20 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn title_bar_takes_the_top_edge() {
+        // 上緣左半紅、右半藍，下面全白：只看上緣
+        let mut p = vec![0xFFFF_FFFF; 4 * 20];
+        for (i, c) in p[..4 * TOP_ROWS].iter_mut().enumerate() {
+            *c = if i % 4 < 2 { 0xFFFF_0000 } else { 0xFF00_00FF };
+        }
+        assert_eq!(top_color(&p, 4), Some((128, 0, 128)));
+        // 比取色高度還矮的圖、沒有像素
+        assert_eq!(top_color(&[0xFF10_2030; 4], 4), Some((0x10, 0x20, 0x30)));
+        assert_eq!(top_color(&[], 4), None);
+        assert_eq!(top_color(&[0], 0), None);
+    }
 
     /// 只有檔頭的 JPEG：測試大小檢查用
     pub(crate) fn jpeg_header(w: u16, h: u16) -> Vec<u8> {
