@@ -28,4 +28,5 @@ desktop.ini
 # Office 開著文件時的暫存檔（例如編輯 testdata\office 裡的範例）
 ~$*
 /SPEC.md
+/SPEC-titlebar.md
 /TODO.md
