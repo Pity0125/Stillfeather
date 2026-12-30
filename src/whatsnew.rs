@@ -15,6 +15,18 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.8.2",
+        items: &[(
+            "背景圖一路鋪到視窗最上面，標題列可以另外調模糊，也可以換回 Windows 原本的：「設定 › 個人化 › 背景」。",
+            "The background picture now reaches the top of the window. Give the title bar its own blur, or go back to the standard one: Settings › Personalization › Background.",
+            "背景画像がウィンドウの一番上まで表示されます。タイトルバーだけぼかしを変えたり、標準のタイトルバーに戻したりできます（設定 › 個人用設定 › 背景）。",
+        ), (
+            "分頁可以鎖定：在分頁上按右鍵選「鎖定分頁」，不會不小心關掉，下次開啟時還在。",
+            "Lock a tab so it can't be closed by accident and is still there next time: right-click it and choose \"Lock tab\".",
+            "タブをロックできます。誤って閉じることがなく、次に開いたときも残ります（タブを右クリック ›「タブをロック」）。",
+        )],
+    },
+    Release {
         version: "0.2.8.1",
         items: &[
             (
