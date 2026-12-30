@@ -139,6 +139,18 @@ impl App {
         self.settings.sidebar_compact && !self.rail()
     }
 
+    /// 開啟時：建樹、選取目前資料夾那時樹還沒有大小，會捲過頭。回到最上面，選取的那一列看不到才捲過去
+    pub(super) fn tree_from_top(&self) {
+        let first = send(self.tree, TVM_GETNEXTITEM, TVGN_ROOT, 0);
+        if first != 0 && !self.rail() {
+            send(self.tree, TVM_SELECTITEM, TVGN_FIRSTVISIBLE, first);
+            let selected = send(self.tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
+            if selected != 0 {
+                send(self.tree, TVM_ENSUREVISIBLE, 0, selected);
+            }
+        }
+    }
+
     pub(super) fn style_tree(&mut self) {
         let p = self.theme.pal;
         // 樹狀圖底色跟著側欄卡片。

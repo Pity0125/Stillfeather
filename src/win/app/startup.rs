@@ -348,6 +348,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
     unsafe {
         ShowWindow(hwnd, if maximized { SW_SHOWMAXIMIZED as i32 } else { SW_SHOWNORMAL });
     }
+    app().tree_from_top();
     reveal(hwnd);
     let a = app();
     a.focus_list(Side::Left);
