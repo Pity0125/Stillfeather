@@ -598,6 +598,7 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 
 - **Custom colors** replaces the accent or background: pick from the color picker or type hex, RGB or HSV values (arrow keys step by 1, with Shift by 10); a note says whether text stays readable
 - Sidebar, tab and This PC icons are drawn to match the theme, or switch them to the Windows icons
+- Or turn on **Custom icons** and use your own pictures for any of 22 places, such as Desktop, Downloads, drives and the Recycle Bin; the rest keep their style
 
 ### Sizes, layout and language
 
@@ -623,7 +624,7 @@ No need to set everything up again. It's all in Settings › Import & export:
 
 | Button | What it does |
 |---|---|
-| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes, statuses and your sidebar and background pictures to one file |
+| Export settings… | Saves settings, sidebar pins and sections, per-folder views, notes, statuses and your sidebar picture, background picture and custom icons to one file |
 | Import settings… | Brings them back on another PC, matching Desktop, Documents, Downloads and so on to that PC; your previous settings are kept as `before-import.json` |
 | Copy File Explorer's pins | Adds the folders pinned in File Explorer to Favorites, skipping ones you have; File Explorer isn't changed |
 

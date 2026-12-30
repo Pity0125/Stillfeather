@@ -208,6 +208,11 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 預設主題「陶土」：淺色模式以米白與白色為主、深色模式以近黑灰為主，重點色是柔和的陶土橘，搭配大圓角卡片與膠囊形按鈕。另有七組調好的主題可選（見下方「主題」）。
 
 - **圖示樣式**（`src/win/placeicons.rs`，設定的 `WindowsIcons`）：側欄、收合側欄、分頁與拖曳中的小卡片、「本機」頁的位置圖示預設是自己畫的（圖示字型＋淡色底）；設定 › 主題與顏色 可以改成 Windows 的系統圖示，取不到時退回簡約的。「本機」、資源回收筒、使用者資料夾、最近使用的檔案用 shell 位置（`::{CLSID}`）取系統影像清單的索引，抽取式／網路／光碟用 `SHGetStockIconInfo`，本機磁碟與釘選的資料夾照實際路徑；網路路徑與清單裡的一般資料夾用通用資料夾圖示（不為了圖示去碰網路）。大小照畫的位置取系統影像清單（剛好是小圖示大小時用系統的小圖示）。資源回收筒的空／滿在視窗回到前景與回收筒變動時重讀（開著 Windows 樣式時另外監看各磁碟的回收筒）。
+- **自訂圖示**（`src/customicons.rs`、`src/win/customicons.rs`、`src/win/iconpick.rs`，設定的 `CustomIcons`，預設關）：同一批位置圖示可以換成自己的圖片，一種 `tree::Place` 一張，沒換的照圖示樣式。圖片縮到最長邊 256，存在設定檔旁邊的 `icons\<代號>.bin`（格式同 `sidebar-logo.bin`）；有哪些圖以檔案為準，設定只記開關，所以關掉後圖還在。代號（`customicons::KINDS`）也用在匯出檔的 `Icons`，不能改名；加新的 `Place` 時 `Place::ALL`、`placeicons::kind`、`KINDS` 要一起加（有測試）。
+  - 畫的地方都走 `placeicons::look`＋`draw`：先試使用者的圖，再試 Windows 的，都沒有就回 false、由呼叫端畫簡約的。簡約樣式時圖片填滿底色方塊的大小，Windows 樣式時和系統圖示一樣大。
+  - 關著時不碰檔案；開著時某一種第一次畫到才讀，縮好的圖示留在快取。`apply_settings` 會比對讀過的檔案的大小與時間，換過的才重讀。
+  - 設定裡選好、還沒儲存的放在草稿（`customicons::set_draft`），蓋過檔案；設定視窗關掉時清掉，按「儲存」才寫檔。
+  - 匯入時檔案裡有圖示就整套換掉；匯入前的備份不管開關都包含現在的圖示。
 - **壓縮檔圖示**（`src/archiveicon.rs`、`src/win/icons.rs` 的 `own_archive_icon`）：Windows 給的是「拉鍊資料夾」（登錄的 DefaultIcon 是 `zipfldr.dll` 或 `cabview.dll`，沒裝壓縮軟體時的 zip，Windows 11 的 7z、rar 等也是）或空白檔案（系統影像清單索引和沒登錄的副檔名相同）時，清單、大圖示清單、快速預覽和拖曳圖示改用自己畫的圖示；壓縮軟體和光碟映像自己的圖示照用。顏色是「壓縮檔」分類的小圓點。開發機上裝了壓縮軟體時，要看到它得在測試副本把條件改掉。
 - **圓角的反鋸齒**（`src/smooth.rs`、`src/win/smooth.rs`）：GDI 的 `RoundRect` 和 `FillPath` 不做反鋸齒，圓形按鈕和膠囊的邊看起來有毛邊。所有圓角都走 `theme::round_rect`／`circle`：直邊照舊用 `FillRect` 整像素填，四個角（圓形是整個圓）照每個像素 8×8 個取樣點算出的覆蓋率上色成預乘 alpha 的小圖，用 `AlphaBlend` 疊上去；分頁外形整個這樣畫。覆蓋率依大小快取（64 種），顏色每次現算。位置與尺寸和 GDI 畫的一樣。邊緣是半透明疊上去的，所以畫之前要先鋪底色，不要沒清背景就在同一塊上重畫。圖示字（私用區的單一字元）不直接畫：照 ClearType 畫到暫存圖上，再把三個子像素的覆蓋率平均成一個透明度疊上去（`win::smooth::glyph`），筆畫和原本一樣粗、沒有紅藍邊（改用灰階的 `ANTIALIASED_QUALITY` 會讓 1px 的橫線糊成兩列、淺色主題下明顯變淡）。文字仍是一般的 ClearType。安裝程式仍用 GDI 的 `RoundRect`。
 
@@ -885,7 +890,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 「設定 › 匯入與匯出」。這三個按鈕不經過「儲存」。
 
-- **匯出檔**（`feather_core::transfer`，有單元測試）：一個 JSON，裝設定、`folder-views.json`、`notes.json`（只帶還存在的檔案的備註）、自訂側欄圖片和背景圖。使用者資料夾、桌面、文件等位置底下的路徑寫成 `%USERPROFILE%`、`%DESKTOP%` 之類的代號，匯入時換成那台電腦的位置。不帶 Windows 整合（登錄）、最近搜尋、分頁與視窗位置。
+- **匯出檔**（`feather_core::transfer`，有單元測試）：一個 JSON，裝設定、`folder-views.json`、`notes.json`（只帶還存在的檔案的備註）、自訂側欄圖片、背景圖和自訂圖示。使用者資料夾、桌面、文件等位置底下的路徑寫成 `%USERPROFILE%`、`%DESKTOP%` 之類的代號，匯入時換成那台電腦的位置。不帶 Windows 整合（登錄）、最近搜尋、分頁與視窗位置。
 - **匯入**（`backup.rs`、`App::import_settings`）：先讀檔、列出內容請使用者確認；把目前的狀態另存成 `before-import.json`（同樣的格式，可以再匯入回來），再寫入。設定整個換掉（本機才有的狀態保留），備註與資料夾檢視併進目前的。
 - **複製檔案總管的釘選**（`quickaccess.rs`）：讀「常用資料夾」殼層資料夾，只取釘選的（`System.Home.IsPinned`，讀不到時看右鍵有沒有取消釘選），在背景執行緒做；由 `Settings::add_pins` 加到「常用位置」，已經有的略過。只讀，不改檔案總管。
 
@@ -999,6 +1004,7 @@ src/
     colorpick.rs    選色視窗：HSV 與 RGB 的換算、色碼的解析、最近用過的顏色
     calendar.rs     日曆的計算：一個月的格子、換天換月、下週一、範圍兩端、各語言的標題
     brand.rs        側欄的自訂圖示：檔案格式（sidebar-logo.bin）、透明度的整理、在側欄上的大小
+    customicons.rs  自訂的位置圖示：種類的代號、檔案檢查、匯出匯入
     background.rs   背景圖：設定值、裁切與對齊、模糊、放大
     media.rs        屬性欄（拍攝日期、尺寸、長度）：哪些檔案要讀、顯示格式、工作程序的傳輸格式
     batchrename.rs  批次重新命名：尋找取代、編號、檢查新名稱、互換名稱時經過暫時名稱的順序
@@ -1038,6 +1044,8 @@ src/
     viewmenu.rs     「排序」「檢視」下拉選單
     menuitems.rs    精簡右鍵選單設定裡要列的其他程式項目：記下看過的、用範例檔案再問一次
     checklist.rs    設定視窗裡可以捲動的勾選清單
+    iconpick.rs     設定的「選擇圖示…」視窗：每種位置選圖片、還原
+    customicons.rs  自訂的位置圖示：讀寫檔案、草稿、縮放與快取
     backup.rs       匯出、匯入設定（檔案讀寫與確認）
     quickaccess.rs  讀檔案總管釘選的資料夾
     suggest.rs      路徑列下面的建議清單視窗（不搶焦點）
