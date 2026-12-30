@@ -1381,8 +1381,9 @@ impl App {
         let mut ignored = 0;
         for p in candidates {
             let p = paths::trim_end_sep(&p).to_string();
-            // 網路上的電腦（`\\nas`）不是檔案系統裡的資料夾，照樣可以釘選（點一下列出它分享的資料夾）
-            if paths::unc_server(&p).is_none() && (!fs::is_dir(&p) || !paths::is_fully_qualified(&p)) {
+            // 網路上的電腦（`\\nas`）不是檔案系統裡的資料夾，照樣可以釘選（點一下列出它分享的資料夾）。
+            // 「本機」頁的網路位置不檢查：離線時整個視窗會卡到連線逾時
+            if paths::unc_server(&p).is_none() && !self.is_net_place(&p) && (!fs::is_dir(&p) || !paths::is_fully_qualified(&p)) {
                 ignored += 1;
                 continue;
             }

@@ -1850,14 +1850,14 @@ impl App {
         let device = paths::is_device_path(&path);
         // 網路上的電腦（`\\nas`）不是資料夾：沒有剪下、複製、刪除和 PowerShell；內容用 Windows 自己的
         let server = paths::unc_server(&path).is_some();
-        // 「本機」頁上的網路位置只是捷徑：不給剪下和刪除（會動到真正的資料夾），也沒有內容和 Windows 的選單（要先連過去，離線時會卡住）
+        // 「本機」頁上的網路位置只是捷徑：不給剪下和刪除（會動到真正的資料夾），也沒有 PowerShell、內容和 Windows 的選單（要先連過去，離線時會卡住）
         let link = tree_item.is_none() && self.is_net_place(&path);
         // 版面同清單的右鍵選單：開啟／編輯／整理，接著是 Windows 與已安裝程式的項目，最後是內容
         let mut open = vec![
             Cmd::new(id::OPEN, tr!("開啟", "Open", "開く"), glyph::OPEN),
             Cmd::new(id::OPEN_NEW_TAB, tr!("在新分頁開啟", "Open in new tab", "新しいタブで開く"), glyph::OPEN_NEW_TAB),
         ];
-        if !device && !server {
+        if !device && !server && !link {
             open.push(Cmd::new(id::OPEN_POWERSHELL, super::pane::powershell_text(), glyph::TERMINAL));
         }
         let edit = if server {
