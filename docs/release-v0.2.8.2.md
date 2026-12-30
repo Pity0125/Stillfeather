@@ -11,6 +11,7 @@
 
 ## 修正
 - 開著背景圖時，在「本機」和資料夾之間切換，或換到篩選籤多寡不同的資料夾，工具列那一排不再閃一下黑色；收起雙欄時也不再閃出原本的圖片。
+- `RestoreExplorer.cmd`（救援腳本）放在路徑有單引號的資料夾（例如使用者名稱是 O'Brien）時，不再執行失敗。
 
 ## 下載
 - StillfeatherSetup.exe：安裝程式（已安裝的 Stillfeather 會自動提醒更新）
@@ -30,6 +31,7 @@
 
 ## Fixes
 - With a background picture on, the toolbar row no longer flashes black when you switch between This PC and a folder, or to a folder with more or fewer filter chips. Closing the second pane no longer flashes the original picture either.
+- `RestoreExplorer.cmd` (the rescue script) no longer fails when it's in a folder whose path contains an apostrophe, for example when the user name is O'Brien.
 
 ## Downloads
 - StillfeatherSetup.exe: the installer (installed copies of Stillfeather offer the update automatically)
@@ -49,6 +51,7 @@
 
 ## 修正
 - 背景画像を使っているとき、「PC」とフォルダーの間を移動したり、フィルターの数が違うフォルダーに移動したりしても、ツールバーの行が一瞬黒くならなくなりました。2 つ目のペインを閉じるときに元の画像が一瞬見えることもなくなりました。
+- `RestoreExplorer.cmd`（復旧用スクリプト）が、パスにアポストロフィを含むフォルダー（ユーザー名が O'Brien の場合など）でも失敗しなくなりました。
 
 ## ダウンロード
 - StillfeatherSetup.exe：インストーラー（インストール済みの Stillfeather は自動で更新をお知らせします）
@@ -68,6 +71,7 @@
 
 ## 修复
 - 开着背景图时，在“此电脑”和文件夹之间切换，或换到筛选标签多少不同的文件夹，工具栏那一排不再闪一下黑色；收起双栏时也不再闪出原来的图片。
+- `RestoreExplorer.cmd`（救援脚本）放在路径有单引号的文件夹（例如用户名是 O'Brien）时，不再执行失败。
 
 ## 下载
 - StillfeatherSetup.exe：安装程序（已安装的 Stillfeather 会自动提醒更新）

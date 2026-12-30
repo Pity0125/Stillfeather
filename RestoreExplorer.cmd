@@ -1,7 +1,8 @@
 <# : batch portion - Stillfeather restore Windows File Explorer, PowerShell below
 @echo off
 setlocal
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([ScriptBlock]::Create((Get-Content -LiteralPath '%~f0' -Raw -Encoding UTF8)))"
+set "SF_SELF=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([ScriptBlock]::Create((Get-Content -LiteralPath $env:SF_SELF -Raw -Encoding UTF8)))"
 echo.
 pause
 exit /b
