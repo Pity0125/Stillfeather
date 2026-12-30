@@ -895,8 +895,9 @@ impl App {
         let list = self.lists[side.index()];
         let cols = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols);
         self.media_sync(side);
-        // 多了、少了長檔名：名稱欄的自動寬度跟著變
-        let name_changed = self.view[side.index()] == ViewMode::Details && send(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32 != self.fitted_widths(side)[0];
+        // 多了、少了長檔名：名稱欄的自動寬度跟著變。使用者正在拉欄寬（標題列抓著滑鼠）時不動，不然會跳回去
+        let dragging = unsafe { GetCapture() } == header_of(list);
+        let name_changed = !dragging && self.view[side.index()] == ViewMode::Details && send(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32 != self.fitted_widths(side)[0];
         if name_changed || self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols) != cols {
             self.fit_columns(side);
         }
