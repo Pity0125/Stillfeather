@@ -155,6 +155,8 @@ pub(in crate::win) struct Tab {
     pub skipped: usize,
     /// 隱藏期間顯示的資料夾被刪除或搬走、已改成別的位置：切回這個分頁時在狀態列說明
     pub notice: Option<String>,
+    /// 檔名最長的幾個項目（名稱欄的自動寬度用）；項目換了就重算
+    pub long_names: std::cell::OnceCell<Vec<Entry>>,
 }
 
 impl Tab {
@@ -216,6 +218,7 @@ impl Tab {
             restored: false,
             skipped: 0,
             notice: None,
+            long_names: Default::default(),
         }
     }
 
@@ -280,6 +283,7 @@ impl Tab {
     }
 
     pub fn refilter(&mut self) {
+        self.long_names.take();
         let plain = self.date.is_none() && self.size.is_none() && self.mark_filter.is_none() && self.live.is_none() && self.pick.as_ref().is_none_or(|p| p.is_all());
         self.rows = if plain {
             filter_rows(&self.entries, self.filter)

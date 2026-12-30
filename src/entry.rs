@@ -124,6 +124,17 @@ pub(crate) fn sample(name: &str, is_dir: bool, size: u64, modified: u64) -> Entr
     Entry { name: name.into(), dir: Arc::from("C:\\t"), is_dir, size, modified, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None }
 }
 
+/// 看起來最寬的幾個項目（全形字算兩格）。真正的寬度要用字型量，大資料夾全部量太慢，先挑出這幾個再量
+pub fn widest_names(entries: &[Entry], count: usize) -> Vec<usize> {
+    let cells = |e: &Entry| e.name.chars().map(|c| if c as u32 >= 0x1100 { 2 } else { 1 }).sum::<usize>();
+    let mut all: Vec<(usize, usize)> = entries.iter().enumerate().map(|(i, e)| (cells(e), i)).collect();
+    if all.len() > count && count > 0 {
+        all.select_nth_unstable_by(count - 1, |a, b| b.cmp(a));
+        all.truncate(count);
+    }
+    all.into_iter().map(|(_, i)| i).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +181,18 @@ mod tests {
         assert_eq!(d.size(), None);
         let n = sample("Makefile", false, 0, 0);
         assert_eq!(n.type_label(), "檔案");
+    }
+
+    #[test]
+    fn widest_names_count_full_width_characters_twice() {
+        let entries: Vec<Entry> = ["a.txt", "很長的中文檔名.txt", "a-rather-long-name.txt", "短", "b.txt"]
+            .iter()
+            .map(|n| Entry { name: n.to_string(), dir: "C:\\x".into(), is_dir: false, size: 0, modified: 0, created: 0, is_link: false, hidden: false, cloud: Default::default(), media: None, note: None, status: None })
+            .collect();
+        let mut top = widest_names(&entries, 2);
+        top.sort();
+        assert_eq!(top, [1, 2]);
+        assert_eq!(widest_names(&entries, 9).len(), 5);
+        assert!(widest_names(&[], 3).is_empty());
     }
 }

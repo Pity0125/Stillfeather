@@ -334,6 +334,18 @@ fn column_widths(avail: i32, search: bool, media: MediaCols, marks: (i32, i32), 
     [name, size, kind, date, media_w[0], media_w[1], media_w[2], status, due, note, location]
 }
 
+/// 名稱欄照最長的檔名加寬到 `want`：先用右邊多出來的空白（照樣留下 [`column_widths`] 的 1/6 或 1/10），
+/// 不夠再向備註欄借（備註欄最少留 `note_min`）。其他欄不動
+fn widen_name(w: &mut [i32; 11], want: i32, avail: i32, note_min: i32, blank_min: i32) {
+    let blank = (avail / if w[NOTE_COL] > 0 { 10 } else { 6 }).max(blank_min);
+    let spare = (avail - w.iter().sum::<i32>() - blank).max(0);
+    let add = (want - w[0]).max(0).min(spare);
+    w[0] += add;
+    let borrow = (want - w[0]).max(0).min((w[NOTE_COL] - note_min).max(0));
+    w[0] += borrow;
+    w[NOTE_COL] -= borrow;
+}
+
 /// 使用者拉過名稱欄：用他的寬度，但不超過清單（`room`），分隔線一定抓得到、拉得回來
 fn name_width(user: i32, room: i32, min: i32) -> i32 {
     user.min(room).max(min)
@@ -883,7 +895,9 @@ impl App {
         let list = self.lists[side.index()];
         let cols = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols);
         self.media_sync(side);
-        if self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols) != cols {
+        // 多了、少了長檔名：名稱欄的自動寬度跟著變
+        let name_changed = self.view[side.index()] == ViewMode::Details && send(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32 != self.fitted_widths(side)[0];
+        if name_changed || self.bound[side.index()].and_then(|id| self.tabs.get(&id)).map(|t| t.media_cols) != cols {
             self.fit_columns(side);
         }
         let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return };
@@ -945,6 +959,34 @@ impl App {
         if list == 0 {
             return;
         }
+        let widths = self.fitted_widths(side);
+        let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
+        for (i, w) in widths.iter().enumerate() {
+            send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
+        }
+        self.fit_tiles(side);
+        self.fit_cells(side, &widths);
+        // 欄位標題變寬時 Windows 只重畫新露出的部分，底線右端內縮的那一小段會留成缺口
+        invalidate(send(list, LVM_GETHEADER, 0, 0) as HWND);
+        // 空著時中間的說明跟著清單大小置中：整個重畫，不留下舊位置的字
+        if tab.is_some_and(|t| t.row_count() == 0) {
+            invalidate(list);
+        }
+    }
+
+    /// 清單裡最長的檔名完整顯示要多寬（含左邊縮排的一格、圖示與留白）
+    fn wanted_name_width(&self, list: HWND, tab: &app::Tab) -> i32 {
+        let names = tab.long_names.get_or_init(|| {
+            let top = feather_core::entry::widest_names(&tab.entries, 24);
+            top.into_iter().map(|i| tab.entries[i].clone()).collect()
+        });
+        let text = names.iter().map(|e| self.list_text_width(list, e.display_name(self.settings.show_extensions))).max().unwrap_or(0);
+        text + 2 * unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) + self.s(16)
+    }
+
+    /// 現在各欄該有的寬度
+    fn fitted_widths(&self, side: Side) -> [i32; 11] {
+        let list = self.lists[side.index()];
         let r = client_rect(list);
         let avail = (r.width() - 2).max(self.s(160));
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
@@ -984,17 +1026,18 @@ impl App {
                 widths[i] = name_width(self.theme.st(user), avail - self.s(RIGHT_BLANK), self.s(feather_core::settings::COLUMN_WIDTH_MIN));
             }
         }
-        for (i, w) in widths.iter().enumerate() {
-            send(list, LVM_SETCOLUMNWIDTH, i, *w as LPARAM);
+        // 自動寬度：檔名比較長時加寬。整個資料夾都沒寫備註時，備註欄可以讓到最窄
+        if let Some(tab) = tab.filter(|_| self.user_name_width() == 0 && self.view[side.index()] == ViewMode::Details) {
+            let note_min = if self.user_note_width() > 0 {
+                widths[NOTE_COL]
+            } else if tab.entries.iter().any(|e| e.note.is_some()) {
+                self.theme.st(NOTE_RESERVE)
+            } else {
+                self.theme.st(NOTE_SMALL)
+            };
+            widen_name(&mut widths, self.wanted_name_width(list, tab), avail, note_min, self.s(RIGHT_BLANK));
         }
-        self.fit_tiles(side);
-        self.fit_cells(side, &widths);
-        // 欄位標題變寬時 Windows 只重畫新露出的部分，底線右端內縮的那一小段會留成缺口
-        invalidate(send(list, LVM_GETHEADER, 0, 0) as HWND);
-        // 空著時中間的說明跟著清單大小置中：整個重畫，不留下舊位置的字
-        if tab.is_some_and(|t| t.row_count() == 0) {
-            invalidate(list);
-        }
+        widths
     }
 
     /// 「狀態」「到期」欄要的寬度：清單裡有設了狀態、到期日的項目才要。量最寬的字，不截斷
@@ -3407,6 +3450,35 @@ mod tests {
                         assert_eq!(w[3], 140 * pct / 100, "{avail} {search} {pct} {w:?}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn long_names_widen_the_name_column() {
+        let wide = |avail, note: bool, want, note_min| {
+            let hidden: &[usize] = if note { &[] } else { NO_NOTES };
+            let before = column_widths(avail, false, MediaCols::default(), (0, 0), hidden, 0, |v| v, |v| v);
+            let mut w = before;
+            widen_name(&mut w, want, avail, note_min, RIGHT_BLANK);
+            assert_eq!((w[1], w[2], w[3]), (before[1], before[2], before[3]));
+            assert!(w[0] >= before[0]);
+            (w, before)
+        };
+        // 名稱不長：和原本一樣
+        let (w, before) = wide(945, true, 200, NOTE_SMALL);
+        assert_eq!(w, before);
+        // 沒有備註：備註欄讓到最窄；有備註的留 NOTE_RESERVE
+        assert_eq!(wide(945, true, 900, NOTE_SMALL).0[..1], [445]);
+        assert_eq!(wide(945, true, 900, NOTE_RESERVE).0[NOTE_COL], NOTE_RESERVE);
+        // 夠用就停，不會無謂加寬
+        assert_eq!(wide(945, true, 350, NOTE_SMALL).0[0], 350);
+        for avail in (200..3000).step_by(37) {
+            for note in [false, true] {
+                let (w, before) = wide(avail, note, 5000, NOTE_SMALL);
+                let blank = avail - w.iter().sum::<i32>();
+                // 右邊的空白照樣留著（本來就不夠的不會更少）
+                assert!(blank >= (avail / 10).min(avail - before.iter().sum::<i32>()), "{avail} {w:?}");
             }
         }
     }
