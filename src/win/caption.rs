@@ -2,7 +2,7 @@
 //! 其他時候是 Windows 原本的標題列，這裡什麼都不做。
 //!
 //! 只有上面併進來（`WM_NCCALCSIZE`），左右和下面的邊框照舊。高度和原本的標題列一樣，版面整個往下讓
-//! （layout.rs 的 relayout），所以換來換去時下面的內容不會動。拖曳、連點放大、貼齊、系統選單靠
+//! （layout.rs 的 relayout），所以換來換去時下面的內容不會動。拖曳、連點放大、貼齊靠
 //! `WM_NCHITTEST` 回傳對應的位置，由 Windows 處理；放大鈕回傳 `HTMAXBUTTON`，Windows 11 才會出現貼齊版面選單。
 
 use super::app::App;
@@ -216,6 +216,12 @@ impl App {
                 }
                 Some(0)
             }
+            // 標題列右鍵：系統選單（還原、移動、關閉…）。標題列不是 Windows 畫的，它不會自己跳出來
+            WM_NCRBUTTONDOWN if wparam as LRESULT == HTCAPTION => Some(0),
+            WM_NCRBUTTONUP if wparam as LRESULT == HTCAPTION => {
+                self.system_menu(get_x_lparam(lparam), get_y_lparam(lparam));
+                Some(0)
+            }
             WM_NCACTIVATE => {
                 self.caption.inactive = wparam == 0;
                 self.redraw_caption(true);
@@ -223,6 +229,25 @@ impl App {
                 Some(DefWindowProcW(hwnd, msg, wparam, -1))
             }
             _ => None,
+        }
+    }
+
+    unsafe fn system_menu(&self, x: i32, y: i32) {
+        let hwnd = self.hwnd;
+        let menu = GetSystemMenu(hwnd, 0);
+        if menu == 0 {
+            return;
+        }
+        let zoomed = IsZoomed(hwnd) != 0;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let items = [(SC_RESTORE, zoomed), (SC_MOVE, !zoomed), (SC_SIZE, !zoomed), (SC_MINIMIZE, style & WS_MINIMIZEBOX != 0), (SC_MAXIMIZE, !zoomed && style & WS_MAXIMIZEBOX != 0)];
+        for (item, on) in items {
+            EnableMenuItem(menu, item as u32, MF_BYCOMMAND | if on { 0 } else { MF_GRAYED });
+        }
+        SetMenuDefaultItem(menu, SC_CLOSE as u32, 0);
+        let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, std::ptr::null());
+        if command != 0 {
+            PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
         }
     }
 

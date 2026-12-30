@@ -434,7 +434,7 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 - **圖片**：用選擇器選，交給快速預覽的工作程序解碼，縮到長邊 3840 以內，存成設定檔旁的 `background.jpg`（模糊前的圖，不記原本的路徑）。讀不到或壞掉時用純色，不跳錯誤。高對比模式不畫。
 - **標題列**（`src/win/caption.rs`）：有圖而且 `BackgroundTitleBar` 開著時自己畫，其他時候是 Windows 原本的（`App::use_own_caption` 切換，外框大小不變）。
   - `WM_NCCALCSIZE` 只把上面併進用戶區，左右和下面的邊框照舊；高度 `caption.height` 和原本的標題列一樣，`relayout` 從它下面開始排。新的版面從最上面算起時要加上它。最大化時扣掉螢幕外那一圈；螢幕有自動隱藏的工作列時在那一邊留 2 像素，不然會被當成全螢幕、叫不出工作列。
-  - 拖曳、連點、貼齊、系統選單由 `WM_NCHITTEST` 回傳的位置交給 Windows；放大鈕要回傳 `HTMAXBUTTON` 才有 Windows 11 的貼齊版面選單。按鈕上的按下不能交給 `DefWindowProc`，會畫出舊樣式的按鈕。
+  - 拖曳、連點、貼齊由 `WM_NCHITTEST` 回傳的位置交給 Windows；標題列右鍵的系統選單不會自己跳出來，由 `system_menu` 叫出；放大鈕要回傳 `HTMAXBUTTON` 才有 Windows 11 的貼齊版面選單。按鈕上的按下不能交給 `DefWindowProc`，會畫出舊樣式的按鈕。
   - 主視窗只畫三顆按鈕，選擇器另外畫標題文字。`caption_color`（圖片上緣的平均色）仍會設給 Windows 的標題列和外框。
   - **標題列模糊**（`BackgroundTitleBlur`，沒有另外調過時不寫、和 `BackgroundBlur` 相同）：讀圖時只對最上面那一段多算一次（`top_band`），再往下一個標題列的高度慢慢過渡（`background::mix_top`），存在同一張圖裡。
 - **讀取**：在背景執行緒依視窗大小解碼、裁切（`cover`，九宮格決定保留哪裡）、模糊（縮小後 `box_blur` 再 `enlarge`），主視窗先出現再換上。改視窗大小時先拉伸舊的，停下 120 毫秒後才重算。
