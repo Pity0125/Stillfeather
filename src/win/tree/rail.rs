@@ -196,7 +196,7 @@ impl App {
         if let Err(e) = app::write_settings(&settings) {
             self.set_footer(trf!("布局未儲存：{e}", "The layout wasn't saved: {e}", "レイアウトが保存されませんでした: {e}"));
         }
-        let _fade = self.crossfade(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
+        let _fade = self.crossfade_layout(vec![client_rect(self.hwnd)], anim::CROSSFADE_MS);
         self.settings = settings;
         self.apply_rail_mode();
         self.relayout();

@@ -132,7 +132,7 @@ impl App {
             (!path.is_empty()).then(|| ClosedTab { side, index, path, back: t.back.clone(), forward: t.forward.clone(), select: self.bound_selection_paths(id) })
         });
         self.hide_preview();
-        let _fade = self.crossfade(vec![self.whole_content_area()], anim::CROSSFADE_MS);
+        let _fade = self.crossfade_layout(vec![self.whole_content_area()], anim::CROSSFADE_MS);
         let was_dual = self.ws.dual;
         match self.ws.close(side, index) {
             CloseResult::Nothing => {}
@@ -304,7 +304,7 @@ impl App {
             return;
         }
         self.hide_preview();
-        let _fade = if enabled != self.ws.dual { self.crossfade(vec![self.whole_content_area()], anim::CROSSFADE_MS + 40.0) } else { anim::Crossfade::none() };
+        let _fade = if enabled != self.ws.dual { self.crossfade_layout(vec![self.whole_content_area()], anim::CROSSFADE_MS + 40.0) } else { anim::Crossfade::none() };
         match self.ws.set_dual(enabled) {
             DualChange::Unchanged => return,
             DualChange::Shown { new_right_tab } => {

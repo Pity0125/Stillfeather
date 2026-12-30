@@ -291,4 +291,16 @@ impl App {
         }
         fade
     }
+
+    /// 同 [`Self::crossfade`]，給會搬動版面的操作（預覽窗格、側欄、雙欄、功能列）：沒開背景圖也等蓋著的那層顯示出來
+    /// （最多一格），不然清單、捲軸會先跳到新位置閃一下。換資料夾不搬版面，不用等
+    pub(in crate::win) fn crossfade_layout(&self, areas: Vec<RECT>, ms: f64) -> anim::Crossfade {
+        let fade = self.crossfade(areas, ms);
+        if !fade.is_none() && !self.backdrop.shown() {
+            unsafe {
+                DwmFlush();
+            }
+        }
+        fade
+    }
 }

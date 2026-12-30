@@ -305,6 +305,11 @@ impl Crossfade {
         Crossfade { overlays: Vec::new(), ms: 0.0 }
     }
 
+    /// 什麼都沒蓋（沒開動畫、視窗看不到…）
+    pub fn is_none(&self) -> bool {
+        self.overlays.is_empty()
+    }
+
     /// 只蓋住 `area`，不影響其他地方正在進行的淡化（外層的淡化還沒更新完，不能提早淡出）。
     /// 沒開動畫時也蓋，丟棄時直接拿掉、不淡出
     pub fn cover(owner: HWND, area: RECT, ms: f64) -> Crossfade {
