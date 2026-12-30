@@ -3113,7 +3113,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
             p,
             T_BETA,
             tr!("接收 Beta 版更新", "Get beta updates", "ベータ版の更新を受け取る"),
-            Some(tr!("Beta 版（四段版本號，例如 0.2.9.1）比較早拿到新功能和修正，但可能比較不穩定；沒勾就只收大版本（例如 0.2.9）。", "Beta versions (four-part numbers like 0.2.9.1) bring new features and fixes sooner, but may be less stable. When this is off, you only get full releases (like 0.2.9).", "ベータ版（0.2.9.1のような4つの数字のバージョン）では新機能や修正を早く使えますが、安定性が低いことがあります。オフにすると、正式版（0.2.9など）だけを受け取ります。")),
+            Some(tr!("Beta 版（四段版本號，例如 0.3.1.1）比較早拿到新功能和修正，但可能比較不穩定；沒勾就只收大版本（例如 0.3.1）。", "Beta versions (four-part numbers like 0.3.1.1) bring new features and fixes sooner, but may be less stable. When this is off, you only get full releases (like 0.3.1).", "ベータ版（0.3.1.1のような4つの数字のバージョン）では新機能や修正を早く使えますが、安定性が低いことがあります。オフにすると、正式版（0.3.1など）だけを受け取ります。")),
             x0,
             y,
         );

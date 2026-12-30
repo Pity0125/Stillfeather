@@ -15,6 +15,31 @@ pub struct Release {
 /// 最近幾版的新功能，最新的在前面
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.3.0",
+        items: &[
+            (
+                "「本機」頁會列出網路位置（沒有磁碟代號的 NAS 資料夾）；在空白處按右鍵可以新增網路位置、連線網路磁碟機。",
+                "This PC lists network locations (NAS folders without a drive letter). Right-click an empty area to add one or map a network drive.",
+                "「PC」にネットワークの場所（ドライブ文字のない NAS のフォルダー）が表示されます。空いている場所を右クリックすると、追加やネットワークドライブの割り当てができます。",
+            ),
+            (
+                "自訂圖示多了 35 種內建圖示、8 種顏色可以直接選：「設定 › 個人化 › 主題與顏色 › 選擇圖示…」。",
+                "Custom icons now include 35 built-in shapes in 8 colors: Settings › Personalization › Theme & colors › Choose icons….",
+                "カスタムアイコンに 35 種類の形と 8 色の内蔵アイコンが加わりました（設定 › 個人用設定 › テーマと色 ›「アイコンを選択…」）。",
+            ),
+            (
+                "側欄可以更緊湊，圖示也可以放大：「設定 › 側欄」。",
+                "Make the sidebar more compact, or its icons larger: Settings › Sidebar.",
+                "サイドバーをさらにコンパクトにしたり、アイコンを大きくしたりできます（設定 › サイドバー）。",
+            ),
+            (
+                "想早點拿到新功能，可以勾選「接收 Beta 版更新」：「設定 › 關於與更新」。",
+                "Want new features earlier? Turn on \"Get beta updates\" in Settings › About & updates.",
+                "新機能を早く使いたいときは、「ベータ版の更新を受け取る」をオンにします（設定 › バージョン情報と更新）。",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.8.3",
         items: &[(
             "側欄、分頁和「本機」頁上的圖示可以換成自己的圖片：在「設定 › 個人化 › 主題與顏色」勾選「自訂圖示」。",
