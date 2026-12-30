@@ -289,6 +289,7 @@ impl App {
                     // 「網路」和網路上的電腦、裝置不是檔案
                     _ if paths::is_virtual_list(&path) || paths::is_network_device(&path) => self.set_footer(tr!("網路上的電腦和裝置不能剪下、複製或刪除", "Computers and devices on your network can't be cut, copied or deleted", "ネットワーク上のコンピューターとデバイスは、切り取り、コピー、削除ができません").into()),
                     Cmd::Cut if paths::parent(&path).is_none() => self.set_footer(tr!("磁碟根目錄不能剪下", "A drive's root folder can't be cut", "ドライブのルートフォルダーは切り取れません").into()),
+                    Cmd::Cut if focus != self.tree && self.is_net_place(&path) => self.set_footer(tr!("網路位置不能剪下", "A network location can't be cut", "ネットワークの場所は切り取れません").into()),
                     _ => self.clipboard_paths(vec![path], cmd == Cmd::Cut),
                 }
             }

@@ -333,6 +333,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 WorkerMsg::Purged(report) => a.on_purged(report),
                 WorkerMsg::Emptied(hr) => a.on_emptied(hr),
                 WorkerMsg::Devices(devices) => a.on_devices(devices),
+                WorkerMsg::NetPlaces(places) => a.on_net_places(places),
                 WorkerMsg::DeviceCopied { result, pick } => a.on_device_copied(result, pick),
                 WorkerMsg::Detached(id, generation, result) => a.finish_detach(id, generation, result),
                 WorkerMsg::Update(event) => a.on_update_event(event),

@@ -4,18 +4,22 @@
 use super::*;
 use crate::win::device;
 use crate::win::drives::{self, Action, Drive};
+use crate::win::netplaces::{self, NetPlace};
 use crate::win::scrollbar::list_bar;
 use crate::win::tree::{drive_place, Place};
 use feather_core::paths::DriveKind;
 
-/// 「4 個磁碟」「4 個磁碟、1 個裝置」
-fn count_text(drives: usize, devices: usize) -> String {
-    let text = trn!(drives; "{} 個磁碟", "{} drive", "{} drives", "{} 台のドライブ", group_digits(drives as u64));
-    if devices == 0 {
-        return text;
+/// 「4 個磁碟」「4 個磁碟、1 個裝置、2 個網路位置」
+fn count_text(drives: usize, devices: usize, places: usize) -> String {
+    let mut text = trn!(drives; "{} 個磁碟", "{} drive", "{} drives", "{} 台のドライブ", group_digits(drives as u64));
+    let mut add = |extra: String| text = format!("{text}{}{extra}", tr!("、", ", ", "、"));
+    if devices > 0 {
+        add(trn!(devices; "{} 個裝置", "{} device", "{} devices", "{} 台のデバイス", group_digits(devices as u64)));
     }
-    let extra = trn!(devices; "{} 個裝置", "{} device", "{} devices", "{} 台のデバイス", group_digits(devices as u64));
-    format!("{text}{}{extra}", tr!("、", ", ", "、"))
+    if places > 0 {
+        add(trn!(places; "{} 個網路位置", "{} network location", "{} network locations", "{} か所のネットワークの場所", group_digits(places as u64)));
+    }
+    text
 }
 
 /// 讀取失敗、已取消之類的狀態：要照樣顯示，不能被磁碟資訊蓋掉
@@ -40,7 +44,7 @@ impl App {
         self.bound[side.index()].and_then(|id| self.tabs.get(&id)).is_some_and(|t| t.drives && !t.search_mode)
     }
 
-    /// 網路磁碟機排在最後（「本機」頁分成兩組），其他照磁碟代號
+    /// 網路磁碟機和網路位置排在最後（「本機」頁分成兩組），其他照磁碟代號
     fn drive_list(&self) -> Vec<Drive> {
         let mut list: Vec<Drive> = fs::drives()
             .into_iter()
@@ -52,8 +56,9 @@ impl App {
                 root,
             })
             .chain(self.devices.iter().map(|d| Drive { root: d.path.clone(), title: d.name.clone(), kind: DriveKind::Device, place: Place::Phone, space: None }))
+            .chain(self.net_places.iter().map(|p| Drive { root: p.path.clone(), title: p.name.clone(), kind: DriveKind::NetworkPlace, place: Place::Folder, space: None }))
             .collect();
-        list.sort_by_key(|d| d.kind == DriveKind::Network);
+        list.sort_by_key(Drive::is_network);
         list
     }
 
@@ -62,12 +67,33 @@ impl App {
         if self.picker.as_ref().is_some_and(|p| p.req.no_system) {
             return;
         }
+        self.scan_net_places();
         if self.device_scan {
             self.device_rescan = true;
             return;
         }
         self.device_scan = true;
         std::thread::spawn(|| crate::win::app::post(WorkerMsg::Devices(device::devices())));
+    }
+
+    /// 在背景讀「新增網路位置」加的位置（和找裝置同樣的時機）
+    fn scan_net_places(&self) {
+        // 選取視窗沒有「本機」頁
+        if !self.picker_mode() {
+            std::thread::spawn(|| crate::win::app::post(WorkerMsg::NetPlaces(netplaces::places())));
+        }
+    }
+
+    pub(super) fn on_net_places(&mut self, places: Vec<NetPlace>) {
+        if places != self.net_places {
+            self.net_places = places;
+            self.drives_changed();
+        }
+    }
+
+    /// 這個路徑是「本機」頁上的網路位置。只是捷徑：不能從這裡刪除、剪下（會動到那台電腦上真正的資料夾）
+    pub(in crate::win) fn is_net_place(&self, path: &str) -> bool {
+        self.net_places.iter().any(|p| paths::same_path(&p.path, path))
     }
 
     /// 找到的裝置有變：側欄、「本機」頁跟著換；拔掉的裝置上開著的分頁回「本機」
@@ -151,7 +177,7 @@ impl App {
             Some(s) if changed => self.crossfade(self.content_fade_areas(s), anim::CROSSFADE_MS),
             _ => anim::Crossfade::none(),
         };
-        let count = count_text(fs::drives().len(), self.devices.len());
+        let count = count_text(fs::drives().len(), self.devices.len(), self.net_places.len());
         let Some(tab) = self.tabs.get_mut(&tab_id) else { return };
         // 還在讀的資料夾、搜尋不要了
         tab.begin_work();
@@ -222,7 +248,7 @@ impl App {
         if !self.tabs.values().any(|t| t.drives) {
             return;
         }
-        let text = count_text(fs::drives().len(), self.devices.len());
+        let text = count_text(fs::drives().len(), self.devices.len(), self.net_places.len());
         for t in self.tabs.values_mut().filter(|t| t.drives && !t.search_mode && !t.loading && !status_is_problem(&t.status)) {
             t.status = text.clone();
         }
@@ -242,6 +268,7 @@ impl App {
         let d = self.drive_list().into_iter().find(|d| paths::same_path(&d.root, root))?;
         // 沒有自訂名稱的磁碟，標題本身就是種類（「本機磁碟 (C:)」），不重複寫一次
         let mut parts: Vec<String> = (!d.title.starts_with(d.kind_label())).then(|| d.kind_label().to_string()).into_iter().collect();
+        parts.extend((d.kind == DriveKind::NetworkPlace).then(|| d.root.clone()));
         parts.extend(d.space.map(|(free, total)| feather_core::drivepage::space_text(free, total)));
         Some(FooterInfo { title: d.title, detail: parts.join(" · "), link: false })
     }

@@ -1850,6 +1850,8 @@ impl App {
         let device = paths::is_device_path(&path);
         // 網路上的電腦（`\\nas`）不是資料夾：沒有剪下、複製、刪除和 PowerShell；內容用 Windows 自己的
         let server = paths::unc_server(&path).is_some();
+        // 「本機」頁上的網路位置只是捷徑：不給剪下和刪除（會動到真正的資料夾），也沒有內容和 Windows 的選單（要先連過去，離線時會卡住）
+        let link = tree_item.is_none() && self.is_net_place(&path);
         // 版面同清單的右鍵選單：開啟／編輯／整理，接著是 Windows 與已安裝程式的項目，最後是內容
         let mut open = vec![
             Cmd::new(id::OPEN, tr!("開啟", "Open", "開く"), glyph::OPEN),
@@ -1860,6 +1862,8 @@ impl App {
         }
         let edit = if server {
             Vec::new()
+        } else if link {
+            vec![Cmd::new(id::COPY, tr!("複製", "Copy", "コピー"), glyph::COPY)]
         } else {
             vec![
                 Cmd::new(id::CUT, tr!("剪下", "Cut", "切り取り"), glyph::CUT).enabled(!is_root),
@@ -1877,9 +1881,9 @@ impl App {
             organize.push(Cmd::new(id::ADD_FAVORITE, tr!("釘選到常用位置", "Pin to Favorites", "お気に入りにピン留め"), glyph::PIN));
         }
         organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), glyph::LINK));
-        let last = if server { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)] };
+        let last = if server || link { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)] };
         // 網路上的電腦只在列出過時接 Windows 的選單：沒列出過要先連到那台電腦，離線時整個視窗會卡住
-        let shell = (!server || super::network::info(&path).is_some()).then(|| Source::Items(vec![path.clone()]));
+        let shell = (!link && (!server || super::network::info(&path).is_some())).then(|| Source::Items(vec![path.clone()]));
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
         let hidden = if server { super::pane::NETWORK_HIDDEN_VERBS } else { TREE_HIDDEN_VERBS };
         // 精簡右鍵選單（按住 Shift 直接開完整的）

@@ -300,6 +300,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         drive_events: 0,
         drive_checks: 0,
         devices: Vec::new(),
+        net_places: Vec::new(),
         tree_drives: Vec::new(),
         device_scan: false,
         device_rescan: false,

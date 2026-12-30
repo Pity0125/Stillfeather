@@ -454,6 +454,8 @@ pub enum DriveKind {
     Removable,
     Optical,
     Network,
+    /// 「新增網路位置」加的，沒有磁碟代號
+    NetworkPlace,
     RamDisk,
     /// 手機、相機等沒有磁碟代號的裝置
     Device,
@@ -473,6 +475,7 @@ pub fn drive_name(root: &str, label: &str, kind: DriveKind) -> Option<String> {
             DriveKind::Removable => tr!("USB 磁碟機", "USB Drive", "USBドライブ"),
             DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive", "DVDドライブ"),
             DriveKind::Network => tr!("網路磁碟機", "Network Drive", "ネットワーク ドライブ"),
+            DriveKind::NetworkPlace => tr!("網路位置", "Network Location", "ネットワークの場所"),
             DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk", "RAMディスク"),
             DriveKind::Device => tr!("行動裝置", "Portable Device", "ポータブルデバイス"),
         }

@@ -55,13 +55,21 @@ impl Drive {
             DriveKind::Removable => tr!("USB 磁碟機", "USB Drive", "USBドライブ"),
             DriveKind::Optical => tr!("DVD 光碟機", "DVD Drive", "DVDドライブ"),
             DriveKind::Network => tr!("網路磁碟機", "Network Drive", "ネットワーク ドライブ"),
+            DriveKind::NetworkPlace => tr!("網路位置", "Network Location", "ネットワークの場所"),
             DriveKind::RamDisk => tr!("RAM 磁碟", "RAM Disk", "RAMディスク"),
             DriveKind::Device => tr!("行動裝置", "Portable Device", "ポータブルデバイス"),
         }
     }
 
+    /// 列在「網路位置」那組
+    pub(super) fn is_network(&self) -> bool {
+        matches!(self.kind, DriveKind::Network | DriveKind::NetworkPlace)
+    }
+
     fn detail(&self) -> String {
         match self.space {
+            // 剩餘空間要連過去才知道：寫位置
+            None if self.kind == DriveKind::NetworkPlace => self.root.clone(),
             Some((free, total)) => drivepage::space_text(free, total),
             None => self.kind_label().into(),
         }
@@ -76,7 +84,7 @@ impl Drive {
 struct Page {
     side: Side,
     cards: Vec<HWND>,
-    /// 網路磁碟機從第幾張開始（排在最後面，見 `App::drive_list`）
+    /// 網路磁碟機和網路位置從第幾張開始（排在最後面，見 `App::drive_list`）
     network: usize,
     selected: Option<usize>,
     scroll: i32,
@@ -140,7 +148,7 @@ pub(super) fn set(view: HWND, drives: &[Drive], selected: Option<&str>) {
             }
             p.scroll = 0;
         }
-        p.network = drives.iter().take_while(|d| d.kind != DriveKind::Network).count();
+        p.network = drives.iter().take_while(|d| !d.is_network()).count();
         for (c, d) in p.cards.clone().into_iter().zip(drives) {
             if let Some(card) = card(c).filter(|card| card.drive != *d) {
                 card.drive = d.clone();
@@ -234,7 +242,7 @@ fn card_height() -> i32 {
     t.fonts.body_height * 2 + t.s(48)
 }
 
-/// 有網路磁碟機又有其他磁碟時分成兩組，像檔案總管
+/// 有網路位置又有其他磁碟時分成兩組，像檔案總管
 fn grid(width: i32, p: &Page) -> Grid {
     let t = app::theme();
     Grid::new(width - 2 * t.s(8), p.cards.len(), t.s(250), t.s(360), card_height(), t.s(8)).grouped(p.network, t.fonts.body_height + t.s(14))
@@ -546,12 +554,12 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 return 0;
             }
         }
-        // 打磁碟代號跳到那個磁碟
+        // 打磁碟代號跳到那個磁碟；網路位置沒有代號，看名稱的第一個字
         WM_CHAR => {
             if let Some(c) = char::from_u32(wparam as u32).filter(char::is_ascii_alphabetic) {
                 let view = GetParent(hwnd);
                 if let Some(p) = page(view) {
-                    let hit = p.cards.iter().copied().find(|h| card(*h).is_some_and(|k| k.drive.root.chars().next().is_some_and(|l| l.eq_ignore_ascii_case(&c))));
+                    let hit = p.cards.iter().copied().find(|h| card(*h).is_some_and(|k| (if k.drive.kind == DriveKind::NetworkPlace { &k.drive.title } else { &k.drive.root }).chars().next().is_some_and(|l| l.eq_ignore_ascii_case(&c))));
                     if let Some(h) = hit {
                         SetFocus(h);
                     }

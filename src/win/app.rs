@@ -486,6 +486,8 @@ pub enum WorkerMsg {
     Emptied(i32),
     /// 目前接著的手機、相機等（見 scan_devices）
     Devices(Vec<super::device::Device>),
+    /// 「新增網路位置」加的位置（見 scan_net_places）
+    NetPlaces(Vec<super::netplaces::NetPlace>),
     /// 手機上的檔案複製到電腦了（開啟或選取用，見 copy_from_device）
     DeviceCopied { result: Result<Vec<String>, String>, pick: bool },
     Update(super::update::Event),
@@ -982,6 +984,8 @@ pub struct App {
     pub(super) drive_checks: u8,
     /// 接著的手機、相機等（背景找，見 scan_devices）
     pub(super) devices: Vec<super::device::Device>,
+    /// 「新增網路位置」加的位置（背景讀，見 scan_net_places）
+    pub(super) net_places: Vec<super::netplaces::NetPlace>,
     /// 側欄上次照著排的磁碟和手機（收合的側欄收起磁碟時也記著，插拔才知道有變；見 refresh_drives）
     pub(super) tree_drives: Vec<String>,
     /// 正在找裝置；這期間又有要求時找完再找一次

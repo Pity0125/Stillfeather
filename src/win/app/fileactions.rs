@@ -1159,6 +1159,11 @@ impl App {
         if pointed.is_none() && self.refuse_in_recycle() {
             return;
         }
+        // 網路位置要先連過去才有內容，離線時整個視窗會卡住
+        if focus != self.tree && pointed.as_deref().is_some_and(|p| self.is_net_place(p)) {
+            self.set_footer(tr!("請先開啟這個網路位置，再看內容", "Open this network location first to see its properties", "プロパティを表示するには、先にこのネットワークの場所を開いてください").into());
+            return;
+        }
         // 清單裡選了好幾個：和檔案總管一樣開「全部項目」的內容（隱藏、唯讀等套用到每一個）
         let selected = if pointed.is_none() { self.selected_paths(side) } else { Vec::new() };
         if selected.len() > 1 && fileops::show_multi_properties(self.hwnd, &selected) {

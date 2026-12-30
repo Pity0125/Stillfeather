@@ -1005,6 +1005,8 @@ pub fn drives() -> Vec<(String, u32)> {
     out
 }
 
+/// 檔案總管「新增網路位置」加的捷徑（見 netplaces.rs）
+pub const FOLDERID_NETHOOD: GUID = GUID::from_u128(0xC5ABBF53_E17F_4121_8900_86626FC2C973);
 pub const FOLDERID_PROFILE: GUID = GUID::from_u128(0x5E6C858F_0E22_4760_9AFE_EA3317B67173);
 pub const FOLDERID_DESKTOP: GUID = GUID::from_u128(0xB4BFCC3A_DB2C_424C_B029_7FE99A87C641);
 /// 「公用」桌面：裝好程式後常在這裡放捷徑，Windows 的桌面畫面是它和自己的桌面合起來的

@@ -6,6 +6,7 @@ pub mod app;
 pub mod background;
 pub mod customicons;
 pub mod iconpick;
+pub mod netplaces;
 pub mod backup;
 pub mod batchrename;
 pub mod caption;
