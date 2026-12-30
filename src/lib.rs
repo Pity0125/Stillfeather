@@ -31,6 +31,7 @@ pub mod folderviews;
 pub mod format;
 pub mod gif;
 pub mod grouping;
+pub mod iconart;
 pub mod inflate;
 pub mod install;
 pub mod ipc;

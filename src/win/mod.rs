@@ -5,6 +5,7 @@ pub mod anim;
 pub mod app;
 pub mod background;
 pub mod customicons;
+pub mod iconpalette;
 pub mod iconpick;
 pub mod netplaces;
 pub mod backup;

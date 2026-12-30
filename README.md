@@ -602,7 +602,7 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 
 - **Custom colors** replaces the accent or background: pick from the color picker or type hex, RGB or HSV values (arrow keys step by 1, with Shift by 10); a note says whether text stays readable
 - Sidebar, tab and This PC icons are drawn to match the theme, or switch them to the Windows icons
-- Or turn on **Custom icons** and use your own pictures for any of 22 places, such as Desktop, Downloads, drives and the Recycle Bin; the rest keep their style
+- Or turn on **Custom icons** and give any of 22 places a built-in icon (35 shapes, 8 colors) or your own picture, such as Desktop, Downloads, drives and the Recycle Bin; the rest keep their style
 
 ![Turning on Custom icons, choosing pictures for the Desktop, Downloads, drives and more, and seeing the sidebar change](docs/icons-en.gif)
 

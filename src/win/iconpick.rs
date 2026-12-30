@@ -1,12 +1,13 @@
-//! 設定 › 主題與顏色 ›「選擇圖示…」：一種位置一列，各自換成自己的圖片或還原。
+//! 設定 › 主題與顏色 ›「選擇圖示…」：一種位置一列，各自換成內建圖示、自己的圖片或還原。
 //!
-//! 每一列是目前的圖示、名稱、「選圖片…」與「還原」（沒換過時是灰的）。方向鍵選列，Enter 或空白鍵選圖片，
+//! 每一列是目前的圖示、名稱、「選圖示…」（見 iconpalette.rs）與「還原」（沒換過時是灰的）。方向鍵選列，Enter 或空白鍵選圖示，
 //! Delete 還原。改的是一份草稿（[`customicons::Changes`]）：按「確定」交回設定視窗，按「取消」回到打開前的樣子，
 //! 設定按「儲存」才寫進資料夾。
 
 use super::app;
 use super::controls::{self, Kind, Surface};
 use super::customicons::{self, Changes};
+use super::iconpalette::{self, Choice};
 use super::modal;
 use super::placeicons;
 use super::scrollbar::{Thin, TIMER_THIN};
@@ -60,7 +61,7 @@ struct State {
     changes: Changes,
     list: HWND,
     restore_all: HWND,
-    /// 「選圖片…」「還原」按鈕的寬度（照文字）
+    /// 「選圖示…」「還原」按鈕的寬度（照文字）
     pick_w: i32,
     restore_w: i32,
     scroll: i32,
@@ -92,7 +93,7 @@ impl State {
         RECT { left: self.k(4), top, right: client.right - app::theme().s(10), bottom: top + self.row_h() }
     }
 
-    /// 這一列的「選圖片…」與「還原」
+    /// 這一列的「選圖示…」與「還原」
     fn buttons(&self, row: &RECT) -> (RECT, RECT) {
         let h = self.k(30).max(theme::line_height(self.fonts.normal) + self.k(8));
         let y = row.top + (row.height() - h) / 2;
@@ -112,7 +113,7 @@ impl State {
     fn spoken(&self, row: usize) -> String {
         let name = place_name(Place::ALL[row]);
         if self.changed(row) {
-            trf!("{name}，已換成自己的圖片", "{name}, custom picture", "{name}、カスタム画像")
+            trf!("{name}，已換過", "{name}, changed", "{name}、変更済み")
         } else {
             trf!("{name}，沒有換過", "{name}, not changed", "{name}、変更なし")
         }
@@ -148,7 +149,7 @@ fn place_name(place: Place) -> &'static str {
 }
 
 fn pick_text() -> &'static str {
-    tr!("選圖片…", "Choose…", "選択…")
+    tr!("選圖示…", "Choose…", "選択…")
 }
 
 fn restore_text() -> &'static str {
@@ -193,7 +194,7 @@ pub fn show(owner: HWND, windows: bool, changes: &Changes) -> Option<Changes> {
     let note = child(
         dlg,
         "Static",
-        tr!("沒換的用圖示樣式的圖示。圖片會縮小後另外存一份，原本的檔案可以搬走。", "Places you don't change keep the current icon style. Pictures are copied, so you can move the originals.", "変更しない場所は現在のアイコンのスタイルのままです。画像はコピーされるので、元のファイルは移動できます。"),
+        tr!("可以選內建的圖示或自己的圖片（會另外存一份，原本的檔案可以搬走）。沒換的用圖示樣式的圖示。", "Pick a built-in icon or your own picture (it's copied, so you can move the original). The rest keep the current icon style.", "内蔵のアイコンか自分の画像を選べます（画像はコピーされるので、元のファイルは移動できます）。変更しない場所は現在のスタイルのままです。"),
         SS_NOPREFIX,
         RECT { left: x0, top: k(12), right, bottom: k(12) + note_h },
         0,
@@ -242,7 +243,7 @@ pub fn show(owner: HWND, windows: bool, changes: &Changes) -> Option<Changes> {
         ShowWindow(dlg, SW_SHOW);
         SetFocus(list);
         // 對話方塊程序透過同一個指標設定 done；以 volatile 讀取，明確表示它會在迴圈外被改變。
-        // Enter 平常是按「確定」：焦點在清單上時是選圖片
+        // Enter 平常是按「確定」：焦點在清單上時是選圖示
         let quit = modal::run(dlg, || std::ptr::read_volatile(std::ptr::addr_of!((*raw).done)), |msg| {
             let pick_key = msg.hwnd == list && msg.wParam as u32 == VK_RETURN;
             if pick_key {
@@ -303,13 +304,26 @@ unsafe fn pick(st: &mut State, row: usize) {
     let dlg = GetParent(st.list);
     let name = place_name(Place::ALL[row]);
     let title = trf!("選擇「{name}」的圖示", "Choose an icon for {name}", "「{name}」のアイコンを選択");
+    let place = Place::ALL[row];
+    let choice = iconpalette::show(dlg, &title, place.style(app::theme().pal.accent).1);
+    // 視窗關掉後焦點回到清單，鍵盤才接得下去
+    SetFocus(st.list);
+    match choice {
+        None => return,
+        Some(Choice::BuiltIn(logo)) => {
+            st.changes.insert(placeicons::kind(place), Some(logo));
+            changed(st);
+            return;
+        }
+        Some(Choice::OwnPicture) => {}
+    }
     let Some(path) = super::settings_dialog::choose_picture(dlg, &title) else { return };
     let old = SetCursor(LoadCursorW(0, super::settings_dialog::IDC_WAIT as *const u16));
     let logo = customicons::from_picture(&path);
     SetCursor(old);
     match logo {
         Ok(logo) => {
-            st.changes.insert(placeicons::kind(Place::ALL[row]), Some(logo));
+            st.changes.insert(placeicons::kind(place), Some(logo));
             changed(st);
         }
         Err(e) => super::dialog::error(dlg, tr!("無法使用這張圖片", "Can't use this picture", "この画像は使用できません"), &e),
