@@ -402,7 +402,7 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// 側欄的磁碟名稱下面畫用量條、寫剩餘空間（Rust 版專用）
     pub sidebar_drive_space: bool,
-    /// 「側欄緊湊排列」：展開箭頭貼著圖示、每一層只縮排一點（像檔案總管）
+    /// 「側欄緊湊排列」：列高較矮，展開箭頭貼著圖示、每一層只縮排一點（像檔案總管）
     pub sidebar_compact: bool,
     /// 側欄「本機」底下的磁碟和手機收起來（Rust 版專用；按「本機」前面的箭頭切換）
     pub drives_collapsed: bool,

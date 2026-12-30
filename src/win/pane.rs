@@ -2969,9 +2969,9 @@ impl App {
                     let align = if right_align { DT_RIGHT } else { DT_LEFT };
                     let color = if sorted { p.ink } else { p.muted };
                     theme::draw_text(cd.hdc, title, &tr, f.body_small_bold, color, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                    // 很淡的欄位分隔，方便找到可拖曳調整寬度的位置
-                    let sep = RECT { left: r.right - 1, top: r.top + r.height() / 3, right: r.right, bottom: r.bottom - r.height() / 3 };
-                    theme::fill(cd.hdc, &sep, theme::blend(p.ink, p.surface, 0.08));
+                    // 欄位分隔：看得清楚，才找得到可拖曳調整寬度的位置
+                    let sep = RECT { left: r.right - 1, top: r.top + r.height() / 4, right: r.right, bottom: r.bottom - r.height() / 4 };
+                    theme::fill(cd.hdc, &sep, theme::blend(p.ink, p.surface, 0.25));
                 }
                 CDRF_SKIPDEFAULT
             }

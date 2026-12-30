@@ -615,7 +615,7 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 | Right-click menu size | Right-click menu | 100–150% |
 | Collapsed sidebar icon size | Sidebar | 100–175% |
 | Compact list | Browsing | Shorter rows, more on screen |
-| Compact sidebar | Sidebar | Arrows next to the icons and a smaller indent per level, like File Explorer |
+| Compact sidebar | Sidebar | Shorter rows, arrows next to the icons and a smaller indent per level, like File Explorer |
 | Language | Text & language | English, 繁體中文, 简体中文 (mainland wording), 日本語, or follow the system |
 
 ### Keys and help

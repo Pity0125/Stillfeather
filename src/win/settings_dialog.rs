@@ -2748,7 +2748,7 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration, page: usi
         let p = P_SIDEBAR;
         let (h, y) = toggle(&mut st, p, T_DRIVE_SPACE, tr!("側欄顯示磁碟容量", "Show drive space in the sidebar", "サイドバーにドライブ容量を表示"), Some(tr!("磁碟名稱下面的用量條和剩餘空間。關掉時只列出名稱。", "The usage bar and free space under each drive. When off, only the names are listed.", "各ドライブの下の使用量バーと空き容量です。オフの場合、名前のみが一覧表示されます。")), x0, top);
         st.drive_space = h;
-        let (h, y) = toggle(&mut st, p, T_SIDEBAR_COMPACT, tr!("側欄緊湊排列", "Compact sidebar", "コンパクトなサイドバー"), Some(tr!("展開箭頭貼著圖示、每一層只縮排一點，像檔案總管那樣。", "Arrows sit next to the icons and each level indents less, like File Explorer.", "矢印はアイコンのすぐ横に配置され、各階層のインデントはエクスプローラーと同様に小さくなっています。")), x0, y);
+        let (h, y) = toggle(&mut st, p, T_SIDEBAR_COMPACT, tr!("側欄緊湊排列", "Compact sidebar", "コンパクトなサイドバー"), Some(tr!("列高較矮，一次看得到更多項目；展開箭頭貼著圖示、每一層只縮排一點。", "Shorter rows, so more items fit; arrows sit next to the icons and each level indents less.", "行の高さを抑えて、より多くの項目を表示します。矢印はアイコンのすぐ横に配置され、各階層のインデントも小さくなります。")), x0, y);
         st.sidebar_compact = h;
         let (h, y) = number(&mut st, p, SIDEBAR_EDIT, tr!("側欄寬度", "Sidebar width", "サイドバーの幅"), &trf!("{SIDEBAR_MIN}–{SIDEBAR_MAX} 像素", "{SIDEBAR_MIN}–{SIDEBAR_MAX} pixels", "{SIDEBAR_MIN}–{SIDEBAR_MAX} ピクセル"), y);
         st.sidebar = h;

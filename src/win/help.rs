@@ -906,9 +906,9 @@ pub fn pages(settings: &Settings, keymap: &Keymap) -> Vec<Page> {
                 "折りたたんでいる間は、アイコンにマウスを合わせると名前が表示されます（ドライブの場合は空き容量も表示されます）。クリック、右クリック、ドラッグアンドドロップはこれまでどおり使えます。アイコンサイズは「設定 › サイドバー」で変更できます。Stillfeatherは前回閉じたときの状態でサイドバーを開きます。"
             ))),
             Block::Text(s(tr!(
-                "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 側欄 關掉「側欄顯示磁碟容量」，磁碟照樣列出。覺得箭頭和縮排太佔位置，在同一頁打開「側欄緊湊排列」。",
-                "In a narrow sidebar the drive name comes first: the free space is shortened, then left out, keeping the usage bar. To hide the free space and the bar, turn off “Show drive space in the sidebar” in Settings › Sidebar; the drives stay listed. If the arrows and indents take too much room, turn on “Compact sidebar” on the same page.",
-                "サイドバーが狭い場合、ドライブ名が優先されます。空き容量は短縮され、次に省略されますが、使用量バーは残ります。空き容量とバーを非表示にするには、設定 › サイドバーで「サイドバーにドライブの空き容量を表示」をオフにしてください。ドライブの一覧はそのまま表示されます。矢印とインデントが場所を取りすぎる場合は、同じページで「コンパクトなサイドバー」をオンにしてください。"
+                "側欄變窄時磁碟名稱優先，剩餘空間放不下就先省掉「剩」，再窄就只留名稱和用量條。不想看容量，可以在 設定 › 側欄 關掉「側欄顯示磁碟容量」，磁碟照樣列出。想一次看到更多項目，或覺得箭頭和縮排太佔位置，在同一頁打開「側欄緊湊排列」。",
+                "In a narrow sidebar the drive name comes first: the free space is shortened, then left out, keeping the usage bar. To hide the free space and the bar, turn off “Show drive space in the sidebar” in Settings › Sidebar; the drives stay listed. To fit more items, or if the arrows and indents take too much room, turn on “Compact sidebar” on the same page.",
+                "サイドバーが狭い場合、ドライブ名が優先されます。空き容量は短縮され、次に省略されますが、使用量バーは残ります。空き容量とバーを非表示にするには、設定 › サイドバーで「サイドバーにドライブの空き容量を表示」をオフにしてください。ドライブの一覧はそのまま表示されます。一度に多くの項目を表示したい場合や、矢印とインデントが場所を取りすぎる場合は、同じページで「コンパクトなサイドバー」をオンにしてください。"
             ))),
             Block::Section(s(tr!("「本機」：所有磁碟", "This PC: all drives", "「PC」：すべてのドライブ"))),
             Block::Text(s(tr!(

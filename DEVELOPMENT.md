@@ -512,7 +512,8 @@ Stillfeather 打不開、或安裝資料夾被直接刪掉而沒有解除安裝�
 
 ## 收合功能列
 
-- 功能列（篩選籤與新增、剪下…排序、檢視那一排）下緣中間有一個橫的小箭頭（`Kind::Edge`，`id::TOOLBAR`，快速鍵表的 `toggle-toolbar`，預設沒有按鍵）。收合時整排控制項隱藏（`App::toolbar_hidden`），分頁列與清單往上補；狀態記在設定檔的 `ToolbarCollapsed`。選擇器一律顯示、沒有箭頭。
+- 功能列（篩選籤與新增、剪下…排序、檢視那一排）下緣中間有一個橫的小箭頭（`Kind::Edge`，`id::TOOLBAR`，快速鍵表的 `toggle-toolbar`，預設沒有按鍵）。收合時整排控制項隱藏（`App::toolbar_hidden`），分頁列與清單往上補，只留箭頭的高度（10 像素）；狀態記在設定檔的 `ToolbarCollapsed`。選擇器一律顯示、沒有箭頭。
+- 「側欄緊湊排列」的列高是 28（平常 36，都至少容得下內容文字），磁碟列的用量條跟著貼近下緣，名稱才不會被切掉（`tree.rs` 的 `COMPACT_ROW`）。
 - 側欄窄時磁碟列的名稱優先（`sidebar::free_label`）：整個名稱放得下才寫「剩 N GB」，不夠寫「N GB」，再窄就不寫、只留用量條（一百 GB 以上不寫小數，`format::sidebar_free_space`，縮排一層後「剩」字才放得下）；名稱要截短時代號「(C:)」留著（`sidebar::split_drive_letter`），連代號前面的名稱都放不下時只寫「C:」。`SidebarDriveSpace` 關掉時（設定 › 檔案瀏覽「側欄顯示磁碟容量」）磁碟列不畫用量條、不寫剩餘空間，收合側欄的提示也不寫。
 
 ## 預覽窗格

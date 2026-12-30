@@ -94,6 +94,9 @@ pub(super) struct SectionDrag {
 
 /// 緊湊排列時每一層的縮排（也是展開箭頭的寬度）
 const COMPACT_INDENT: i32 = 10;
+/// 側欄的列高與文字上下的留白（邏輯像素）：平常、緊湊排列
+const ROW: (i32, i32) = (36, 16);
+const COMPACT_ROW: (i32, i32) = (28, 8);
 
 /// 比對箭頭檢查結果用的路徑鍵（不分大小寫、不管結尾的反斜線）
 fn arrow_key(path: &str) -> String {
@@ -144,9 +147,10 @@ impl App {
         send(self.tree, TVM_SETTEXTCOLOR, 0, p.sidebar_ink as LPARAM);
         send(self.tree, TVM_SETLINECOLOR, 0, p.sidebar_muted as LPARAM);
         // 列高至少容得下內容文字（文字調大時跟著加高）；收合時跟著圖示大小
-        let item_h = if self.rail() { self.rail_row_height() } else { self.s(36).max(self.theme.fonts.body_height + self.s(16)) };
+        let (row_h, room) = if self.tree_compact() { COMPACT_ROW } else { ROW };
+        let item_h = if self.rail() { self.rail_row_height() } else { self.s(row_h).max(self.theme.fonts.body_height + self.s(room)) };
         send(self.tree, TVM_SETITEMHEIGHT, item_h as usize, 0);
-        // 「側欄緊湊排列」：每一層只縮排一點，展開箭頭緊貼圖示（像檔案總管）
+        // 「側欄緊湊排列」：列高較矮，每一層只縮排一點，展開箭頭緊貼圖示（像檔案總管）
         let compact = self.tree_compact();
         if compact {
             send(self.tree, TVM_SETINDENT, self.s(COMPACT_INDENT) as usize, 0);
@@ -1125,9 +1129,11 @@ impl App {
             let low = feather_core::format::low_space(free, total);
             let warn = theme::danger(p.dark);
             let bar_h = self.s(3).max(2);
-            let bar = RECT { left: text.left, top: row.bottom - self.s(9), right: row.right - self.s(10), bottom: row.bottom - self.s(9) + bar_h };
-            text.bottom = bar.top - self.s(1);
-            text.top = row.top + self.s(2);
+            // 緊湊排列的列比較矮：用量條貼近下緣，名稱才放得下
+            let (bar_up, text_down) = if self.tree_compact() { (self.s(6), 0) } else { (self.s(9), self.s(2)) };
+            let bar = RECT { left: text.left, top: row.bottom - bar_up, right: row.right - self.s(10), bottom: row.bottom - bar_up + bar_h };
+            text.bottom = bar.top - if self.tree_compact() { 0 } else { self.s(1) };
+            text.top = row.top + text_down;
             let (long, short) = feather_core::format::sidebar_free_space(free);
             let width = |t: &str| theme::text_width(hdc, t, f.body_small) + self.s(1);
             let (long_w, short_w) = (width(&long), width(&short));

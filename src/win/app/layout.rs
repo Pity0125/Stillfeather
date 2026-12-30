@@ -371,14 +371,14 @@ impl App {
         l.chips = RECT { left: cl, top: bar_top, right: (cr - actions_w - s(16)).max(cl), bottom: bar_top + act };
         pos.push((self.chips, l.chips, !pick && shown && !self.hides_chips(self.active_side())));
         // 收合、展開功能列的小箭頭：功能列下緣（收合時接在第一列下面）、內容中央。選擇器不收合
-        let (arrow_w, arrow_h) = (s(44), s(12));
-        let arrow_top = if shown { bar_top + act + s(1) } else { row_top + row_h + s(2) };
+        let (arrow_w, arrow_h) = (s(44), s(10));
+        let arrow_top = if shown { bar_top + act } else { row_top + row_h };
         pos.push((self.toolbar_btn, RECT::new((cl + cr - arrow_w) / 2, arrow_top, arrow_w, arrow_h), !pick));
 
         // ---- 分頁（選擇器沒有：清單卡片直接接在動作列下）
-        let strip_top = if pick { bar_top + act + s(4) } else { arrow_top + arrow_h + if shown { s(1) } else { s(2) } };
+        let strip_top = if pick { bar_top + act + s(4) } else { arrow_top + arrow_h };
         // 分頁列：標題跟著文字大小放大，列高也跟著加高
-        let strip_h = s(32).max(self.theme.fonts.body_height + s(14));
+        let strip_h = s(36).max(self.theme.fonts.body_height + s(16));
 
         // ---- 底部的單行狀態列（選擇器是檔名欄、類型與確定／取消）與清單卡片
         // 狀態列的字跟著文字大小放大，高度至少容得下一行
