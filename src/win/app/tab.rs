@@ -155,6 +155,8 @@ pub(in crate::win) struct Tab {
     pub skipped: usize,
     /// 隱藏期間顯示的資料夾被刪除或搬走、已改成別的位置：切回這個分頁時在狀態列說明
     pub notice: Option<String>,
+    /// 鎖定：不能關掉，下次開啟時還在
+    pub locked: bool,
     /// 檔名最長的幾個項目（名稱欄的自動寬度用）；項目換了就重算
     pub long_names: std::cell::OnceCell<Vec<Entry>>,
 }
@@ -218,6 +220,7 @@ impl Tab {
             restored: false,
             skipped: 0,
             notice: None,
+            locked: false,
             long_names: Default::default(),
         }
     }

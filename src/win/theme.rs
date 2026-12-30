@@ -792,6 +792,8 @@ pub mod glyph {
     pub const OPEN: char = '\u{E8E5}';
     pub const OPEN_NEW_TAB: char = '\u{E8A7}';
     pub const PIN: char = '\u{E718}';
+    /// 鎖定的分頁
+    pub const LOCK: char = '\u{E72E}';
     pub const UNPIN: char = '\u{E77A}';
     pub const LINK: char = '\u{E71B}';
     /// 右鍵拖曳選單的「移動到這裡」

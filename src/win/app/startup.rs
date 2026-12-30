@@ -356,6 +356,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         a.receive_tab(transfer);
     } else {
         a.open_paths(paths_in, true, restored);
+        a.remember_locked_later();
         // 上次之後在別的程式改名、搬走的：背景用識別碼找回來
         a.track_all_statuses();
         let settings_ok = settings_error.is_none();

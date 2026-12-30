@@ -154,6 +154,8 @@ pub const TIMER_FOOTER_HOT: usize = 18;
 pub const TIMER_SELECTION: usize = 19;
 /// 更新後跳出「已更新到 …」視窗：主視窗顯示、沒有在忙時才跳（見 `on_whats_new_timer`）
 pub const TIMER_WHATS_NEW: usize = 21;
+/// 把鎖定的分頁先寫進 session.json（見 `App::remember_locked_later`）
+pub const TIMER_LOCKED: usize = 30;
 /// 視窗在最前面時定時讀磁碟的剩餘空間（見 `refresh_drive_space`）
 pub const TIMER_SPACE: usize = 22;
 /// 細線捲軸淡出（見 scrollbar.rs）
@@ -287,6 +289,8 @@ pub mod id {
     pub const TAB_CLOSE: u16 = 224;
     /// 分頁右鍵的「複製路徑」：複製那個分頁的資料夾（不掛 Ctrl+Shift+C，那個快速鍵複製的是選取的項目）
     pub const TAB_COPY_PATH: u16 = 225;
+    /// 分頁右鍵的「鎖定分頁」「解除鎖定」
+    pub const TAB_LOCK: u16 = 143;
     /// 檢視模式：VIEW_FIRST + 0～7（順序同 feather_core::view::ALL）
     pub const VIEW_FIRST: u16 = 240;
     pub const SORT_NAME: u16 = 250;
@@ -506,6 +510,7 @@ pub fn tab_model(side: Side) -> tabs::Model {
                 None => String::new(),
             })
             .collect(),
+        locked: g.tabs.iter().map(|id| a.tabs.get(id).is_some_and(|t| t.locked)).collect(),
         icons: g.tabs.iter().map(|id| tab_icon(a.tabs.get(id), a.theme.windows_icons)).collect(),
         selected: g.selected,
         outline: a.card_border(side.index()),

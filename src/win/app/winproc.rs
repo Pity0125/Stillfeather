@@ -207,6 +207,9 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
                 a.on_space_timer();
             } else if wparam == TIMER_SELECTION {
                 a.on_selection_timer();
+            } else if wparam == TIMER_LOCKED {
+                KillTimer(hwnd, TIMER_LOCKED);
+                a.remember_locked();
             } else if wparam == TIMER_WHATS_NEW {
                 a.on_whats_new_timer();
             } else if wparam == TIMER_SCROLLBAR {
@@ -536,12 +539,8 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             a.hide_preview();
             a.save_placement();
             // 「還原上次的分頁」：記下現在的分頁。獨立視窗只有在它是最後一個 Stillfeather 視窗時才記
-            // （還有別的視窗開著時關掉它，就是不要這些分頁了；登出、關機時另外在 WM_ENDSESSION 記）
-            if a.detached && other_windows_open(hwnd) {
-                a.discard_window_session();
-            } else {
-                a.save_session();
-            }
+            // （還有別的視窗開著時關掉它，就是不要這些分頁了，只留鎖定的；登出、關機時另外在 WM_ENDSESSION 記）
+            a.save_session(a.detached && other_windows_open(hwnd));
             DestroyWindow(hwnd);
             return 0;
         }
@@ -549,7 +548,7 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             // Windows 登出、關機或重新啟動：不會收到 WM_CLOSE，在這裡記下分頁
             if wparam != 0 {
                 a.save_placement();
-                a.save_session();
+                a.save_session(false);
             }
             return 0;
         }

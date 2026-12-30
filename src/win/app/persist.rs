@@ -194,15 +194,13 @@ pub(super) fn window_session_path() -> Result<String, String> {
 }
 
 /// 讀出一份分頁記錄並刪掉：這次正常關閉時會再寫，當掉的話下次就不會再開回可能讓它當掉的分頁。
-/// 本機硬碟上已經不在的資料夾不還原（網路與抽取式磁碟不檢查，避免啟動時等它們回應）。
+/// 本機硬碟上已經不在的資料夾不還原，鎖定的例外：可能只是這次讀不到（網路與抽取式磁碟不檢查，避免啟動時等它們回應）。
 pub(super) fn take_session_file(path: &str) -> Option<Session> {
     let text = std::fs::read_to_string(path).ok();
     let _ = std::fs::remove_file(path);
     let mut session = Session::from_json(&text?).ok()?;
     for side in [&mut session.left, &mut session.right] {
-        let selected = side.tabs.get(side.selected).cloned();
-        side.tabs.retain(|p| !on_fixed_drive(p) || fs::is_dir(p));
-        side.selected = selected.and_then(|s| side.tabs.iter().position(|p| *p == s)).unwrap_or(0);
+        side.retain(|p, locked| locked || !on_fixed_drive(p) || fs::is_dir(p));
     }
     let session = session.sanitize();
     (!session.is_empty()).then_some(session)
@@ -212,8 +210,8 @@ pub(super) fn take_session() -> Option<Session> {
     take_session_file(&session_path().ok()?)
 }
 
-/// 上次獨立視窗留下的分頁記錄（讀完就刪掉）；`keep` 是 false 時只刪掉（起始畫面不是「繼續上次的分頁」）
-pub(super) fn take_window_sessions(keep: bool) -> Vec<Session> {
+/// 上次獨立視窗留下的分頁記錄（讀完就刪掉）
+pub(super) fn take_window_sessions() -> Vec<Session> {
     let Some(dir) = session_path().ok().and_then(|p| paths::parent(&p)) else { return Vec::new() };
     let Ok(read) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut files: Vec<String> = read
@@ -223,15 +221,7 @@ pub(super) fn take_window_sessions(keep: bool) -> Vec<Session> {
         .map(|n| paths::join(&dir, &n))
         .collect();
     files.sort();
-    let mut out = Vec::new();
-    for f in files {
-        if keep {
-            out.extend(take_session_file(&f));
-        } else {
-            let _ = std::fs::remove_file(&f);
-        }
-    }
-    out
+    files.iter().filter_map(|f| take_session_file(f)).collect()
 }
 
 /// 除了 `hwnd` 之外，還有沒有別的 Stillfeather 視窗開著（主視窗或其他獨立視窗；選擇器不算）

@@ -33,6 +33,8 @@ pub(super) struct Transfer {
     recycle: bool,
     /// 分頁顯示的是「專案」頁（`path` 是原本的資料夾）
     projects: bool,
+    /// 鎖定的分頁（見 `Tab::locked`）
+    locked: bool,
 }
 
 fn encode_date(date: Option<DateSpec>) -> String {
@@ -66,7 +68,7 @@ fn decode_date(text: &str) -> Option<Option<DateSpec>> {
 impl Transfer {
     fn encode(&self) -> String {
         let strings = |v: &[String]| format!("[{}]", v.iter().map(|s| json::quote(s)).collect::<Vec<_>>().join(","));
-        let flags = format!("{} {} {} {} {} {} {} {} {} {}", self.x, self.y, self.search, self.global, self.recursive, self.sort, self.desc, self.category as usize, self.recycle, self.projects);
+        let flags = format!("{} {} {} {} {} {} {} {} {} {} {}", self.x, self.y, self.search, self.global, self.recursive, self.sort, self.desc, self.category as usize, self.recycle, self.projects, self.locked);
         let size = self.size.map_or("-".into(), |s| format!("{} {}", s.min, s.max));
         [flags, size, encode_date(self.date), json::quote(&self.path), json::quote(&self.query),
             strings(&self.back), strings(&self.forward), strings(&self.selected)].join("\n")
@@ -101,6 +103,7 @@ impl Transfer {
             // 舊版送來的沒有這一項
             recycle: flags.next() == Some("true"),
             projects: flags.next() == Some("true"),
+            locked: flags.next() == Some("true"),
             path: string(lines.next()?)?, query: string(lines.next()?)?, back: list(lines.next()?)?,
             forward: list(lines.next()?)?, selected: list(lines.next()?)?,
         })
@@ -150,7 +153,7 @@ impl App {
         Some(Transfer { x, y, path: tab.display_path(), back: tab.back.clone(), forward: tab.forward.clone(),
             selected: self.bound_selection_paths(id), query: tab.query.clone(), search: tab.search_mode && tab.recycle.is_none() && !tab.projects, global: tab.search_global,
             recursive: tab.recursive, sort: tab.sort_col, desc: tab.desc, category: tab.filter, date: tab.date.map(|d| d.0), size: tab.size,
-            recycle: tab.recycle.is_some(), projects: tab.projects })
+            recycle: tab.recycle.is_some(), projects: tab.projects, locked: tab.locked })
     }
 
     /// 分頁拖到另一個 Stillfeather 視窗的分頁列放開（見 tabs::peer_at）：送過去，那個視窗收下了就關掉這邊的
@@ -166,6 +169,10 @@ impl App {
         }
         crate::win::crashlog::crumb("分頁：移到另一個視窗");
         bring_to_front(peer);
+        // 鎖定跟著分頁過去了：獨立視窗的最後一個分頁關掉時不要再記下來
+        if let Some(t) = self.tabs.get_mut(&id) {
+            t.locked = false;
+        }
         if let Some(i) = self.ws.group(side).tabs.iter().position(|t| *t == id) {
             self.close_tab(side, i);
         }
@@ -192,6 +199,9 @@ impl App {
             if !transfer.search {
                 if let Some(id) = self.tab_with_folder(&transfer.path) {
                     self.switch_to_tab(id);
+                    if let Some(t) = self.tabs.get_mut(&id) {
+                        t.locked |= transfer.locked;
+                    }
                     if !transfer.selected.is_empty() {
                         let path = self.tabs[&id].display_path();
                         self.navigate(id, &path, NavKind::NoHistory, std::mem::take(&mut transfer.selected));
@@ -208,6 +218,7 @@ impl App {
             tab.back = std::mem::take(&mut transfer.back);
             tab.forward = std::mem::take(&mut transfer.forward);
             tab.recursive = transfer.recursive;
+            tab.locked = transfer.locked;
             if !transfer.search && !transfer.recycle && !transfer.projects { tab.preset_sort = Some((transfer.sort, transfer.desc)); }
             self.tabs.insert(id, tab);
             let path = transfer.path.clone();
@@ -219,6 +230,7 @@ impl App {
             self.bind(side);
             self.update_chrome();
         }
+        self.remember_locked_later();
         bring_to_front(self.hwnd);
     }
 
@@ -254,6 +266,7 @@ impl App {
     pub(super) fn receive_tab(&mut self, mut transfer: Transfer) {
         let id = self.active_tab_id();
         let tab = self.tabs.get_mut(&id).unwrap();
+        tab.locked = transfer.locked;
         tab.back = std::mem::take(&mut transfer.back);
         tab.forward = std::mem::take(&mut transfer.forward);
         tab.recursive = transfer.recursive;
@@ -333,7 +346,7 @@ mod tests {
             selected: vec![r"\\nas\專案\新檔案.txt".into()], query: "word \"two words\"".into(),
             search: true, global: false, recursive: true, sort: 2, desc: true, category: Category::Document,
             date: Some(DateSpec::Range { from: Ymd::new(2026, 11, 1), to: None }), size: Some(SizeRange { min: 1, max: u64::MAX }),
-            recycle: true, projects: true,
+            recycle: true, projects: true, locked: true,
         };
         let data = t.encode();
         assert_eq!(Transfer::decode(&data).unwrap().encode(), data);

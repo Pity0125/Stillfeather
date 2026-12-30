@@ -212,10 +212,19 @@ impl App {
         }
     }
 
+    /// 使用者要關分頁（×、中鍵、Ctrl+W、右鍵選單）：鎖定的不關，說明怎麼解除
+    fn close_tab_unless_locked(&mut self, side: Side, index: usize) {
+        if self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).is_some_and(|t| t.locked) {
+            self.set_footer(tr!("這個分頁鎖定了：在分頁上按右鍵解除鎖定，才能關閉", "This tab is locked. Right-click it and unlock it to close it", "このタブはロックされています。閉じるには、タブを右クリックしてロックを解除してください").into());
+            return;
+        }
+        self.close_tab(side, index);
+    }
+
     pub(super) fn close_current_tab(&mut self) {
         let side = self.active_side();
         let index = self.ws.group(side).selected;
-        self.close_tab(side, index);
+        self.close_tab_unless_locked(side, index);
     }
 
     pub(in crate::win) fn select_tab(&mut self, side: Side, index: usize) {
@@ -331,7 +340,7 @@ impl App {
         let index = wparam >> 8;
         match action {
             tabs::Action::Select => self.select_tab(side, index),
-            tabs::Action::Close => self.close_tab(side, index),
+            tabs::Action::Close => self.close_tab_unless_locked(side, index),
             tabs::Action::New => {
                 self.activate(side);
                 let path = self.new_tab_path(side);
@@ -380,6 +389,9 @@ impl App {
         }
         // 這個分頁顯示的資料夾（「本機」「最近使用的檔案」「資源回收筒」沒有）
         let folder = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).filter(|t| !t.page_list() && t.recycle.is_none()).map(|t| t.display_path()).filter(|p| has_folder_path(p));
+        let locked = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).is_some_and(|t| t.locked);
+        // 「最近使用」「專案」「資源回收筒」下次開不回來（只記資料夾路徑），不能鎖定
+        let lockable = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get(id)).is_some_and(|t| !t.page_list() && t.recycle.is_none());
         let mut items: Vec<(u16, &str, bool)> = vec![(id::TAB_NEW, tr!("新增分頁\tCtrl+T", "New tab\tCtrl+T", "新しいタブ\tCtrl+T"), true)];
         if valid {
             items.push((id::TAB_DUPLICATE, tr!("複製分頁", "Duplicate tab", "タブを複製"), true));
@@ -389,7 +401,8 @@ impl App {
             items.push((id::TAB_MOVE_LEFT, tr!("向左移\tCtrl+Shift+PgUp", "Move left\tCtrl+Shift+PgUp", "左へ移動\tCtrl+Shift+PgUp"), index > 0));
             items.push((id::TAB_MOVE_RIGHT, tr!("向右移\tCtrl+Shift+PgDn", "Move right\tCtrl+Shift+PgDn", "右へ移動\tCtrl+Shift+PgDn"), index + 1 < count));
             items.push((0, "", true));
-            items.push((id::TAB_CLOSE, tr!("關閉分頁\tCtrl+W", "Close tab\tCtrl+W", "タブを閉じる\tCtrl+W"), true));
+            items.push((id::TAB_LOCK, if locked { tr!("解除鎖定", "Unlock tab", "タブのロックを解除") } else { tr!("鎖定分頁", "Lock tab", "タブをロック") }, locked || lockable));
+            items.push((id::TAB_CLOSE, tr!("關閉分頁\tCtrl+W", "Close tab\tCtrl+W", "タブを閉じる\tCtrl+W"), !locked));
         }
         let labels: Vec<_> = items.iter().map(|(id, text, _)| match shortcut_command(*id) {
             Some(cmd) => self.keymap.with_hint(text.split('\t').next().unwrap_or(text), cmd, "\t"),
@@ -411,7 +424,14 @@ impl App {
             }
             id::TAB_MOVE_LEFT => self.move_tab(side, index, -1),
             id::TAB_MOVE_RIGHT => self.move_tab(side, index, 1),
-            id::TAB_CLOSE => self.close_tab(side, index),
+            id::TAB_LOCK => {
+                if let Some(t) = self.ws.group(side).tabs.get(index).and_then(|id| self.tabs.get_mut(id)) {
+                    t.locked = !locked;
+                }
+                invalidate(self.strips[side.index()]);
+                self.remember_locked();
+            }
+            id::TAB_CLOSE => self.close_tab_unless_locked(side, index),
             _ => {}
         }
     }
@@ -458,7 +478,11 @@ impl App {
             if startup && !restored {
                 let id = self.active_tab_id();
                 let path = self.start_folder();
-                self.navigate(id, &path, NavKind::NoHistory, vec![]);
+                match self.tab_with_folder(&path) {
+                    // 鎖定的分頁就是起始資料夾：用那一個，不再多開
+                    Some(locked) if locked != id => self.replace_blank(id, locked),
+                    _ => self.navigate(id, &path, NavKind::NoHistory, vec![]),
+                }
             }
             return;
         }
@@ -475,7 +499,12 @@ impl App {
             };
             let existing = self.tab_with_folder(&path);
             if let Some(id) = existing {
-                self.show_tab(id);
+                let blank = self.active_tab_id();
+                if first && blank != id {
+                    self.replace_blank(blank, id);
+                } else {
+                    self.show_tab(id);
+                }
                 if !select.is_empty() {
                     self.navigate(id, &path, NavKind::NoHistory, select);
                 }
@@ -518,9 +547,45 @@ impl App {
         if self.settings.startup == Startup::Restore {
             return self.restore_session();
         }
-        // 不是「繼續上次的分頁」：獨立視窗留下的記錄也不要了
-        take_window_sessions(false);
-        self.settings.startup == Startup::Folders && self.open_startup_folders()
+        // 不是「繼續上次的分頁」：只留鎖定的分頁（獨立視窗留下的也是）
+        let locked: Vec<String> = take_session().iter().chain(&take_window_sessions()).flat_map(Session::locked_tabs).collect();
+        let opened = self.settings.startup == Startup::Folders && self.open_startup_folders();
+        self.add_locked_tabs(&locked);
+        opened
+    }
+
+    /// 上次鎖定的分頁排在左欄最前面，切過去時才讀取；已經開著同一個資料夾的就鎖定那一個
+    fn add_locked_tabs(&mut self, folders: &[String]) {
+        let mut at = 0;
+        for path in folders {
+            let id = match self.tab_with_folder(path) {
+                Some(id) => id,
+                None => {
+                    let id = self.ws.insert_tab_background(Side::Left, at);
+                    at += 1;
+                    self.tabs.insert(id, Tab::new());
+                    self.set_unloaded(id, path);
+                    id
+                }
+            };
+            if let Some(t) = self.tabs.get_mut(&id) {
+                t.locked = true;
+            }
+        }
+    }
+
+    /// 啟動時建立的空分頁 `blank` 用不到了：換成已經有的分頁 `id`
+    fn replace_blank(&mut self, blank: TabId, id: TabId) {
+        if let Some((side, i)) = self.ws.side_of(blank).and_then(|s| Some((s, self.ws.group(s).tabs.iter().position(|t| *t == blank)?))) {
+            if let CloseResult::Closed(removed) = self.ws.close(side, i) {
+                for id in removed {
+                    self.tabs.remove(&id);
+                    self.bound.iter_mut().filter(|b| **b == Some(id)).for_each(|b| *b = None);
+                }
+            }
+        }
+        self.show_tab(id);
+        self.load_restored(id);
     }
 
     /// 把分頁 `id` 設成還沒讀取的 `path`：第一次顯示時才讀（見 [`Self::load_restored`]）
@@ -574,7 +639,7 @@ impl App {
     fn restore_session(&mut self) -> bool {
         let main = take_session();
         // 獨立視窗留下的分頁：併到左欄最後面，當成額外的分頁
-        let windows = take_window_sessions(true);
+        let windows = take_window_sessions();
         if main.is_none() && windows.is_empty() {
             return false;
         }
@@ -582,7 +647,7 @@ impl App {
         // 左欄的第一個分頁沿用啟動時建立的那一個
         let first = self.ws.current(Side::Left).unwrap_or(0);
         let mut used_first = false;
-        let mut add = |a: &mut App, side: Side, path: &str| {
+        let mut add = |a: &mut App, side: Side, path: &str, locked: bool| {
             let id = if !used_first && side == Side::Left {
                 used_first = true;
                 first
@@ -592,23 +657,30 @@ impl App {
                 id
             };
             a.set_unloaded(id, path);
+            if let Some(t) = a.tabs.get_mut(&id) {
+                t.locked = locked;
+            }
         };
         for (side, saved) in [(Side::Left, &session.left), (Side::Right, &session.right)] {
-            for path in &saved.tabs {
-                add(self, side, path);
+            for (i, path) in saved.tabs.iter().enumerate() {
+                add(self, side, path, saved.locked.contains(&i));
             }
         }
         let mut merged = 0;
         for w in &windows {
-            for path in w.left.tabs.iter().chain(&w.right.tabs) {
-                if self.ws.group(Side::Left).tabs.len() >= 2 * feather_core::session::MAX_TABS {
-                    break;
-                }
-                // 主視窗（或先併進來的）已經有同一個資料夾：不再多開一個
-                if self.tab_with_folder(path).is_some() {
+            let tabs = [&w.left, &w.right].into_iter().flat_map(|s| s.tabs.iter().enumerate().map(|(i, p)| (p, s.locked.contains(&i))));
+            for (path, locked) in tabs {
+                if !locked && self.ws.group(Side::Left).tabs.len() >= 2 * feather_core::session::MAX_TABS {
                     continue;
                 }
-                add(self, Side::Left, path);
+                // 主視窗（或先併進來的）已經有同一個資料夾：不再多開一個
+                if let Some(id) = self.tab_with_folder(path) {
+                    if let Some(t) = self.tabs.get_mut(&id) {
+                        t.locked |= locked;
+                    }
+                    continue;
+                }
+                add(self, Side::Left, path, locked);
                 merged += 1;
             }
         }
@@ -644,22 +716,43 @@ impl App {
         true
     }
 
-    /// 主視窗關閉、Windows 登出或關機時：起始畫面是「繼續上次的分頁」就記下分頁，不是就刪掉舊的記錄。選擇器不記。
+    /// 鎖定的分頁先寫進 session.json：當掉、被強制結束時才不會忘記。獨立視窗不寫（它開著時主視窗重開，會把它的分頁併進來）。
+    pub(in crate::win) fn remember_locked(&self) {
+        if !self.detached {
+            self.save_session(true);
+        }
+    }
+
+    /// 過 10 秒再記：某個分頁的資料夾讓 Stillfeather 一開就當掉時，下次不會又開回它
+    pub(in crate::win) fn remember_locked_later(&self) {
+        if self.tabs.values().any(|t| t.locked) {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_LOCKED, 10_000, std::ptr::null());
+            }
+        }
+    }
+
+    /// 主視窗關閉、Windows 登出或關機時：起始畫面是「繼續上次的分頁」就記下分頁，不是就只記鎖定的。選擇器不記。
     /// 主視窗寫 session.json；獨立視窗寫自己的一份，下次併回主視窗。
-    pub(in crate::win) fn save_session(&self) {
+    /// `locked_only`：只記鎖定的（獨立視窗被使用者關掉而還有別的視窗開著時，沒鎖定的就是不要了）。
+    pub(in crate::win) fn save_session(&self, locked_only: bool) {
         if self.picker_mode() {
             return;
         }
         let Ok(path) = (if self.detached { window_session_path() } else { session_path() }) else { return };
-        if self.settings.startup != Startup::Restore {
-            let _ = std::fs::remove_file(&path);
-            return;
-        }
+        let all = !locked_only && self.settings.startup == Startup::Restore;
         let side_tabs = |side: Side| {
             let g = self.ws.group(side);
             let mut saved = SideTabs::default();
             for (i, id) in g.tabs.iter().enumerate() {
-                let Some(p) = self.tabs.get(id).map(Tab::display_path).filter(|p| !p.is_empty()) else { continue };
+                let Some(tab) = self.tabs.get(id).filter(|t| all || t.locked) else { continue };
+                let p = tab.display_path();
+                if p.is_empty() {
+                    continue;
+                }
+                if tab.locked {
+                    saved.locked.push(saved.tabs.len());
+                }
                 if i == g.selected {
                     saved.selected = saved.tabs.len();
                 }
@@ -699,13 +792,6 @@ impl App {
         let Ok(path) = window_path() else { return };
         if write_atomic(&path, &saved.to_json()).is_err() {
             crate::win::crashlog::crumb("視窗位置寫入失敗");
-        }
-    }
-
-    /// 獨立視窗被使用者關掉（還有別的視窗開著）：不要這些分頁了，之前為登出寫的記錄也刪掉
-    pub(in crate::win) fn discard_window_session(&self) {
-        if let Ok(path) = window_session_path() {
-            let _ = std::fs::remove_file(path);
         }
     }
 }

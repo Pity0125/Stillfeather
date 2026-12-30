@@ -89,6 +89,8 @@ unsafe fn draw_tab_icon(dc: HDC, icon: Option<&TabIcon>, area: &RECT, color: COL
 /// 分頁列需要的資料（由 app 提供）。
 pub struct Model {
     pub titles: Vec<String>,
+    /// 鎖定的分頁：沒有關閉按鈕，那個位置畫鎖頭
+    pub locked: Vec<bool>,
     /// 標題前面的圖示（資料夾、搜尋結果）
     pub icons: Vec<TabIcon>,
     pub selected: usize,
@@ -364,11 +366,6 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
         .map(|title| (theme::text_width(hdc, title, t.fonts.body) + t.st(12) + icon_width() + t.s(6 + 18 + 8)).clamp(min_w, max_w).max(roomy))
         .collect();
     let total: i32 = natural.iter().sum();
-    let close_box = |tab: &RECT| {
-        let size = t.s(18);
-        let y = tab.top + (tab.height() - size) / 2 - t.s(1);
-        RECT { left: tab.right - t.s(8) - size, top: y, right: tab.right - t.s(8), bottom: y + size }
-    };
     let mut out = Layout { tabs: Vec::new(), plus: RECT::default(), prev: None, next: None, can_prev: false, can_next: false };
     if n == 0 {
         out.plus = RECT { left, top, right: left + plus_w, bottom };
@@ -395,7 +392,9 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
     let mut x = left;
     for (i, &width) in widths.iter().enumerate().skip(first).take(count) {
         let tab = RECT { left: x, top, right: x + width, bottom };
-        out.tabs.push((i, tab, close_box(&tab)));
+        // 鎖定的分頁按在鎖頭上就是按在分頁上：關閉按鈕的範圍是空的
+        let close = if model.locked.get(i) == Some(&true) { RECT::default() } else { close_box(&tab) };
+        out.tabs.push((i, tab, close));
         x += width;
     }
     if scrolling {
@@ -409,6 +408,14 @@ fn layout(hwnd: HWND, d: &mut Data, model: &Model, hdc: HDC) -> Layout {
         out.plus = RECT { left: x + t.s(4), top, right: x + t.s(4) + plus_w, bottom };
     }
     out
+}
+
+/// 分頁右邊關閉按鈕（鎖定時是鎖頭）的位置
+fn close_box(tab: &RECT) -> RECT {
+    let t = app::theme();
+    let size = t.s(18);
+    let y = tab.top + (tab.height() - size) / 2 - t.s(1);
+    RECT { left: tab.right - t.s(8) - size, top: y, right: tab.right - t.s(8), bottom: y + size }
 }
 
 /// 標題前面圖示佔的寬度（跟著文字大小）
@@ -990,14 +997,18 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
             let dropping = d.drop == Some(*i);
             let title = model.titles.get(*i).map(String::as_str).unwrap_or("");
             // 夠寬時每個分頁都有關閉按鈕（同 Chrome）；窄的只有選取或滑鼠停著的才有
-            let show_close = selected || hot || tab.width() >= t.st(120);
+            let locked = model.locked.get(*i) == Some(&true);
+            let show_close = !locked && (selected || hot || tab.width() >= t.st(120));
             let content = RECT { top: sh.top, bottom, ..*tab };
             let ink = if selected || dropping { p.ink } else { anim::mix(p.muted, p.ink, hv) };
             let ir = RECT { left: tab.left + t.st(12), right: tab.left + t.st(12) + icon_width(), ..content };
             draw_tab_icon(dc, model.icons.get(*i), &ir, ink);
-            let text_right = if show_close { close.left - t.s(2) } else { tab.right - t.s(10) };
+            let text_right = if show_close || locked { close_box(tab).left - t.s(2) } else { tab.right - t.s(10) };
             let tr = RECT { left: ir.right, right: text_right, ..content };
             theme::draw_text(dc, title, &tr, t.fonts.body, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if locked {
+                theme::draw_text(dc, &glyph::LOCK.to_string(), &close_box(tab), t.fonts.icon_small, p.muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
             if show_close {
                 let close_hot = d.hot == Hit::Close(*i);
                 if close_hot {

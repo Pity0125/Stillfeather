@@ -144,7 +144,7 @@ Keep several tabs in one window, split it in two when you want to compare, and d
 | Ctrl+Tab, Ctrl+PgUp / PgDn, or scroll the wheel on the tab bar | Switch tabs (when they don't all fit, the wheel and ‹ › scroll the row without switching) |
 | Ctrl+1–8, Ctrl+9 | Go to tab 1–8, or the last tab |
 | Ctrl+Shift+T | Reopen the tab you just closed (up to 20, with its place, history and selection) |
-| Right-click a tab | New, duplicate, copy path, move left, move right, close |
+| Right-click a tab | New, duplicate, copy path, move left, move right, lock (a locked tab can't be closed and is still there next time), close |
 | Middle-click a folder (list, sidebar or path bar) | Open it in a new tab (hold Shift to open it in the background) |
 | Select several items and press Enter | Files open in their default apps, each folder in its own tab (asks first above 15) |
 

@@ -1,6 +1,7 @@
 //! 上次關閉時的分頁（`session.json`，和設定檔放在同一個資料夾）。設定「還原上次的分頁」開著時，
 //! 主視窗正常關閉或 Windows 登出、關機時寫入，下次啟動照原樣開回來：左右欄的分頁、各欄選取的分頁、雙欄與作用中的欄。
 //!
+//! 鎖定的分頁不管「起始畫面」怎麼設都記下來；不是「繼續上次的分頁」時只記它們（見 [`Session::locked_tabs`]）。
 //! 只記資料夾路徑（不記上一頁、下一頁與搜尋）。啟動時讀完就刪掉、正常關閉時再寫：
 //! 某個分頁的資料夾讓 Stillfeather 當掉時，下次不會再開回那個分頁而一直當掉。
 //!
@@ -33,6 +34,18 @@ pub struct SideTabs {
     pub tabs: Vec<String>,
     /// 選取的分頁（`tabs` 的索引）
     pub selected: usize,
+    /// 鎖定的分頁（`tabs` 的索引）
+    pub locked: Vec<usize>,
+}
+
+impl SideTabs {
+    /// 只留下 `keep`（路徑、是不是鎖定的）的分頁；選取與鎖定跟著原本的分頁走，選取的不在了就選第一個
+    pub fn retain(&mut self, mut keep: impl FnMut(&str, bool) -> bool) {
+        let kept: Vec<usize> = (0..self.tabs.len()).filter(|&i| keep(&self.tabs[i], self.locked.contains(&i))).collect();
+        self.selected = kept.iter().position(|&i| i == self.selected).unwrap_or(0);
+        self.locked = (0..kept.len()).filter(|&n| self.locked.contains(&kept[n])).collect();
+        self.tabs = kept.iter().map(|&i| std::mem::take(&mut self.tabs[i])).collect();
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,8 +66,22 @@ impl Session {
     /// 整理成可以直接還原的樣子：去掉不是完整路徑的、超過上限的；左欄空了就把右欄移過去；選取與作用中的欄落在範圍內。
     pub fn sanitize(mut self) -> Session {
         for side in [&mut self.left, &mut self.right] {
-            side.tabs.retain(|p| !p.trim().is_empty() && (paths::is_fully_qualified(p) || paths::unc_server(p).is_some() || p == paths::DRIVES_PAGE || p == paths::NETWORK_PAGE));
-            side.tabs.truncate(MAX_TABS);
+            side.retain(|p, _| !p.trim().is_empty() && (paths::is_fully_qualified(p) || paths::unc_server(p).is_some() || p == paths::DRIVES_PAGE || p == paths::NETWORK_PAGE));
+            // 太多時先拿掉後面沒鎖定的
+            if side.tabs.len() > MAX_TABS {
+                let selected = side.selected;
+                let mut free = MAX_TABS.saturating_sub(side.locked.len());
+                side.retain(|_, locked| {
+                    let keep = locked || free > 0;
+                    free -= (!locked && free > 0) as usize;
+                    keep
+                });
+                if selected >= MAX_TABS {
+                    side.selected = MAX_TABS - 1;
+                }
+                side.tabs.truncate(MAX_TABS);
+                side.locked.retain(|&i| i < MAX_TABS);
+            }
             side.selected = side.selected.min(side.tabs.len().saturating_sub(1));
         }
         if self.left.tabs.is_empty() {
@@ -69,11 +96,17 @@ impl Session {
         self
     }
 
+    /// 鎖定的分頁（左欄的在前）
+    pub fn locked_tabs(&self) -> Vec<String> {
+        [&self.left, &self.right].into_iter().flat_map(|s| s.locked.iter().filter_map(|&i| s.tabs.get(i).cloned())).collect()
+    }
+
     pub fn to_json(&self) -> String {
         let side = |s: &SideTabs| {
             let tabs: Vec<String> = s.tabs.iter().map(|t| format!("      {}", json::quote(t))).collect();
             let list = if tabs.is_empty() { "[]".to_string() } else { format!("[\n{}\n    ]", tabs.join(",\n")) };
-            format!("{{\n    \"Tabs\": {list},\n    \"Selected\": {}\n  }}", s.selected)
+            let locked = if s.locked.is_empty() { String::new() } else { format!(",\n    \"Locked\": [{}]", s.locked.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")) };
+            format!("{{\n    \"Tabs\": {list},\n    \"Selected\": {}{locked}\n  }}", s.selected)
         };
         format!(
             "{{\n  \"Version\": 1,\n  \"Dual\": {},\n  \"Active\": {},\n  \"Left\": {},\n  \"Right\": {}\n}}",
@@ -116,6 +149,12 @@ impl Session {
                         Some(_) => return Err(tr!("分頁必須是字串陣列。", "Tabs must be an array of strings.", "Tabsは文字列の配列である必要があります。").into()),
                     }
                     slot.selected = index(v, "Selected")?;
+                    // 看不懂的略過，不要因此連分頁都不還原
+                    if let Some(Value::Arr(items)) = v.get("Locked") {
+                        slot.locked = items.iter().filter_map(|n| if let Value::Num(n) = n { Some(*n as usize) } else { None }).filter(|&i| i < slot.tabs.len()).collect();
+                        slot.locked.sort_unstable();
+                        slot.locked.dedup();
+                    }
                 }
                 Some(_) => return Err(trf!("{key} 必須是物件。", "{key} must be an object.", "{key} はオブジェクトである必要があります。")),
             }
@@ -137,7 +176,7 @@ mod tests {
     use super::*;
 
     fn side(tabs: &[&str], selected: usize) -> SideTabs {
-        SideTabs { tabs: tabs.iter().map(|s| s.to_string()).collect(), selected }
+        SideTabs { tabs: tabs.iter().map(|s| s.to_string()).collect(), selected, locked: Vec::new() }
     }
 
     #[test]
@@ -190,9 +229,26 @@ mod tests {
         assert_eq!(s.active, 0);
         // 分頁數上限
         let many: Vec<String> = (0..80).map(|i| format!(r"C:\f{i}")).collect();
-        let s = Session { left: SideTabs { tabs: many, selected: 70 }, ..Default::default() }.sanitize();
+        let s = Session { left: SideTabs { tabs: many, selected: 70, locked: vec![2, 75] }, ..Default::default() }.sanitize();
         assert_eq!(s.left.tabs.len(), MAX_TABS);
-        assert_eq!(s.left.selected, MAX_TABS - 1);
+        // 鎖定的一定留著，拿掉的是後面沒鎖定的
+        assert_eq!(s.left.locked, [2, MAX_TABS - 1]);
+        assert_eq!(s.left.tabs[MAX_TABS - 1], r"C:\f75");
+    }
+
+    #[test]
+    fn locked_tabs_survive() {
+        let mut s = Session { dual: true, active: 0, left: side(&[r"C:\a", "壞掉的", r"C:\b", r"C:\c"], 3), right: side(&[r"D:\"], 0) };
+        s.left.locked = vec![1, 2];
+        s.right.locked = vec![0];
+        let s = s.sanitize();
+        // 去掉的分頁不影響別的分頁的鎖定與選取
+        assert_eq!((s.left.selected, s.left.locked.as_slice()), (2, &[1][..]));
+        assert_eq!(s.locked_tabs(), [r"C:\b", r"D:\"]);
+        assert_eq!(Session::from_json(&s.to_json()).unwrap(), s);
+        // 看不懂的鎖定略過，分頁照樣還原
+        let s = Session::from_json(r#"{"Left":{"Tabs":["C:\\a","C:\\b"],"Locked":["x",1,1,9]}}"#).unwrap();
+        assert_eq!((s.left.tabs.len(), s.left.locked.as_slice()), (2, &[1][..]));
     }
 
     #[test]
