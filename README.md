@@ -14,11 +14,11 @@
 
 <table align="center">
   <tr>
-    <td align="center"><b>0.12 s</b><br><sub>to open the window</sub></td>
-    <td align="center"><b>0.05 s</b><br><sub>to open 32,000 items</sub></td>
+    <td align="center"><b>0.15 s</b><br><sub>to open the window</sub></td>
+    <td align="center"><b>0.1 s</b><br><sub>to open 32,000 items</sub></td>
     <td align="center"><b>0 %</b><br><sub>CPU when idle</sub></td>
-    <td align="center"><b>28 MB</b><br><sub>memory at launch</sub></td>
-    <td align="center"><b>3.4 MB</b><br><sub>main program</sub></td>
+    <td align="center"><b>36 MB</b><br><sub>memory at launch</sub></td>
+    <td align="center"><b>4.8 MB</b><br><sub>main program</sub></td>
   </tr>
 </table>
 <p align="center"><sub>All measured on a real PC. Conditions and full numbers under <a href="#performance">Performance</a></sub></p>
@@ -148,6 +148,10 @@ Keep several tabs in one window, split it in two when you want to compare, and d
 | Right-click the preview, a column heading, or empty space in the list or sidebar | The item at the bottom opens the settings for that part |
 | Middle-click a folder (list, sidebar or path bar) | Open it in a new tab (hold Shift to open it in the background) |
 | Select several items and press Enter | Files open in their default apps, each folder in its own tab (asks first above 15) |
+
+![Right-clicking a tab and choosing Lock tab: the × turns into a padlock, and Ctrl+W leaves it open](docs/lock-en.gif)
+
+![Right-clicking the preview pane: “Preview settings…” opens that page of the settings](docs/setlink-en.gif)
 
 ### Dragging tabs
 
@@ -583,7 +587,7 @@ The top-left corner starts with an owl and the name "Stillfeather". Swap in your
 
 Put a photo or wallpaper behind the main window and the open/save windows (Settings › Personalization › Background). It's off until you turn it on.
 
-![Settings › Personalization › Background: picking a picture, lowering the opacity so more of it shows through, and saving](docs/background-en.gif)
+![Settings › Personalization › Background: picking a picture, lowering the opacity so more of it shows through, blurring the title bar, and saving](docs/background-en.gif)
 
 - **Opacity** sets how much of the picture shows through; **Blur** calms a busy picture so file names stay readable. The main window shows changes as you drag
 - The picture always fills the window; a nine-way grid chooses which part to keep when some is cut off
@@ -599,6 +603,8 @@ Choose under Settings › Personalization › Theme & colors. An off-white base 
 - **Custom colors** replaces the accent or background: pick from the color picker or type hex, RGB or HSV values (arrow keys step by 1, with Shift by 10); a note says whether text stays readable
 - Sidebar, tab and This PC icons are drawn to match the theme, or switch them to the Windows icons
 - Or turn on **Custom icons** and use your own pictures for any of 22 places, such as Desktop, Downloads, drives and the Recycle Bin; the rest keep their style
+
+![Turning on Custom icons, choosing pictures for the Desktop, Downloads, drives and more, and seeing the sidebar change](docs/icons-en.gif)
 
 ### Sizes, layout and language
 
@@ -642,10 +648,10 @@ Written in Rust straight on the Windows API, with no third-party libraries, and 
 
 | What | Measured |
 |---|---|
-| Launch to window on screen | 0.12 s |
-| Launch to start folder listed | 0.2 s |
-| Open System32 (4,725 items) | 0.04 s |
-| Open WinSxS (32,087 items) | 0.05 s |
+| Launch to window on screen | 0.15 s |
+| Launch to start folder listed | 0.25 s |
+| Open System32 (4,723 items) | 0.05 s |
+| Open WinSxS (32,087 items) | 0.11 s |
 | Read a folder of 100,000 files | 0.16 s |
 | Sort 100,000 items by name | 0.06 s |
 
@@ -671,12 +677,12 @@ The first results show up within 0.1–0.3 s, more arrive as they're found, and 
 | What | Measured |
 |---|---|
 | CPU over 30 s idle | 0 % |
-| Memory right after launch | 28 MB, of which 6 MB private |
-| Memory after opening big folders | 41 MB, of which 15 MB private |
+| Memory right after launch | 36 MB, of which 10 MB private |
+| Memory after opening big folders | 47 MB, of which 22 MB private |
 | Closing the window to process exit | 0.05 s |
-| Main program size | 3.4 MB |
+| Main program size | 4.8 MB |
 
-<sub>Measured on an Intel Core Ultra 5 245KF, 32 GB RAM, NVMe SSD, Windows 11 Home (build 26200), 2026-12-25 (the two 100,000-item figures on 2026-12-23). Other hardware, disk caching, antivirus and file contents will change the numbers. Most of them can be measured again on your PC with `perf.ps1` from this repository.</sub>
+<sub>Measured on an Intel Core Ultra 5 245KF, 32 GB RAM, NVMe SSD, Windows 11 Home (build 26200), 2026-12-30 (search and preview on 2026-12-25; the two 100,000-item figures on 2026-12-23). Other hardware, disk caching, antivirus and file contents will change the numbers. Most of them can be measured again on your PC with `perf.ps1` from this repository.</sub>
 
 <p align="right"><a href="#toc">↑ Back to contents</a></p>
 
