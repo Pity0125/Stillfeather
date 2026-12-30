@@ -65,13 +65,15 @@ pub struct Look {
     pub opacity: u32,
     pub blur: u32,
     pub align: Align,
-    /// 標題列用圖片上緣的顏色（見 [`top_color`]）
+    /// 圖片鋪到標題列（自己畫標題列，見 win/caption.rs）
     pub title_bar: bool,
+    /// 標題列那一條另外的模糊程度；None 是和 `blur` 相同
+    pub title_blur: Option<u32>,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { enabled: false, opacity: OPACITY_DEFAULT, blur: 0, align: Align::CENTER, title_bar: true }
+        Look { enabled: false, opacity: OPACITY_DEFAULT, blur: 0, align: Align::CENTER, title_bar: true, title_blur: None }
     }
 }
 
@@ -79,6 +81,27 @@ impl Look {
     /// 子視窗的不透明度（0～255，`SetLayeredWindowAttributes` 用）
     pub fn alpha(&self) -> u8 {
         (self.opacity.clamp(OPACITY_MIN, OPACITY_MAX) * 255 / 100) as u8
+    }
+}
+
+/// 標題列的模糊和背景不同時：最上面 `strip` 列換成 `band`，再往下到 `band` 結束之間慢慢變回原來的圖，不留硬邊
+pub fn mix_top(pixels: &mut [u32], band: &[u32], width: usize, strip: usize) {
+    if width == 0 {
+        return;
+    }
+    let rows = (band.len() / width).min(pixels.len() / width);
+    let fade = rows.saturating_sub(strip) as f32;
+    for (y, (row, over)) in pixels.chunks_exact_mut(width).zip(band.chunks_exact(width)).enumerate() {
+        if y < strip {
+            row.copy_from_slice(over);
+            continue;
+        }
+        let t = 1.0 - (y - strip + 1) as f32 / (fade + 1.0);
+        let t = (t * t * (3.0 - 2.0 * t) * 256.0).round() as u32;
+        for (a, b) in row.iter_mut().zip(over) {
+            let mix = |shift: u32| (((*a >> shift & 0xFF) * (256 - t) + (*b >> shift & 0xFF) * t) >> 8) << shift;
+            *a = 0xFF00_0000 | mix(16) | mix(8) | mix(0);
+        }
     }
 }
 
@@ -281,6 +304,19 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn title_blur_fades_into_the_picture() {
+        // 原圖全黑、標題列那一條全白：4 列標題列、4 列過渡，之後不動
+        let mut p = vec![0xFF00_0000; 2 * 12];
+        mix_top(&mut p, &[0xFFFF_FFFF; 2 * 8], 2, 4);
+        let rows: Vec<u32> = p.chunks(2).map(|r| r[0] & 0xFF).collect();
+        assert!(rows[..4].iter().all(|v| *v == 255) && rows[8..].iter().all(|v| *v == 0), "{rows:?}");
+        assert!(rows[3..9].windows(2).all(|w| w[0] > w[1]), "{rows:?}");
+        // 視窗比標題列還矮、沒有寬度：不出錯
+        mix_top(&mut p[..2], &[0; 16], 2, 4);
+        mix_top(&mut [], &[], 0, 4);
+    }
 
     #[test]
     fn title_bar_takes_the_top_edge() {

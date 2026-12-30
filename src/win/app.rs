@@ -986,6 +986,8 @@ pub struct App {
     pub(super) keymap: keymap::Keymap,
     /// 自訂背景圖（見 win/background.rs）
     pub(super) backdrop: super::background::Backdrop,
+    /// 自己畫的標題列（見 win/caption.rs）
+    pub(super) caption: super::caption::Caption,
 }
 
 impl App {

@@ -959,6 +959,7 @@ impl Settings {
                 s.background.align = Align::parse(k);
             }
             s.background.title_bar = !matches!(root.get("BackgroundTitleBar"), Some(Value::Bool(false)));
+            s.background.title_blur = int("BackgroundTitleBlur").map(|n| n.clamp(0, bg::BLUR_MAX as i64) as u32);
         }
         // 起始畫面：舊的設定檔只有 RestoreTabs（開著是上次的分頁，關著是起始資料夾）
         s.startup = match root.get("Startup") {
@@ -1037,7 +1038,9 @@ impl Settings {
         let background = if *bg == Default::default() {
             String::new()
         } else {
-            format!("\n  \"Background\": {},\n  \"BackgroundOpacity\": {},\n  \"BackgroundBlur\": {},\n  \"BackgroundAlign\": {},\n  \"BackgroundTitleBar\": {},", bg.enabled, bg.opacity, bg.blur, json::quote(bg.align.key()), bg.title_bar)
+            // 和背景相同時不寫
+            let title_blur = bg.title_blur.map_or(String::new(), |n| format!("\n  \"BackgroundTitleBlur\": {n},"));
+            format!("\n  \"Background\": {},\n  \"BackgroundOpacity\": {},\n  \"BackgroundBlur\": {},\n  \"BackgroundAlign\": {},\n  \"BackgroundTitleBar\": {},{title_blur}", bg.enabled, bg.opacity, bg.blur, json::quote(bg.align.key()), bg.title_bar)
         };
         let startup_folders = format!("[{}]", self.startup_folders.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(", "));
         let sidebar_order = format!("[{}]", self.sidebar_order.iter().map(|n| json::quote(n)).collect::<Vec<_>>().join(", "));
@@ -1297,7 +1300,7 @@ mod tests {
             logo_size: 160,
             logo_offset_x: -6,
             logo_offset_y: 12,
-            background: crate::background::Look { enabled: true, opacity: 72, blur: 35, align: crate::background::Align { x: 2, y: 0 }, title_bar: false },
+            background: crate::background::Look { enabled: true, opacity: 72, blur: 35, align: crate::background::Align { x: 2, y: 0 }, title_bar: false, title_blur: Some(0) },
             last_version: Some("0.1.9".into()),
             welcome_tips: false,
             default_pins: true,
@@ -1336,13 +1339,16 @@ mod tests {
     #[test]
     fn background_is_lenient() {
         use crate::background::{Align, Look};
-        let s = Settings::from_json(r#"{"Background": true, "BackgroundOpacity": 5, "BackgroundBlur": 900, "BackgroundAlign": "BottomRight"}"#).unwrap();
-        assert_eq!(s.background, Look { enabled: true, opacity: 70, blur: 100, align: Align { x: 2, y: 2 }, title_bar: true });
+        let s = Settings::from_json(r#"{"Background": true, "BackgroundOpacity": 5, "BackgroundBlur": 900, "BackgroundTitleBlur": 900, "BackgroundAlign": "BottomRight"}"#).unwrap();
+        assert_eq!(s.background, Look { enabled: true, opacity: 70, blur: 100, align: Align { x: 2, y: 2 }, title_bar: true, title_blur: Some(100) });
         let s = Settings::from_json(r#"{"BackgroundOpacity": 400, "BackgroundBlur": -3}"#).unwrap();
         assert_eq!(s.background, Look { opacity: 100, ..Look::default() });
         // 看不懂的型別：用預設值，不讓整個設定檔讀不進來
-        let s = Settings::from_json(r#"{"Background": "yes", "BackgroundOpacity": "x", "BackgroundBlur": null, "BackgroundAlign": 4, "BackgroundTitleBar": 0}"#).unwrap();
+        let s = Settings::from_json(r#"{"Background": "yes", "BackgroundOpacity": "x", "BackgroundBlur": null, "BackgroundAlign": 4, "BackgroundTitleBar": 0, "BackgroundTitleBlur": "x"}"#).unwrap();
         assert_eq!(s.background, Look::default());
+        // 標題列的模糊沒有另外調過時不寫
+        let s = Settings { background: Look { enabled: true, ..Look::default() }, ..Settings::default() };
+        assert!(!s.to_json().contains("BackgroundTitleBlur"));
         // 沒用過背景圖的設定檔不多寫東西
         assert!(!Settings::default().to_json().contains("Background\""));
         assert!(!Settings::default().to_json().contains("BackgroundOpacity"));

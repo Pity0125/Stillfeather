@@ -307,6 +307,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         picker: pick,
         keymap,
         backdrop: Default::default(),
+        caption: Default::default(),
     });
     APP.store(Box::into_raw(boxed), Ordering::Release);
     let a = app();

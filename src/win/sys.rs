@@ -275,6 +275,22 @@ pub struct PAINTSTRUCT {
 }
 
 #[repr(C)]
+pub struct APPBARDATA {
+    pub cbSize: u32,
+    pub hWnd: HWND,
+    pub uCallbackMessage: u32,
+    pub uEdge: u32,
+    pub rc: RECT,
+    pub lParam: LPARAM,
+}
+/// 某個螢幕的某一邊有沒有自動隱藏的工作列
+pub const ABM_GETAUTOHIDEBAREX: u32 = 0x0B;
+pub const ABE_LEFT: u32 = 0;
+pub const ABE_TOP: u32 = 1;
+pub const ABE_RIGHT: u32 = 2;
+pub const ABE_BOTTOM: u32 = 3;
+
+#[repr(C)]
 pub struct TRACKMOUSEEVENT {
     pub cbSize: u32,
     pub dwFlags: u32,
@@ -881,6 +897,7 @@ pub const WS_VSCROLL: u32 = 0x0020_0000;
 pub const WS_HSCROLL: u32 = 0x0010_0000;
 pub const WS_SYSMENU: u32 = 0x0008_0000;
 pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_TABSTOP: u32 = 0x0001_0000;
 
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0001;
@@ -1018,6 +1035,7 @@ pub const CMIC_MASK_PTINVOKE: u32 = 0x2000_0000;
 pub const CMIC_MASK_CONTROL_DOWN: u32 = 0x4000_0000;
 
 pub const TME_LEAVE: u32 = 0x0002;
+pub const TME_NONCLIENT: u32 = 0x0010;
 
 pub const IDC_ARROW: usize = 32512;
 pub const IDC_IBEAM: usize = 32513;
@@ -1026,6 +1044,8 @@ pub const IDC_HAND: usize = 32649;
 pub const IDC_NO: usize = 32648;
 
 pub const SM_CXSMICON: i32 = 49;
+pub const SM_CYSIZEFRAME: i32 = 33;
+pub const SM_CXPADDEDBORDER: i32 = 92;
 /// 按住滑鼠移動多遠才算拖曳
 pub const SM_CXDRAG: i32 = 68;
 pub const SM_CYDRAG: i32 = 69;
@@ -1066,6 +1086,10 @@ pub const DWMWA_CAPTION_COLOR: u32 = 35;
 pub const DWMWA_TEXT_COLOR: u32 = 36;
 pub const WM_SYSCOMMAND: u32 = 0x0112;
 pub const SC_KEYMENU: usize = 0xF100;
+pub const SC_MINIMIZE: usize = 0xF020;
+pub const SC_MAXIMIZE: usize = 0xF030;
+pub const SC_CLOSE: usize = 0xF060;
+pub const SC_RESTORE: usize = 0xF120;
 pub const GWL_EXSTYLE: i32 = -20;
 pub const GW_HWNDNEXT: u32 = 2;
 pub const GW_CHILD: u32 = 5;
@@ -1096,6 +1120,12 @@ pub struct HIGHCONTRASTW {
 }
 pub const HTERROR: i32 = -2;
 pub const HTTRANSPARENT: LRESULT = -1;
+pub const HTCLIENT: LRESULT = 1;
+pub const HTCAPTION: LRESULT = 2;
+pub const HTMINBUTTON: LRESULT = 8;
+pub const HTMAXBUTTON: LRESULT = 9;
+pub const HTTOP: LRESULT = 12;
+pub const HTCLOSE: LRESULT = 20;
 pub const WM_XBUTTONDOWN: u32 = 0x020B;
 pub const WM_XBUTTONUP: u32 = 0x020C;
 /// 滑鼠側鍵：上一頁（XBUTTON1）、下一頁（XBUTTON2），在 wParam 的高位字組
@@ -1112,7 +1142,11 @@ pub const VK_END: u32 = 0x23;
 pub const VK_HOME: u32 = 0x24;
 /// 標題列、邊框上按下滑鼠（拖曳標題列、縮放視窗之前）
 pub const WM_NCACTIVATE: u32 = 0x0086;
+pub const WM_NCMOUSEMOVE: u32 = 0x00A0;
+pub const WM_NCMOUSELEAVE: u32 = 0x02A2;
 pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+pub const WM_NCLBUTTONUP: u32 = 0x00A2;
+pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
 pub const WM_NCRBUTTONDOWN: u32 = 0x00A4;
 pub const WM_NCMBUTTONDOWN: u32 = 0x00A7;
 pub const TVGN_NEXTVISIBLE: usize = 0x6;
@@ -1880,6 +1914,7 @@ extern "system" {
 #[cfg_attr(windows, link(name = "shell32", kind = "raw-dylib"))]
 extern "system" {
     pub fn ShellExecuteW(hwnd: HWND, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> HINSTANCE;
+    pub fn SHAppBarMessage(message: u32, data: *mut APPBARDATA) -> usize;
     pub fn ShellExecuteExW(info: *mut SHELLEXECUTEINFOW) -> BOOL;
     pub fn ILCombine(parent: *const c_void, child: *const c_void) -> *mut c_void;
     pub fn SHGetPathFromIDListEx(pidl: *const c_void, path: *mut u16, cch: u32, flags: u32) -> BOOL;
@@ -2180,6 +2215,7 @@ mod layout_tests {
         assert_eq!(size_of::<NMLVCUSTOMDRAW>(), 136);
         assert_eq!(size_of::<NMTVCUSTOMDRAW>(), 96);
         assert_eq!(size_of::<TRACKMOUSEEVENT>(), 24);
+        assert_eq!(size_of::<APPBARDATA>(), 48);
         assert_eq!(size_of::<LVHITTESTINFO>(), 24);
         assert_eq!(size_of::<TVHITTESTINFO>(), 24);
         assert_eq!(size_of::<FLASHWINFO>(), 32);

@@ -6,6 +6,7 @@ pub mod app;
 pub mod background;
 pub mod backup;
 pub mod batchrename;
+pub mod caption;
 pub mod checklist;
 pub mod chips;
 pub mod clipboard;

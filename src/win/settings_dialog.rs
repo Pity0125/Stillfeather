@@ -80,6 +80,8 @@ const BACKDROP_REMOVE: u16 = 185;
 const OPACITY_BAR: u16 = 186;
 const BLUR_BAR: u16 = 187;
 const T_BACKDROP_TITLE: u16 = 188;
+/// 標題列模糊的拉桿：最左邊是「和背景相同」，再來是 0～100%
+const TITLE_BLUR_BAR: u16 = 189;
 const ALIGN_FIRST: u16 = 200;
 /// 「雙欄第二欄的位置」下拉選單
 const SECOND_PANE: u16 = 59;
@@ -526,6 +528,8 @@ struct State {
     backdrop_pick: HWND,
     backdrop_remove: HWND,
     backdrop_title: HWND,
+    title_blur: HWND,
+    title_blur_text: HWND,
     opacity: HWND,
     opacity_text: HWND,
     blur: HWND,
@@ -1149,6 +1153,7 @@ fn fill_page(st: &State, page: usize, s: &Settings, integration: Integration) {
             slider::set_value(st.blur, b.blur);
             check_one(&st.align, Some(b.align.index()));
             controls::set_checked(st.backdrop_title, b.title_bar);
+            slider::set_value(st.title_blur, b.title_blur.map_or(0, |n| n + 1));
             backdrop_changed(st);
         }
         P_BROWSE => {
@@ -1336,11 +1341,17 @@ fn backdrop_changed(st: &State) {
     for h in st.align.iter().chain([&st.opacity, &st.blur]) {
         controls::set_enabled(*h, on);
     }
-    // Windows 10 不能自訂標題列的顏色
-    controls::set_enabled(st.backdrop_title, on && windows_build() >= feather_core::winver::WINDOWS_11);
+    controls::set_enabled(st.backdrop_title, on);
+    controls::set_enabled(st.title_blur, on && controls::is_checked(st.backdrop_title));
     set_window_text(st.opacity_text, &format!("{}%", slider::value(st.opacity)));
-    let blur = slider::value(st.blur);
-    set_window_text(st.blur_text, &if blur == 0 { tr!("不模糊", "Off", "なし").to_string() } else { format!("{blur}%") });
+    let percent = |blur: u32| if blur == 0 { tr!("不模糊", "Off", "なし").to_string() } else { format!("{blur}%") };
+    set_window_text(st.blur_text, &percent(slider::value(st.blur)));
+    set_window_text(st.title_blur_text, &title_blur(st).map_or_else(|| tr!("同背景", "Same", "背景と同じ").to_string(), percent));
+}
+
+/// 標題列的模糊；None 是和背景相同
+fn title_blur(st: &State) -> Option<u32> {
+    slider::value(st.title_blur).checked_sub(1)
 }
 
 /// 勾選「使用背景圖」：還沒有圖片時直接選一張，沒選就不勾
@@ -2000,6 +2011,7 @@ fn collect(st: &State) -> Result<Settings, (usize, String)> {
         blur: slider::value(st.blur),
         align: st.align.iter().position(|h| controls::is_checked(*h)).map_or(Align::CENTER, Align::from_index),
         title_bar: controls::is_checked(st.backdrop_title),
+        title_blur: title_blur(st),
     };
     s.compact_rows = controls::is_checked(st.compact);
     s.show_extensions = controls::is_checked(st.extensions);
@@ -2168,6 +2180,8 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         backdrop_pick: 0,
         backdrop_remove: 0,
         backdrop_title: 0,
+        title_blur: 0,
+        title_blur_text: 0,
         opacity: 0,
         opacity_text: 0,
         blur: 0,
@@ -2507,41 +2521,57 @@ pub fn show(owner: HWND, current: &Settings, integration: Integration) -> Option
         st.pages[p].push(st.backdrop_pick);
         st.backdrop_remove = button(dlg, BACKDROP_REMOVE, Kind::Text, tr!("移除圖片", "Remove picture", "画像を削除"), RECT::new(cx + pick_w + k(10), y, k(tr!(110, 150, 130)), row_h), &st.fonts);
         st.pages[p].push(st.backdrop_remove);
-        y += row_h + k(14);
+        y += row_h + k(10);
         // 拉桿右邊是目前的數字，下面一行說明
         let value_w = k(72);
-        let bars = [
-            (OPACITY_BAR, tr!("不透明度", "Opacity", "不透明度"), tr!("介面蓋在圖片上的程度，越低圖片越明顯", "How much the interface covers the picture; lower shows more of it", "画面が画像を覆う度合い。低いほど画像がはっきり見えます"), backdrop::OPACITY_MIN, backdrop::OPACITY_MAX),
-            (BLUR_BAR, tr!("模糊", "Blur", "ぼかし"), tr!("圖片太花、文字不好讀時調高", "Raise it if a busy picture makes text hard to read", "画像が細かくて文字が読みにくいときに上げてください"), 0, backdrop::BLUR_MAX),
-        ];
-        for (cid, text, explain, min, max) in bars {
-            name(&mut st, text, y);
-            let h = slider::create(dlg, cid, text, RECT::new(cx, y, ctrl_w - value_w - k(10), row_h), min, max);
-            let v = label(dlg, "", RECT::new(right - value_w, y, value_w, row_h), f_normal);
-            let n = note(dlg, explain, RECT::new(cx, y + row_h + k(2), ctrl_w, note_h), f_small);
+        let bar = |st: &mut State, cid: u16, text: &str, explain: &str, (min, max): (u32, u32), y: &mut i32| {
+            name(st, text, *y);
+            let h = slider::create(dlg, cid, text, RECT::new(cx, *y, ctrl_w - value_w - k(10), row_h), min, max);
+            let v = label(dlg, "", RECT::new(right - value_w, *y, value_w, row_h), f_normal);
+            let n = note(dlg, explain, RECT::new(cx, *y + row_h + k(2), ctrl_w, note_h), f_small);
             st.pages[p].extend([h, v, n]);
-            if cid == OPACITY_BAR {
-                (st.opacity, st.opacity_text) = (h, v);
-            } else {
-                (st.blur, st.blur_text) = (h, v);
-            }
-            y += row_h + note_h + k(16);
-        }
+            *y += row_h + note_h + k(12);
+            (h, v)
+        };
+        (st.opacity, st.opacity_text) = bar(
+            &mut st,
+            OPACITY_BAR,
+            tr!("不透明度", "Opacity", "不透明度"),
+            tr!("介面蓋在圖片上的程度，越低圖片越明顯", "How much the interface covers the picture; lower shows more of it", "画面が画像を覆う度合い。低いほど画像がはっきり見えます"),
+            (backdrop::OPACITY_MIN, backdrop::OPACITY_MAX),
+            &mut y,
+        );
+        (st.blur, st.blur_text) = bar(
+            &mut st,
+            BLUR_BAR,
+            tr!("模糊", "Blur", "ぼかし"),
+            tr!("圖片太花、文字不好讀時調高", "Raise it if a busy picture makes text hard to read", "画像が細かくて文字が読みにくいときに上げてください"),
+            (0, backdrop::BLUR_MAX),
+            &mut y,
+        );
         let (h, next) = toggle(
             &mut st,
             p,
             T_BACKDROP_TITLE,
             tr!("標題列配合背景圖", "Match the title bar to the picture", "タイトルバーを背景画像に合わせる"),
             Some(tr!(
-                "視窗最上面那一行改用圖片上緣的顏色。需要 Windows 11。",
-                "Colors the title bar to match the top edge of the picture. Requires Windows 11.",
-                "タイトルバーを画像の上端に合わせた色にします。Windows 11 が必要です。"
+                "圖片一路鋪到視窗最上面，最小化、關閉那一行也看得到。",
+                "Extends the picture to the very top of the window, behind the minimize and close buttons.",
+                "最小化や閉じるボタンの行まで、画像をウィンドウの一番上まで表示します。"
             )),
             x0,
             y,
         );
         st.backdrop_title = h;
-        y = next;
+        y = next - k(4);
+        (st.title_blur, st.title_blur_text) = bar(
+            &mut st,
+            TITLE_BLUR_BAR,
+            tr!("標題列模糊", "Title bar blur", "タイトルバーのぼかし"),
+            tr!("只影響標題列；拉到最左邊就和背景相同", "Only affects the title bar; far left keeps it the same as the picture", "タイトルバーだけに効きます。左端にすると背景と同じになります"),
+            (0, backdrop::BLUR_MAX + 1),
+            &mut y,
+        );
         // 九宮格：圖片和視窗的比例不同時保留哪一部分
         name(&mut st, tr!("對齊", "Alignment", "配置"), y);
         let names = [
@@ -3230,6 +3260,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 TAB_LOGO => show_page(hwnd, st, P_BRAND),
                 TAB_BACKGROUND => show_page(hwnd, st, P_BACKGROUND),
                 T_BACKDROP => toggle_backdrop(hwnd, st),
+                T_BACKDROP_TITLE => backdrop_changed(st),
                 BACKDROP_PICK => {
                     pick_backdrop(hwnd, st);
                 }

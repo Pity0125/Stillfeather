@@ -188,13 +188,15 @@ impl App {
         let w = rc.width();
         let h = rc.height();
         let m = s(10);
+        // 自己畫的標題列在用戶區裡：整個版面往下讓（平常是 0）
+        let first = self.caption.height + m;
         let mut l = Layout::default();
         let mut pos: Vec<(HWND, RECT, bool)> = Vec::new();
 
         // ---- 側欄卡片（全高）
         let rail = self.rail();
         let sidebar_w = if rail { s(rail_width(self.settings.rail_icon_size)) } else { s(self.settings.sidebar_width + self.sidebar_extra()).min((w - s(640)).max(s(SIDEBAR_MIN))) };
-        l.sidebar = RECT { left: m, top: m, right: m + sidebar_w, bottom: h - m };
+        l.sidebar = RECT { left: m, top: first, right: m + sidebar_w, bottom: h - m };
         // 不顯示圖示與名稱時標頭沒有高度：資料夾樹往上補滿，說明按鈕改放在右上角。
         // 顯示時標頭的高度看圖示的大小與位置（放大、往下移時變高，資料夾樹跟著往下）
         let brand = self.settings.show_brand;
@@ -248,7 +250,7 @@ impl App {
         l.content_right = cr;
 
         // ---- 第一列：導覽、路徑列、搜尋膠囊、圓形按鈕。路徑列最後一段（目前資料夾）用較大的字，取代原本的大標題
-        let row_top = m;
+        let row_top = first;
         let row_h = self.top_row_height();
         let nav = s(34);
         let nav_y = row_top + (row_h - nav) / 2;

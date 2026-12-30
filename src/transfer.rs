@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn the_background_travels_along() {
         let roots = roots(r"C:\Users\amy", r"C:\Users\amy\Desktop");
-        let look = background::Look { enabled: true, opacity: 75, blur: 20, align: background::Align { x: 0, y: 2 }, title_bar: false };
+        let look = background::Look { enabled: true, opacity: 75, blur: 20, align: background::Align { x: 0, y: 2 }, title_bar: false, title_blur: Some(40) };
         let s = Settings { background: look, ..Settings::default() };
         let picture = background::tests::jpeg_header(1920, 1080);
         let write = |s: &Settings, picture: Option<&[u8]>| export(s, &FolderViews::default(), &Notes::default(), &Statuses::default(), None, picture, "0.2.9", &roots).unwrap();

@@ -107,6 +107,7 @@ impl App {
 
                 // ---- 自訂背景圖：疊在底色與卡片上，圖示與文字在它之後畫才清楚（沒有開時什麼都不做，見 background.rs）
                 self.backdrop.blend(dc, &dirty);
+                self.paint_caption(dc);
 
                 // 程式名稱前面是 Stillfeather 自己的圖示（與工作列同一個，或換成的圖片），直接放在側欄上，不另外墊色塊。
                 // 設定成不顯示時整個標頭都不畫（資料夾樹往上補滿）

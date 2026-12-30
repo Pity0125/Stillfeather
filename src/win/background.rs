@@ -43,7 +43,7 @@ fn read(path: &str) -> Option<Vec<u8>> {
 
 /// 真的能解碼（匯入時檢查）
 pub fn decodable(bytes: &[u8]) -> bool {
-    core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default(), &mut [0; 64 * 64]).is_ok()
+    core::jpeg_size(bytes).is_some() && render(bytes, (64, 64), &Look::default(), 0, &mut [0; 64 * 64]).is_ok()
 }
 
 /// 設定視窗按「儲存」後，存著的圖片要怎麼處理
@@ -100,8 +100,39 @@ pub fn unusable() -> String {
     tr!("無法儲存這張圖片。", "Couldn't save this picture.", "この画像を保存できませんでした。").to_string()
 }
 
-/// 解碼並照設定裁成 `size` 大小的像素（0xFFRRGGBB，由上而下）放進 `out`。要在有初始化 COM 的執行緒上呼叫
-fn render(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Result<(), String> {
+/// 解碼並照設定裁成 `size` 大小的像素（0xFFRRGGBB，由上而下）放進 `out`。`title`：標題列在圖上佔的高度（沒有鋪上去時是 0）。
+/// 要在有初始化 COM 的執行緒上呼叫
+fn render(bytes: &[u8], size: (u32, u32), look: &Look, title: u32, out: &mut [u32]) -> Result<(), String> {
+    whole(bytes, size, look, out)?;
+    if let Some(percent) = look.title_blur.filter(|b| title > 0 && *b != look.blur) {
+        // 標題列下面再一樣高的一段給過渡用
+        let band = top_band(bytes, size, look.align, percent, (title * 2).min(size.1))?;
+        core::mix_top(out, &band, size.0 as usize, title as usize);
+    }
+    Ok(())
+}
+
+/// 整張圖最上面 `rows` 列，用另一個模糊程度。只解碼、模糊需要的部分
+fn top_band(bytes: &[u8], size: (u32, u32), align: Align, percent: u32, rows: u32) -> Result<Vec<u32>, String> {
+    let part = |full: (u32, u32), rows: u32| -> Result<Vec<u32>, String> {
+        let mut pixels = vec![0; full.0 as usize * rows as usize];
+        cover_part(bytes, full, rows, align, &mut pixels)?;
+        Ok(pixels)
+    };
+    let Some(blur) = core::blur(percent, size.0.max(size.1)) else { return part(size, rows) };
+    let small = (size.0.div_ceil(blur.scale), size.1.div_ceil(blur.scale));
+    // 三次移動平均各往外看一個半徑：多取這些列，結果才和整張一起模糊時一樣
+    let small_rows = (rows.div_ceil(blur.scale) + 3 * blur.radius + 1).min(small.1);
+    let mut pixels = part(small, small_rows)?;
+    let (w, sw, sh) = (size.0 as usize, small.0 as usize, small_rows as usize);
+    core::box_blur(&mut pixels, sw, sh, blur.radius);
+    let mut band = vec![0; w * sh * blur.scale as usize];
+    core::enlarge(&pixels, (sw, sh), &mut band, (w, sh * blur.scale as usize));
+    band.truncate(w * rows as usize);
+    Ok(band)
+}
+
+fn whole(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Result<(), String> {
     let Some(blur) = core::blur(look.blur, size.0.max(size.1)) else { return cover(bytes, size, look.align, out) };
     // 模糊的圖不需要細節：解碼成小張的再模糊、放大，大視窗也很快
     let small = (size.0.div_ceil(blur.scale), size.1.div_ceil(blur.scale));
@@ -114,7 +145,12 @@ fn render(bytes: &[u8], size: (u32, u32), look: &Look, out: &mut [u32]) -> Resul
 }
 
 fn cover(bytes: &[u8], size: (u32, u32), align: Align, out: &mut [u32]) -> Result<(), String> {
-    wic::decode_region(bytes, size, out, |w, h| {
+    cover_part(bytes, size, size.1, align, out)
+}
+
+/// 同 [`cover`]，只要最上面 `rows` 列
+fn cover_part(bytes: &[u8], size: (u32, u32), rows: u32, align: Align, out: &mut [u32]) -> Result<(), String> {
+    wic::decode_region(bytes, (size.0, rows), out, |w, h| {
         let c = core::cover((w, h), size, align)?;
         Some(wic::Region { scaled: (c.width, c.height), at: (c.x, c.y) })
     })
@@ -211,6 +247,8 @@ pub struct Backdrop {
     alpha: u8,
     /// 正在改視窗大小（見 [`set_layer`]）
     sizing: bool,
+    /// Windows 不讓子視窗半透明：維持純色，不再讀圖（關掉再打開才重試）
+    refused: bool,
 }
 
 impl Backdrop {
@@ -355,6 +393,7 @@ impl App {
         look.enabled = look.enabled && !high_contrast();
         let b = &mut self.backdrop;
         if !look.enabled {
+            b.refused = false;
             if b.look.enabled {
                 b.look = look;
                 b.source += 1;
@@ -369,7 +408,7 @@ impl App {
             b.source += 1;
             b.stamp = stamp;
         }
-        let render_again = new_picture || (b.look.blur, b.look.align) != (look.blur, look.align);
+        let render_again = new_picture || (b.look.blur, b.look.align, b.look.title_blur) != (look.blur, look.align, look.title_blur);
         let alpha = look.alpha();
         b.look = look;
         if b.shown() && b.alpha != alpha {
@@ -390,7 +429,9 @@ impl App {
         }
     }
 
-    fn sync_caption(&self) {
+    /// 標題列跟上背景圖：有圖而且開關開著就自己畫（圖片鋪上去），不然是 Windows 的
+    fn sync_caption(&mut self) {
+        self.use_own_caption(self.backdrop.shown() && self.backdrop.look.title_bar);
         theme::caption_colors(self.hwnd, &self.theme.pal, self.caption_color());
     }
 
@@ -443,13 +484,17 @@ impl App {
     }
 
     fn load_backdrop(&mut self) {
-        let r = client_rect(self.hwnd);
-        let size = (r.width(), r.height());
+        if self.backdrop.refused {
+            return;
+        }
+        // 圖片換上時標題列才跟著換：先算好那時的大小，不必馬上再讀一次
+        let size = self.backdrop_size(self.backdrop.look.title_bar);
         // 縮到最小時沒有大小：還原時會收到 WM_SIZE，那時再讀（on_backdrop_timer）
         if size.0 <= 0 || size.1 <= 0 {
             self.backdrop.again = true;
             return;
         }
+        let title = if self.backdrop.look.title_bar { self.caption_room().max(0) as u32 } else { 0 };
         let b = &mut self.backdrop;
         if b.loading {
             b.again = true;
@@ -465,7 +510,7 @@ impl App {
                 CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
                 let mut top = None;
                 let r = Picture::new(size, |out| {
-                    render(&bytes, (size.0 as u32, size.1 as u32), &look, out)?;
+                    render(&bytes, (size.0 as u32, size.1 as u32), &look, title, out)?;
                     top = core::top_color(out, size.0 as usize).map(|(r, g, b)| rgb(r, g, b));
                     Ok(())
                 })
@@ -506,6 +551,8 @@ impl App {
         b.picture = picture;
         b.stretched = None;
         let alpha = if on { b.look.alpha() } else { 0 };
+        let title_bar = on && b.look.title_bar;
+        self.use_own_caption(title_bar);
         if self.backdrop.alpha != alpha {
             self.layer_children(alpha);
         } else {
@@ -526,6 +573,7 @@ impl App {
                 for child in children(self.hwnd) {
                     set_layer(child, 0, false);
                 }
+                self.backdrop.refused = true;
                 self.backdrop.alpha = 0;
                 self.backdrop.picture = None;
                 return;
@@ -598,6 +646,16 @@ mod tests {
         assert_eq!(core::jpeg_size(&bytes), Some((w, h)));
         assert!(decodable(&bytes));
         assert!(!decodable(&bytes[..bytes.len() / 8]) && !decodable(b"nope"));
+        // 標題列另外模糊：上面那一條和整張都用那個程度時相同，過渡之後和原本相同
+        let at_blur = |blur, title_blur| {
+            let mut out = vec![0; 64 * 32];
+            render(&bytes, (64, 32), &Look { blur, title_blur, ..Look::default() }, 8, &mut out).unwrap();
+            out
+        };
+        let (sharp, soft, mixed) = (at_blur(0, None), at_blur(100, None), at_blur(0, Some(100)));
+        assert_ne!(sharp, soft);
+        assert_eq!(mixed[64 * 16..], sharp[64 * 16..]);
+        assert!(mixed[..64 * 8].iter().zip(&soft).all(|(a, b)| (0..3).all(|c| (a >> (c * 8) & 0xFF).abs_diff(b >> (c * 8) & 0xFF) <= 6)));
         // 正方形的視窗：靠左看到紅的、靠右看到藍的
         let at = |x| {
             let mut out = [0; 64];

@@ -347,7 +347,7 @@ impl App {
         self.rebuild_icons();
         self.inspector.reload();
         unsafe {
-            SetWindowPos(self.hwnd, 0, suggested.left, suggested.top, suggested.width(), suggested.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(self.hwnd, 0, suggested.left, suggested.top, suggested.width(), suggested.height(), SWP_NOZORDER | SWP_NOACTIVATE | if self.own_caption() { SWP_FRAMECHANGED } else { 0 });
         }
         self.relayout();
         self.apply_theme_to_controls();

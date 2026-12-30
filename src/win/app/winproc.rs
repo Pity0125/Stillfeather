@@ -16,6 +16,9 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
     if msg >= 0xC000 && msg == crate::win::shellwin::taskbar_created_msg() {
         crate::win::shellwin::on_taskbar_created();
     }
+    if let Some(r) = a.caption_message(msg, wparam, lparam) {
+        return r;
+    }
     match msg {
         WM_SIZE => {
             a.close_crumb_menu();

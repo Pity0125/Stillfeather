@@ -164,7 +164,7 @@ pub(super) fn load_placement() -> Option<Placement> {
 }
 
 /// 螢幕工作區與它左上角相對於螢幕的位移（WINDOWPLACEMENT 的座標是相對於主螢幕工作區的）
-pub(super) fn monitor_info(mon: HMONITOR) -> MONITORINFO {
+pub(in crate::win) fn monitor_info(mon: HMONITOR) -> MONITORINFO {
     let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     unsafe { GetMonitorInfoW(mon, &mut mi) };
