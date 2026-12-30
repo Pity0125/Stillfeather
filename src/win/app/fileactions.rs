@@ -844,7 +844,7 @@ impl App {
 
     /// 開始背景檔案作業；回傳是否真的開始了。移動不再先確認（剪下貼上、拖放都是明確的動作，
     /// 完成後狀態列提示可以 Ctrl+Z 復原）；目的地已有同名項目時 Windows 仍會詢問。
-    fn run_operation(&mut self, kind: OpKind, sources: Vec<String>, dest: Option<String>) -> bool {
+    pub(super) fn run_operation(&mut self, kind: OpKind, sources: Vec<String>, dest: Option<String>) -> bool {
         if self.refuse_while_busy() || sources.is_empty() {
             return false;
         }
@@ -972,6 +972,8 @@ impl App {
     }
 
     pub(super) fn on_file_op(&mut self, report: OpReport) {
+        // 可能是移除或復原網路位置
+        self.scan_net_places();
         self.op_busy = false;
         // 資料夾大小、磁碟空間都可能變了
         self.sizes_op_finished();

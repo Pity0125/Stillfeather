@@ -2,12 +2,18 @@
 //! 畫面在 win/drives.rs；分頁以 `Tab::drives` 標記，路徑欄位是空的，紀錄裡用 `paths::DRIVES_PAGE` 代替。
 
 use super::*;
+use crate::win::dialog;
+use crate::win::menu::{self, Item, Mark};
 use crate::win::device;
 use crate::win::drives::{self, Action, Drive};
 use crate::win::netplaces::{self, NetPlace};
 use crate::win::scrollbar::list_bar;
 use crate::win::tree::{drive_place, Place};
 use feather_core::paths::DriveKind;
+
+/// Windows 自己的精靈與視窗：rundll32 的參數
+const ADD_PLACE_ARGS: &str = "shwebsvc.dll,AddNetPlaceRunDll";
+const MAP_DRIVE_ARGS: &str = "shell32.dll,SHHelpShortcuts_RunDLL Connect";
 
 /// 「4 個磁碟」「4 個磁碟、1 個裝置、2 個網路位置」
 fn count_text(drives: usize, devices: usize, places: usize) -> String {
@@ -77,7 +83,7 @@ impl App {
     }
 
     /// 在背景讀「新增網路位置」加的位置（和找裝置同樣的時機）
-    fn scan_net_places(&self) {
+    pub(super) fn scan_net_places(&self) {
         // 選取視窗沒有「本機」頁
         if !self.picker_mode() {
             std::thread::spawn(|| crate::win::app::post(WorkerMsg::NetPlaces(netplaces::places())));
@@ -287,6 +293,11 @@ impl App {
         if !self.shows_drives(side) {
             return;
         }
+        if action == Action::PageMenu {
+            self.activate(side);
+            self.drives_page_menu(POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) });
+            return;
+        }
         let Some(root) = drives::root_at(self.drive_views[side.index()], wparam >> 8) else { return };
         self.activate(side);
         let Some(id) = self.bound[side.index()] else { return };
@@ -304,6 +315,48 @@ impl App {
                 self.location_menu(root, false, None, pt);
             }
             Action::Back => self.go_back(),
+            Action::PageMenu => {}
+        }
+    }
+
+    /// 「本機」頁空白處的右鍵選單。新增和連線交給 Windows 自己的視窗，做完切回來時會重新讀（見 scan_net_places）
+    fn drives_page_menu(&mut self, pt: POINT) {
+        let item = |id: u16, text: &'static str, glyph: char| Item::Command { id, text, glyph: Some(glyph), mark: Mark::None, on: false, enabled: true };
+        let items = [
+            item(1, tr!("新增網路位置…", "Add a network location…", "ネットワークの場所を追加…"), theme::glyph::ADD),
+            item(2, tr!("連線網路磁碟機…", "Map network drive…", "ネットワークドライブの割り当て…"), theme::glyph::MAP_DRIVE),
+            Item::Separator,
+            item(3, tr!("重新整理", "Refresh", "最新の情報に更新"), theme::glyph::REFRESH),
+        ];
+        match menu::popup_at(self.hwnd, pt, &items) {
+            Some(1) => self.run_windows_dialog(ADD_PLACE_ARGS),
+            Some(2) => self.run_windows_dialog(MAP_DRIVE_ARGS),
+            Some(3) => {
+                let id = self.active_tab_id();
+                self.refresh_tab(id);
+            }
+            _ => {}
+        }
+    }
+
+    fn run_windows_dialog(&mut self, args: &str) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        if let Err(e) = crate::win::fileops::run(self.hwnd, &format!(r"{root}\System32\rundll32.exe"), args, None, std::ptr::null_mut()) {
+            self.show_error(&e);
+        }
+    }
+
+    /// 移除「本機」頁上的網路位置：一律先問，只把電腦上的捷徑丟進資源回收筒，不連線、不動到那台電腦上的檔案
+    pub(in crate::win) fn remove_net_place(&mut self, path: &str) {
+        let Some(place) = self.net_places.iter().find(|p| paths::same_path(&p.path, path)).cloned() else { return };
+        let Some(source) = place.removable() else {
+            self.set_footer(tr!("這個網路位置的資料夾裡還有別的東西，請在檔案總管移除", "This network location contains other items; remove it in File Explorer", "このネットワークの場所には他の項目が含まれています。エクスプローラーで削除してください").into());
+            return;
+        };
+        let heading = trf!("要移除「{}」嗎？", "Remove “{}”?", "「{}」を削除しますか？", place.name);
+        let body = tr!("只會移除這台電腦上的捷徑，那個位置裡的檔案不受影響。", "Only the shortcut on this PC is removed. The files at that location aren't affected.", "このPCのショートカットだけが削除されます。その場所にあるファイルには影響しません。");
+        if dialog::confirm(self.hwnd, dialog::Icon::Question, &heading, body, tr!("移除", "Remove", "削除")) {
+            self.run_operation(OpKind::Delete, vec![source.to_string()], None);
         }
     }
 

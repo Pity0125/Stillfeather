@@ -13,6 +13,17 @@ pub struct NetPlace {
     pub name: String,
     /// `\\nas\share`
     pub path: String,
+    /// 電腦上的捷徑（「Network Shortcuts」裡的資料夾或 `.lnk`）
+    source: String,
+}
+
+impl NetPlace {
+    /// 要移除時刪掉的東西。捷徑資料夾裡只會有檔案（`target.lnk`、`desktop.ini`）：有子資料夾就不是單純的捷徑，回傳 None
+    pub fn removable(&self) -> Option<&str> {
+        let dir = std::path::Path::new(&self.source);
+        let plain = !dir.is_dir() || std::fs::read_dir(dir).ok()?.all(|e| e.is_ok_and(|e| e.file_type().is_ok_and(|t| t.is_file())));
+        plain.then_some(self.source.as_str())
+    }
 }
 
 /// 目前有的網路位置，照名稱排（在背景執行緒呼叫）
@@ -32,17 +43,17 @@ fn read(dir: &str) -> Vec<NetPlace> {
     for item in items {
         let file = item.file_name().to_string_lossy().into_owned();
         let path = paths::join(dir, &file);
-        let (name, lnk) = if item.file_type().is_ok_and(|t| t.is_dir()) {
-            (file, paths::join(&path, "target.lnk"))
+        let (name, lnk, source) = if item.file_type().is_ok_and(|t| t.is_dir()) {
+            (file, paths::join(&path, "target.lnk"), path)
         } else if paths::extension_lower(&file) == "lnk" {
-            (file[..file.len() - ".lnk".len()].to_string(), path)
+            (file[..file.len() - ".lnk".len()].to_string(), path.clone(), path)
         } else {
             continue;
         };
         let Some((target, _)) = recent::shortcut_target(&lnk).filter(|(t, _)| paths::is_unc(t)) else { continue };
         // 選取、開啟都認路徑：指到同一個地方的只列一個
         if !out.iter().any(|p| paths::same_path(&p.path, &target)) {
-            out.push(NetPlace { name, path: target });
+            out.push(NetPlace { name, path: target, source });
         }
     }
     sorting::sort_by_name(&mut out, |p| &p.name);

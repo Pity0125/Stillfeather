@@ -294,6 +294,7 @@ impl App {
     }
 
     pub(super) fn on_restored(&mut self, report: OpReport) {
+        self.scan_net_places();
         self.op_busy = false;
         self.sizes_op_finished();
         self.refresh_drive_space(true);

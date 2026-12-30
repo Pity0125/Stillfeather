@@ -28,11 +28,13 @@ pub enum Action {
     Menu,
     /// 在卡片上按 Backspace：上一頁（和清單一樣）
     Back,
+    /// 空白處的右鍵選單（不看第幾張卡片）
+    PageMenu,
 }
 
 impl Action {
     pub fn from_bits(v: usize) -> Option<Action> {
-        [Action::Select, Action::Open, Action::NewTab, Action::Menu, Action::Back].get(v).copied()
+        [Action::Select, Action::Open, Action::NewTab, Action::Menu, Action::Back, Action::PageMenu].get(v).copied()
     }
 }
 
@@ -332,6 +334,20 @@ unsafe extern "system" fn page_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 p.scroll -= delta * card_height() / 240;
                 layout(hwnd);
                 scrolled(hwnd);
+            }
+            return 0;
+        }
+        WM_CONTEXTMENU => {
+            if let Some(p) = page(hwnd) {
+                // 用鍵盤開的沒有座標：開在頁面左上角
+                let at = if lparam == -1 {
+                    let mut r: RECT = std::mem::zeroed();
+                    GetWindowRect(hwnd, &mut r);
+                    ((r.left & 0xFFFF) | (r.top << 16)) as LPARAM
+                } else {
+                    lparam
+                };
+                PostMessageW(app::main_hwnd(), WM_APP_DRIVES, p.side.index() | ((Action::PageMenu as usize) << 4), at);
             }
             return 0;
         }

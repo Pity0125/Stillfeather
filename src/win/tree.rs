@@ -49,6 +49,7 @@ fn projects_node() -> Node {
 /// 側欄「資源回收筒」節點的 path（不是真的路徑）
 pub(super) const RECYCLE_KEY: &str = "::recycle";
 const BOOKMARK_MOVE: u16 = 450;
+const PLACE_REMOVE: u16 = 451;
 /// 樹狀圖偵測到用左鍵拖曳項目（TVN_FIRST - 56）
 const TVN_BEGINDRAGW: u32 = 0u32.wrapping_sub(456);
 const DRIVES_KEY: &str = "::drives";
@@ -1881,7 +1882,11 @@ impl App {
             organize.push(Cmd::new(id::ADD_FAVORITE, tr!("釘選到常用位置", "Pin to Favorites", "お気に入りにピン留め"), glyph::PIN));
         }
         organize.push(Cmd::new(id::COPY_PATH, tr!("複製路徑", "Copy path", "パスのコピー"), glyph::LINK));
-        let last = if server || link { Vec::new() } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)] };
+        let last = if link {
+            vec![Cmd::new(PLACE_REMOVE, tr!("移除這個網路位置…", "Remove this network location…", "このネットワークの場所を削除…"), glyph::DELETE)]
+        } else if server {
+            Vec::new()
+        } else { vec![Cmd::new(id::PROPERTIES, tr!("內容", "Properties", "プロパティ"), glyph::PROPERTIES)] };
         // 網路上的電腦只在列出過時接 Windows 的選單：沒列出過要先連到那台電腦，離線時整個視窗會卡住
         let shell = (!link && (!server || super::network::info(&path).is_some())).then(|| Source::Items(vec![path.clone()]));
         let parts = [Part::Ours(open), Part::Ours(edit), Part::Ours(organize), Part::Shell, Part::Ours(last)];
@@ -1889,7 +1894,11 @@ impl App {
         // 精簡右鍵選單（按住 Shift 直接開完整的）
         let picked = if self.settings.compact_menu && !key_down(VK_SHIFT) {
             let (show, hide) = (self.settings.compact_show.clone(), self.settings.compact_hide.clone());
-            let key: fn(u16) -> &'static str = |cmd| if cmd == BOOKMARK_MOVE { "pin" } else { super::pane::menu_key(cmd) };
+            let key: fn(u16) -> &'static str = |cmd| match cmd {
+                BOOKMARK_MOVE => "pin",
+                PLACE_REMOVE => "delete",
+                _ => super::pane::menu_key(cmd),
+            };
             let compact = parts.iter().map(|p| match p { Part::Ours(c) => Part::Ours(shellmenu::keep_cmds(c, key, &show, &hide)), _ => Part::Shell }).collect();
             shellmenu::popup_compact(self.hwnd, compact, &parts, (show, hide), shell, true, hidden, Some(id::OPEN), pt)
         } else {
@@ -1947,6 +1956,7 @@ impl App {
                     self.show_error(&e);
                 }
             }
+            PLACE_REMOVE => self.remove_net_place(&path),
             id::PROPERTIES => fileops::show_properties(self.hwnd, &path),
             _ => {}
         }
