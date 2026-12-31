@@ -732,7 +732,9 @@ fn card_size(state: &State, mw: i32, mh: i32) -> (i32, i32) {
 fn place(state: &mut State) {
     let (w, h) = desired_size(state);
     state.title_extra = title_extra(state, w);
-    let h = h + state.title_extra;
+    // 名稱折行多出來的高度不能讓視窗超出畫面：放不下時內容讓位
+    let room = if state.mode == Mode::Hover { state.work.height() } else { state.area.height() - s(40) };
+    let h = (h + state.title_extra).min(room.max(h));
     let (x, y) = if state.mode == Mode::Hover {
         hover_origin(state, w, h)
     } else {

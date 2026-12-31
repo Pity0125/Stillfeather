@@ -3160,6 +3160,23 @@ unsafe extern "system" fn rename_edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
         if pos.flags & SWP_NOMOVE == 0 {
             pos.x = pos.x.max(left as i32);
         }
+        // 往右推之後不能超出清單右緣，不然打字時看不到名稱的結尾
+        if pos.flags & SWP_NOSIZE == 0 {
+            let list = GetParent(hwnd);
+            let x = if pos.flags & SWP_NOMOVE == 0 {
+                pos.x
+            } else {
+                let mut r = RECT::default();
+                GetWindowRect(hwnd, &mut r);
+                let mut at = POINT { x: r.left, y: r.top };
+                ScreenToClient(list, &mut at);
+                at.x
+            };
+            let room = client_rect(list).right - x;
+            if room > 0 {
+                pos.cx = pos.cx.min(room);
+            }
+        }
     }
     (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
 }
