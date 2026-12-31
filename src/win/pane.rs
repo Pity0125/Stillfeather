@@ -439,7 +439,7 @@ impl App {
                 std::ptr::null(),
             )
         };
-        let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP;
+        let ex = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
         send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, ex as usize, ex as LPARAM);
         for (i, c) in COLUMNS.iter().enumerate() {
             let (width, fmt) = (&c.3, &c.4);
@@ -552,6 +552,7 @@ impl App {
             ViewMode::Tiles | ViewMode::Content => LV_VIEW_TILE,
         };
         send(list, LVM_SETIMAGELIST, LVSIL_NORMAL, self.icons.big[slot]);
+        self.set_list_background(side);
         if self.icons.big[slot] != 0 {
             // 依新的圖示大小重算預設間距
             send(list, LVM_SETICONSPACING, 0, -1);
@@ -560,7 +561,6 @@ impl App {
         if send(list, LVM_SETVIEW, lv, 0) == -1 && lv == LV_VIEW_TILE {
             send(list, LVM_SETVIEW, LV_VIEW_ICON, 0);
         }
-        self.apply_label_tip_style(side);
         if lv == LV_VIEW_ICON {
             self.icon_cell[slot] = item_spacing(list);
         }
@@ -625,12 +625,19 @@ impl App {
         send_ptr(list, LVM_SETTILEVIEWINFO, 0, &info);
     }
 
+    /// 清單自己的底色。詳細資料以外的檢視不設：清單畫圖示、並排的格子之前會先填一次自己的底色，把選取、懸停的
+    /// 底色蓋掉。沒有底色時整片由 list_custom_draw 填。
+    fn set_list_background(&self, side: Side) {
+        let color = if self.view[side.index()] == ViewMode::Details { self.theme.pal.surface } else { CLR_NONE };
+        send(self.lists[side.index()], LVM_SETBKCOLOR, 0, color as LPARAM);
+    }
+
     pub(super) fn style_list(&self, side: Side) {
         let list = self.lists[side.index()];
         let p = self.theme.pal;
         theme::apply_explorer_theme(list, p.dark);
         theme::apply_header_theme(header_of(list), p.dark);
-        send(list, LVM_SETBKCOLOR, 0, p.surface as LPARAM);
+        self.set_list_background(side);
         send(list, LVM_SETTEXTBKCOLOR, 0, 0xFFFF_FFFFu32 as LPARAM); // CLR_NONE
         send(list, LVM_SETTEXTCOLOR, 0, p.ink as LPARAM);
         invalidate(list);
@@ -1765,6 +1772,11 @@ impl App {
         let si = side.index();
         match cd.nmcd.dwDrawStage {
             CDDS_PREPAINT => {
+                // 清單沒有自己的底色（見 set_list_background）：先填滿。清單量文字大小時也會送
+                // CDDS_PREPAINT（畫到一半也會），那時範圍是空的，不能填，不然會蓋掉已經畫好的
+                if cd.nmcd.rc.width() > 0 && self.view[si] != ViewMode::Details {
+                    FillRect(cd.nmcd.hdc, &client_rect(list), self.theme.brushes.surface);
+                }
                 // 捲動後才進入畫面的列直接顯示目前狀態，不播放動畫。
                 let top = send(list, LVM_GETTOPINDEX, 0, 0) as isize;
                 if top != self.list_top[si] {
@@ -1786,12 +1798,8 @@ impl App {
                 }
                 let p = self.theme.pal;
                 let selected = send(list, LVM_GETITEMSTATE, index, LVIS_SELECTED as LPARAM) as u32 & LVIS_SELECTED != 0;
-                // 詳細資料檢視：滑鼠在這一列旁邊的空白處時不算懸停（見 marquee.rs）
-                let hot = if self.view[si] == ViewMode::Details {
-                    self.list_hot[si] == Some(index)
-                } else {
-                    cd.nmcd.uItemState & CDIS_HOT != 0 && !self.pointer_outside_items(side)
-                };
+                // 懸停自己追蹤（見 set_list_hot）；詳細資料檢視中列旁邊的空白處不算（見 marquee.rs）
+                let hot = self.list_hot[si] == Some(index);
                 // 拖曳選取（框選）時選取直接換上、不播淡入：一次換很多列時每一列都要一直重畫，會跟不上滑鼠
                 let row_ms = if self.drag_selecting(side) { 0.0 } else { anim::dur(anim::ROW_MS) };
                 let (sv, hv) = self.list_fx[si].observe(index, selected, hot, anim::now(), row_ms, anim::dur(anim::HOVER_MS));
@@ -2438,7 +2446,7 @@ impl App {
         self.sync_label_tips();
     }
 
-    /// 清單的「完整名稱提示」（名稱被截斷時，滑鼠停上去顯示的小方框）只在沒有預覽時才開。
+    /// 清單的「完整名稱提示」（名稱被截斷時，滑鼠停上去顯示的小方框，見 location_tip_target）只在沒有預覽時才開。
     ///
     /// 這個提示會蓋在滑鼠所在的那一列上：滑鼠底下變成提示視窗，懸停預覽就以為滑鼠離開了清單而不換項目，
     /// 卡在上一個檔案；提示也會和預覽疊在一起。預覽的標題本來就顯示完整名稱，所以：
@@ -2451,31 +2459,15 @@ impl App {
             return;
         }
         self.hover.label_tips = Some(want);
-        self.apply_label_tip_style(Side::Left);
-        self.apply_label_tip_style(Side::Right);
-    }
-
-    /// 清單內建的名稱提示（LVS_EX_LABELTIP）只給詳細資料以外的檢視：詳細資料的名稱提示由 Stillfeather
-    /// 自己顯示（location_tip_target）。內建的那個在滾輪捲動後約半秒，會讓游標下那一列只剩底色、沒有圖示和文字。
-    pub(super) fn apply_label_tip_style(&self, side: Side) {
-        let list = self.lists[side.index()];
-        if list == 0 {
-            return;
-        }
-        let on = self.hover.label_tips == Some(true) && self.view[side.index()] != ViewMode::Details;
-        send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_LABELTIP as usize, if on { LVS_EX_LABELTIP as LPARAM } else { 0 });
-        if !on {
-            // 已經顯示出來的提示立刻收起
-            let tip = send(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
-            if tip != 0 {
-                send(tip, TTM_POP, 0, 0);
-            }
+        // 已經顯示出來的名稱提示立刻收起
+        if !want && self.loc_tip_at.is_some_and(|(_, _, col)| col == 0) {
+            self.hide_location_tip();
         }
     }
 
-    /// 滑鼠底下的視窗算不算「在清單上」：清單本身、清單自己的提示視窗，或滑鼠穿透的預覽視窗。
+    /// 滑鼠底下的視窗算不算「在清單上」：清單本身、清單的提示視窗，或滑鼠穿透的預覽視窗。
     fn under_list(&self, list: HWND, under: HWND) -> bool {
-        under == list || under == self.preview.popup || (under != 0 && (under == self.loc_tip || under == send(list, LVM_GETTOOLTIPS, 0, 0) as HWND))
+        under == list || under == self.preview.popup || (under != 0 && under == self.loc_tip)
     }
 
     /// 點擊、按鍵等：關掉懸停的預覽，滑鼠移到別的項目之前不再出現。
@@ -2560,10 +2552,10 @@ impl App {
 
     /// 滑鼠下是被截斷的格子：回傳列、欄、完整文字與格子的範圍（清單用戶區座標）。
     /// - 所在位置：被截斷，或顯示的是相對位置時，提示完整位置。
-    /// - 名稱：被截斷時提示完整名稱（取代清單自己的 LVS_EX_LABELTIP：詳細資料檢視的滑鼠移動不交給清單，
-    ///   見 set_list_hot）。只在需要名稱提示的時候（懸停預覽關著、預覽沒開，見 sync_label_tips）。
+    /// - 名稱：被截斷時提示完整名稱（取代清單自己的 LVS_EX_LABELTIP：滑鼠移動不交給清單，見
+    ///   set_list_hot）。只在需要名稱提示的時候（懸停預覽關著、預覽沒開，見 sync_label_tips）。
     fn location_tip_target(&self, side: Side, pt: POINT) -> Option<(usize, usize, String, RECT)> {
-        if self.loc_tip == 0 || self.view[side.index()] != ViewMode::Details {
+        if self.loc_tip == 0 {
             return None;
         }
         let list = self.lists[side.index()];
@@ -2574,7 +2566,8 @@ impl App {
         }
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id))?;
         let e = tab.row(index as usize)?;
-        let col = ht.iSubItem.max(0) as usize;
+        let details = self.view[side.index()] == ViewMode::Details;
+        let col = if details { ht.iSubItem.max(0) as usize } else { 0 };
         if col == 0 {
             if self.hover.label_tips != Some(true) {
                 return None;
@@ -2584,7 +2577,14 @@ impl App {
             if send(list, LVM_GETITEMRECT, index as usize, &mut cell as *mut RECT as LPARAM) == 0 {
                 return None;
             }
-            return (self.list_text_width(list, &text) + self.s(8) > cell.width()).then_some((index as usize, 0, text, cell));
+            let cut = match self.view[side.index()] {
+                // 名稱在圖示下面折行：照同樣的寬度排一次，比顯示的高就是有字沒顯示（有焦點的項目會整個展開）
+                ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium => self.wrapped_height(list, &text, cell.width()) > cell.height() + self.s(4),
+                // 名稱左右各留 8（見 fit_tiles）
+                ViewMode::Tiles | ViewMode::Content => self.list_text_width(list, &text) + self.s(16) > cell.width(),
+                _ => self.list_text_width(list, &text) + self.s(8) > cell.width(),
+            };
+            return cut.then_some((index as usize, 0, text, cell));
         }
         if col == NOTE_COL && send(list, LVM_GETCOLUMNWIDTH, col, 0) > 0 {
             // 備註被截斷：顯示完整內容
@@ -2622,6 +2622,21 @@ impl App {
         (self.list_text_width(list, &text) + self.s(12) > cell.width()).then_some((index as usize, col, text, cell))
     }
 
+    /// 清單裡這段文字在 `width` 寬裡折行後的高度（圖示檢視的名稱）
+    fn wrapped_height(&self, list: HWND, text: &str, width: i32) -> i32 {
+        let buf = wide(text);
+        let mut r = RECT { left: 0, top: 0, right: width.max(1), bottom: 0 };
+        unsafe {
+            let hdc = GetDC(list);
+            let font = send(list, WM_GETFONT, 0, 0) as HFONT;
+            let old = SelectObject(hdc, if font != 0 { font } else { self.theme.fonts.body });
+            DrawTextW(hdc, buf.as_ptr(), -1, &mut r, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+            SelectObject(hdc, old);
+            ReleaseDC(list, hdc);
+        }
+        r.height()
+    }
+
     /// 清單裡這段文字的寬度（清單的字型）
     fn list_text_width(&self, list: HWND, text: &str) -> i32 {
         unsafe {
@@ -2633,7 +2648,7 @@ impl App {
         }
     }
 
-    /// 詳細資料檢視：滑鼠下的那一列換了（-1 是不在任何項目上）。懸停由 Stillfeather 自己追蹤，滑鼠沒按著時的
+    /// 滑鼠下的那一列（或那一格）換了（-1 是不在任何項目上）。懸停由 Stillfeather 自己追蹤，滑鼠沒按著時的
     /// 移動不交給清單（list_subclass）：清單自己換懸停項目時，Stillfeather 是作用中的視窗的話，會先直接在畫面上
     /// 畫一格只有系統懸停底色、沒有文字的列，再等之後重畫才補上，看起來那一列就閃一下（錄影逐格看得到）。
     /// 這裡只把新舊兩列標成要重畫，懸停底色的淡入淡出照常由 list_fx 畫。
@@ -2655,13 +2670,13 @@ impl App {
         }
     }
 
-    /// 詳細資料檢視：清單自己的懸停列一律清掉（懸停由 [`App::set_list_hot`] 畫）。滑鼠按著移動、捲動時清單
+    /// 清單自己的懸停列一律清掉（懸停由 [`App::set_list_hot`] 畫）。滑鼠按著移動、捲動時清單
     /// 還是會記下它，之後收不到滑鼠移動所以一直留著，那一列重畫時只剩底色、沒有圖示和文字。
     /// `LVM_SETHOTITEM` 不一定清得掉（雙擊開資料夾後送 -1，清單照樣記著），那一列會一直蓋著系統主題的藍色：
     /// 這時讓清單自己處理一次「滑鼠離開」。直接交給清單、不經過 list_subclass，只能在 list_subclass 裡呼叫。
     pub(super) fn drop_native_hot(&self, side: Side) {
         let list = self.lists[side.index()];
-        if self.view[side.index()] == ViewMode::Details && send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
+        if send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
             send(list, LVM_SETHOTITEM, usize::MAX, 0);
             if send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
                 unsafe {
@@ -2673,10 +2688,6 @@ impl App {
 
     /// 依目前的滑鼠位置重新判斷懸停的那一列（捲動、內容換了之後：滑鼠沒動，底下的項目卻換了）
     pub(super) fn refresh_list_hot(&mut self, side: Side) {
-        if self.view[side.index()] != ViewMode::Details {
-            self.list_hot[side.index()] = None;
-            return;
-        }
         let list = self.lists[side.index()];
         let mut pt = cursor_pos();
         let row = unsafe {
@@ -3039,7 +3050,7 @@ pub(super) struct Hover {
     tracking: [bool; 2],
     /// 「按空白鍵預覽」：空白鍵正按著（這段期間才懸停預覽）
     gate: bool,
-    /// 清單目前是否開著「截斷名稱的完整名稱提示」（LVS_EX_LABELTIP）；None 表示還沒設定過
+    /// 現在要不要顯示「截斷名稱的完整名稱提示」；None 表示還沒設定過
     label_tips: Option<bool>,
 }
 
@@ -3174,16 +3185,18 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             }
             WM_XBUTTONDOWN => a.cancel_hover(),
-            // 詳細資料檢視的懸停自己追蹤：清單捲動後自己排的「滑鼠停住」處理不需要（用不到停住就選取）
-            WM_MOUSEHOVER if a.view[side.index()] == ViewMode::Details => return 0,
+            // 沒有底色的清單會請主視窗填底（顏色不同，會閃）：不用，重畫時自己填（見 set_list_background）
+            WM_ERASEBKGND if a.view[side.index()] != ViewMode::Details => return 1,
+            // 懸停自己追蹤：清單捲動後自己排的「滑鼠停住」處理不需要（用不到停住就選取）
+            WM_MOUSEHOVER => return 0,
             WM_MOUSEMOVE => {
                 if a.marquee_move(side, lparam) {
                     return 0;
                 }
                 a.on_list_mouse_move(side, lparam);
-                // 詳細資料檢視：懸停自己追蹤，滑鼠沒按著時的移動不交給清單（見 set_list_hot）。
+                // 懸停自己追蹤，滑鼠沒按著時的移動不交給清單（見 set_list_hot）。
                 // 按著時照常交給清單（拖曳等）
-                if a.view[side.index()] == ViewMode::Details && wparam as u32 & (MK_LBUTTON | MK_RBUTTON | 0x10 /* MK_MBUTTON */) == 0 {
+                if wparam as u32 & (MK_LBUTTON | MK_RBUTTON | 0x10 /* MK_MBUTTON */) == 0 {
                     let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
                     let row = a.hover_row(side, pt);
                     a.set_list_hot(side, row);

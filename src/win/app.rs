@@ -798,7 +798,7 @@ pub struct App {
     pub(super) loc_tip: HWND,
     /// 提示目前顯示的是哪一欄的哪一列
     pub(super) loc_tip_at: Option<(Side, usize, usize)>,
-    /// 詳細資料檢視中滑鼠下的那一列（各欄）。懸停由 Stillfeather 自己追蹤、不讓清單知道（見 pane.rs 的
+    /// 滑鼠下的那一列（各欄）。懸停由 Stillfeather 自己追蹤、不讓清單知道（見 pane.rs 的
     /// `set_list_hot`）：清單自己換懸停項目時，會先在畫面上畫一格只有底色、沒有文字的列，看起來會閃一下
     pub(super) list_hot: [Option<usize>; 2],
     /// 清單空著時中間的按鈕（「清除篩選」…；各欄，沒有顯示時是 None，見 pane.rs 的 paint_empty_message）
@@ -1175,15 +1175,10 @@ impl App {
         send_ptr(self.tooltip, message, 0, &info);
     }
 
-    /// 提示框的外觀（換主題、換縮放時重新套一次）：按鈕、所在位置，以及清單自帶的完整名稱提示
+    /// 提示框的外觀（換主題、換縮放時重新套一次）：按鈕、清單的名稱與所在位置
     pub(super) fn style_tips(&self) {
         super::tooltip::attach(self.tooltip, super::tooltip::KEY_HINT);
         super::tooltip::attach(self.loc_tip, 0);
-        for list in self.lists {
-            if list != 0 {
-                super::tooltip::attach(send(list, LVM_GETTOOLTIPS, 0, 0) as HWND, 0);
-            }
-        }
     }
 
     fn apply_fonts(&self) {

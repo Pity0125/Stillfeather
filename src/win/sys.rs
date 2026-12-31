@@ -1390,7 +1390,6 @@ pub const LVS_SHAREIMAGELISTS: u32 = 0x0040;
 pub const LVS_EDITLABELS: u32 = 0x0200;
 pub const LVS_OWNERDATA: u32 = 0x1000;
 pub const LVS_EX_FULLROWSELECT: u32 = 0x0020;
-pub const LVS_EX_LABELTIP: u32 = 0x4000;
 pub const LVS_EX_DOUBLEBUFFER: u32 = 0x0001_0000;
 pub const LVM_SETBKCOLOR: u32 = 0x1001;
 pub const LVM_SETIMAGELIST: u32 = 0x1003;
@@ -1418,7 +1417,6 @@ pub const LVM_GETITEMSPACING: u32 = 0x1033;
 pub const LVM_GETSELECTEDCOUNT: u32 = 0x1032;
 pub const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
 /// 清單自己的提示視窗（截斷的名稱滑鼠停上去時顯示完整名稱）
-pub const LVM_GETTOOLTIPS: u32 = 0x104E;
 pub const LVM_SETHOTITEM: u32 = 0x103C;
 pub const LVM_GETHOTITEM: u32 = 0x103D;
 pub const LVM_GETSELECTIONMARK: u32 = 0x1042;

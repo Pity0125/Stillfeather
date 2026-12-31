@@ -347,11 +347,6 @@ impl App {
         self.details(side) && self.rows(side).is_some_and(|rows| rows.item_at(pt).is_none())
     }
 
-    /// 滑鼠目前在清單的空白處（畫懸停的底色前檢查）
-    pub(super) fn pointer_outside_items(&self, side: Side) -> bool {
-        self.outside_items(side, cursor_in(self.lists[side.index()]))
-    }
-
     /// 滑鼠在同一列的項目與旁邊的空白之間移動時，對清單來說還是同一列，不會重畫：自己重畫那一列的懸停底色
     pub(super) fn track_pointer(&self, side: Side, pt: POINT) {
         let si = side.index();
