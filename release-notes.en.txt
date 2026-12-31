@@ -1,6 +1,6 @@
-Network locations, built-in icons and a flash-free start:
-• This PC groups network drives and network locations, including NAS folders without a drive letter; right-click an empty area to add one
-• Custom icons now include 35 built-in shapes in 8 colors, so you don't need to find your own pictures
-• No more white flashes on startup, or flicker when you turn the preview pane, sidebar or dual pane on or off
-• Compact sidebar saves more space, and sidebar icons can be enlarged (Settings › Sidebar)
-• To get new features earlier, turn on "Get beta updates" in Settings › About & updates
+Display fixes for icons, selection and hover:
+• If the icons in a list go missing, they now come back by themselves without a restart
+• The item under the pointer and the drag-selection box follow your theme color instead of the system blue
+• Rest the pointer on a cut-off file name to see the full name
+• In icon views, a long name folds back to two lines when you deselect it, so it no longer covers the icons below
+• Buttons and text no longer flash when you open a tab, close search or refresh
