@@ -172,6 +172,28 @@ impl App {
         self.search_open.target() > 0.5 && anim::value(&self.search_open) > 0.6 && self.clear_visible()
     }
 
+    /// 搜尋膠囊展開後的寬度：最寬 560（跟著文字大小放大，輸入的字也會放大），最多佔這一列的 55%；
+    /// 路徑列跟著讓出寬度，放不下時前段收成「…」
+    fn search_full_width(&self, area: &RECT) -> i32 {
+        let s = |v: i32| self.theme.s(v);
+        self.theme.st(560).min((area.width() - s(12)) * 11 / 20).max(s(40))
+    }
+
+    /// 搜尋膠囊展開後，輸入框裡放得下多寬的字（和 [`Self::top_row`] 的位置一致）。還沒排過版面時不限
+    pub(super) fn search_text_width(&self) -> i32 {
+        let area = self.layout.top_row;
+        if area.width() <= 0 {
+            return i32::MAX;
+        }
+        let s = |v: i32| self.theme.s(v);
+        let left = s(44);
+        let full = self.search_full_width(&area);
+        let beside_scope = full - s(40) - self.scope_button_width() - s(4) - left;
+        // 輸入框自己左右還有一點邊界
+        let room = if beside_scope >= s(120) && !self.scope_hidden { beside_scope } else { full - s(44) - left };
+        room - s(6)
+    }
+
     /// 第一列中段：左邊是路徑列，右邊是搜尋。搜尋平常收成一個圓形按鈕，
     /// 展開時往左長成膠囊輸入框，路徑列跟著讓出寬度。
     pub(super) fn top_row(&self, area: RECT) -> TopRow {
@@ -180,9 +202,7 @@ impl App {
         let opening = self.search_open.target() > 0.5;
         let round = s(40);
         let row_h = area.height();
-        // 展開後最寬 560（跟著文字大小放大，輸入的字也會放大），最多佔這一列的 55%；
-        // 路徑列跟著讓出寬度，放不下時前段收成「…」
-        let full = self.theme.st(560).min((area.width() - s(12)) * 11 / 20).max(round);
+        let full = self.search_full_width(&area);
         let w = round + ((full - round) as f32 * v).round() as i32;
         let h = round + ((row_h - round) as f32 * v).round() as i32;
         let top = area.top + (row_h - h) / 2;
@@ -486,6 +506,8 @@ impl App {
         if inspector_toggled {
             self.sync_inspector();
         }
+        // 搜尋框的寬度可能變了：提示換成放得下的寫法
+        self.sync_search_cue();
     }
 
     pub(super) fn splitter_at(&self, x: i32, y: i32) -> Option<Drag> {

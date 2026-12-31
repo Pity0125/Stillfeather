@@ -16,6 +16,7 @@
 use super::app;
 use super::clipboard;
 use super::controls::{self, Kind, Surface};
+use super::icons;
 use super::modal;
 use super::scrollbar::{Thin, TIMER_THIN};
 use super::sys::*;
@@ -106,7 +107,8 @@ enum Item {
     Text(String, RECT),
     Note(String, RECT),
     Bullet(String, RECT),
-    Key { key: String, chip: RECT, desc: String, text: RECT },
+    /// 按鍵（放不下一行時分成幾行）
+    Key { key: Vec<String>, chip: RECT, desc: String, text: RECT },
 }
 
 struct State {
@@ -187,6 +189,8 @@ pub fn open(owner: HWND, pages: Vec<Page>, topic: Topic) {
             return;
         }
         theme::style_caption(hwnd, &t.pal, t.pal.surface);
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, icons::app_icon(scale(32, t.dpi)) as LPARAM);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, icons::app_icon(scale(16, t.dpi)) as LPARAM);
         let fonts = Fonts::new(percent, t.dpi);
         let mut st = Box::new(State { pages, page: 0, nav: Vec::new(), fonts, percent, items: Vec::new(), height: 0, scroll: 0, thin: Thin::new() });
         create_nav(hwnd, &mut st);
@@ -273,18 +277,22 @@ unsafe fn relayout(hwnd: HWND, st: &mut State) {
                 y += st.k(4);
             }
             Block::Keys(rows) => {
-                // 左欄的寬度：最寬的按鍵，但不超過內容的 45%（太長的以「…」省略）
-                let key_w = (rows.iter().map(|(k, _)| theme::text_width(hdc, k, f.chip)).max().unwrap_or(0) + st.k(22)).min(width * tr!(45, 45, 56) / 100);
+                // 左欄的寬度：最寬的按鍵，但不超過內容的 45%（放不下的從分隔的地方換行）
+                let widest = width * tr!(45, 45, 56) / 100;
+                let measure = |t: &str| theme::text_width(hdc, t, f.chip);
+                let keys: Vec<Vec<String>> = rows.iter().map(|(k, _)| key_lines(k, widest - st.k(22), measure)).collect();
+                let key_w = (keys.iter().flatten().map(|l| measure(l)).max().unwrap_or(0) + st.k(22)).min(widest);
                 let desc_x = x0 + key_w + st.k(16);
                 let desc_w = (x0 + width - desc_x).max(st.k(80));
-                let chip_h = st.k(26).max(theme::line_height(f.chip) + st.k(8));
-                for (key, desc) in rows {
+                let one_line = st.k(26).max(theme::line_height(f.chip) + st.k(8));
+                for (key, (_, desc)) in keys.into_iter().zip(rows) {
+                    let chip_h = one_line + (key.len() as i32 - 1) * theme::line_height(f.chip);
                     let dh = theme::text_height(hdc, desc, f.body, desc_w, wrap).max(theme::line_height(f.body));
                     let row_h = (chip_h + st.k(8)).max(dh + st.k(12));
                     // 一行的說明和膠囊垂直置中；好幾行時膠囊對齊第一行
                     let chip_top = if dh <= theme::line_height(f.body) { y + (row_h - chip_h) / 2 } else { y + st.k(4) };
-                    let text_top = if dh <= theme::line_height(f.body) { y + (row_h - dh) / 2 } else { y + st.k(4) + (chip_h - theme::line_height(f.body)) / 2 };
-                    items.push(Item::Key { key: key.clone(), chip: RECT::new(x0, chip_top, key_w, chip_h), desc: desc.clone(), text: RECT::new(desc_x, text_top, desc_w, dh) });
+                    let text_top = if dh <= theme::line_height(f.body) { y + (row_h - dh) / 2 } else { y + st.k(4) + (one_line - theme::line_height(f.body)) / 2 };
+                    items.push(Item::Key { key, chip: RECT::new(x0, chip_top, key_w, chip_h), desc: desc.clone(), text: RECT::new(desc_x, text_top, desc_w, dh) });
                     y += row_h;
                 }
                 y += st.k(10);
@@ -324,6 +332,18 @@ unsafe fn set_scroll(hwnd: HWND, st: &mut State, pos: i32) {
     clamp_scroll(hwnd, st, pos);
     let range = scroll_range(hwnd, st);
     st.thin.scrolled(hwnd, range);
+}
+
+/// 按鍵太長時從分隔的地方（「、」）換行，每行不超過 `width`
+fn key_lines(key: &str, width: i32, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in key.split_inclusive(feather_core::keymap::separator()) {
+        match lines.last_mut() {
+            Some(line) if measure(format!("{line}{part}").trim_end()) <= width => line.push_str(part),
+            _ => lines.push(part.to_string()),
+        }
+    }
+    lines
 }
 
 /// 這一頁的純文字（Ctrl+C）
@@ -512,8 +532,13 @@ unsafe fn paint(hwnd: HWND, st: &State) {
                 Item::Key { key, chip, desc, text } if visible(chip) || visible(text) => {
                     let chip = shift(chip);
                     theme::round_rect(dc, &chip, st.k(8), Some(p.chip), Some(p.line));
-                    let inner = RECT { left: chip.left + st.k(8), right: chip.right - st.k(8), ..chip };
-                    theme::draw_text(dc, key, &inner, f.chip, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    let lh = theme::line_height(f.chip);
+                    let top = chip.top + (chip.height() - lh * key.len() as i32) / 2;
+                    for (i, line) in key.iter().enumerate() {
+                        let top = top + lh * i as i32;
+                        let inner = RECT { left: chip.left + st.k(8), right: chip.right - st.k(8), top, bottom: top + lh };
+                        theme::draw_text(dc, line, &inner, f.chip, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
                     theme::draw_text(dc, desc, &shift(text), f.body, p.ink, wrap);
                 }
                 _ => {}

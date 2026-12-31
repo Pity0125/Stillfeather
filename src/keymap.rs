@@ -664,7 +664,12 @@ fn keys_text(bindings: &[&Binding]) -> String {
         }
         i = j + 1;
     }
-    out.join(tr!("、", ", ", "、"))
+    out.join(separator())
+}
+
+/// 說明頁列出好幾個按法時，中間的分隔
+pub fn separator() -> &'static str {
+    tr!("、", ", ", "、")
 }
 
 /// 預設的表的說明一覽（按鍵, 說明）

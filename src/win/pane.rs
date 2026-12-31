@@ -1714,6 +1714,10 @@ impl App {
                     let edit = send(self.lists[side.index()], LVM_GETEDITCONTROL, 0, 0);
                     if edit != 0 {
                         PostMessageW(edit, EM_SETSEL, 0, end as LPARAM);
+                        // 清單、小圖示檢視的名稱畫得比清單以為的靠右：輸入框也往右，不蓋住圖示
+                        if let Some((_, text)) = self.cell_parts(side, info.item.iItem as usize) {
+                            (comctl().set_window_subclass)(edit, rename_edit_proc, RENAME_SUBCLASS, (text.left - self.s(4)).max(0) as usize);
+                        }
                     }
                     0
                 }
@@ -1823,6 +1827,7 @@ impl App {
                 let dim = self.row_dimmed(side, index);
                 cd.clrText = if dim { theme::blend(p.ink, p.surface, 0.55) } else { p.ink };
                 cd.clrTextBk = CLR_NONE;
+                let color = cd.clrText;
                 // 圖示類的檢視：有縮圖就在最後畫上去，還沒有就排進佇列
                 let mut result = CDRF_DODEFAULT;
                 if !self.row_marks(side, index).is_empty() || self.row_cloud(side, index).is_some() {
@@ -1855,6 +1860,9 @@ impl App {
                 if status_row {
                     result |= CDRF_NOTIFYSUBITEMDRAW;
                 }
+                if self.draw_compact_item(side, cd.nmcd.hdc, index, color) {
+                    return CDRF_SKIPDEFAULT;
+                }
                 result
             }
             s if s == CDDS_SUBITEM | CDDS_ITEMPREPAINT => {
@@ -1882,49 +1890,7 @@ impl App {
             }
             CDDS_ITEMPOSTPAINT => {
                 let index = cd.nmcd.dwItemSpec;
-                if let Some(edge) = self.thumb_edge(side) {
-                    let thumbs = &mut self.thumbs;
-                    let bmp = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).and_then(|e| thumbs.cached(e, edge));
-                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
-                    if let Some(bmp) = bmp {
-                        if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
-                            // 圖示檢視貼齊方格底部（靠近名稱）；並排、內容檢視垂直置中
-                            let bottom = matches!(self.view[si], ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium);
-                            super::thumbs::draw(cd.nmcd.hdc, &bmp, r, edge, bottom);
-                        }
-                    }
-                }
-                // 圖示上的標記（加密軟體、同步狀態、EFS 鎖頭），淡化的項目一起變淡
-                let marks = self.row_marks(side, index);
-                if !marks.is_empty() {
-                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
-                    if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
-                        let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
-                        let left = r.left + (r.width() - edge) / 2;
-                        let top = r.top + (r.height() - edge) / 2;
-                        self.icons.draw_marks(cd.nmcd.hdc, RECT { left, top, right: left + edge, bottom: top + edge }, marks);
-                    }
-                }
-                // 雲端資料夾裡的同步狀態（圖示右下角；覆蓋圖示在左下、鎖頭在右上）
-                if let Some(state) = self.row_cloud(side, index) {
-                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
-                    if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
-                        let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
-                        let size = (edge * 9 / 16).clamp(self.s(9).min(edge), self.s(18));
-                        let right = r.left + (r.width() - edge) / 2 + edge;
-                        let bottom = r.top + (r.height() - edge) / 2 + edge;
-                        draw_cloud_state(cd.nmcd.hdc, &self.theme.pal, RECT { left: right - size, top: bottom - size, right, bottom }, state);
-                    }
-                }
-                if self.row_dimmed(side, index) {
-                    let mut r = RECT { left: LVIR_ICON, ..Default::default() };
-                    if send(list, LVM_GETITEMRECT, index, &mut r as *mut RECT as LPARAM) != 0 {
-                        let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
-                        let left = r.left + (r.width() - edge) / 2;
-                        let top = r.top + (r.height() - edge) / 2;
-                        theme::wash(cd.nmcd.hdc, &RECT { left, top, right: left + edge, bottom: top + edge }, self.list_wash[si], 140);
-                    }
-                }
+                self.draw_icon_extras(side, cd.nmcd.hdc, index);
                 CDRF_DODEFAULT
             }
             CDDS_POSTPAINT => {
@@ -1944,6 +1910,103 @@ impl App {
                 CDRF_DODEFAULT
             }
             _ => CDRF_DODEFAULT,
+        }
+    }
+
+    /// 圖示畫完之後疊上去的：縮圖、標記、同步狀態、淡化
+    unsafe fn draw_icon_extras(&mut self, side: Side, hdc: HDC, index: usize) {
+        let si = side.index();
+        if let Some(edge) = self.thumb_edge(side) {
+            let thumbs = &mut self.thumbs;
+            let bmp = self.bound[si].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)).and_then(|e| thumbs.cached(e, edge));
+            if let Some(bmp) = bmp {
+                if let Some(r) = self.icon_rect(side, index) {
+                    // 圖示檢視貼齊方格底部（靠近名稱）；並排、內容檢視垂直置中
+                    let bottom = matches!(self.view[si], ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium);
+                    super::thumbs::draw(hdc, &bmp, r, edge, bottom);
+                }
+            }
+        }
+        // 圖示上的標記（加密軟體、同步狀態、EFS 鎖頭），淡化的項目一起變淡
+        let marks = self.row_marks(side, index);
+        if !marks.is_empty() {
+            if let Some(r) = self.icon_rect(side, index) {
+                let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
+                let left = r.left + (r.width() - edge) / 2;
+                let top = r.top + (r.height() - edge) / 2;
+                self.icons.draw_marks(hdc, RECT { left, top, right: left + edge, bottom: top + edge }, marks);
+            }
+        }
+        // 雲端資料夾裡的同步狀態（圖示右下角；覆蓋圖示在左下、鎖頭在右上）
+        if let Some(state) = self.row_cloud(side, index) {
+            if let Some(r) = self.icon_rect(side, index) {
+                let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
+                let size = (edge * 9 / 16).clamp(self.s(9).min(edge), self.s(18));
+                let right = r.left + (r.width() - edge) / 2 + edge;
+                let bottom = r.top + (r.height() - edge) / 2 + edge;
+                draw_cloud_state(hdc, &self.theme.pal, RECT { left: right - size, top: bottom - size, right, bottom }, state);
+            }
+        }
+        if self.row_dimmed(side, index) {
+            if let Some(r) = self.icon_rect(side, index) {
+                let edge = self.thumb_edge(side).unwrap_or(self.icons.icon_px);
+                let left = r.left + (r.width() - edge) / 2;
+                let top = r.top + (r.height() - edge) / 2;
+                theme::wash(hdc, &RECT { left, top, right: left + edge, bottom: top + edge }, self.list_wash[si], 140);
+            }
+        }
+    }
+
+    /// 清單、小圖示檢視一格裡圖示和名稱的位置。清單自己畫的圖示緊貼格子左緣，選取底色的左邊沒有留白，
+    /// 所以這兩種檢視整格自己畫（見 [`Self::draw_compact_item`]），圖示和詳細資料檢視一樣離底色左緣 `ICON_PAD`。
+    fn cell_parts(&self, side: Side, index: usize) -> Option<(RECT, RECT)> {
+        if !matches!(self.view[side.index()], ViewMode::Small | ViewMode::List) {
+            return None;
+        }
+        let b = super::marquee::item_rect(self.lists[side.index()], index, LVIR_BOUNDS)?;
+        let pad = self.s(2 + super::marquee::ICON_PAD);
+        let left = b.left + pad;
+        let icon = RECT { left, right: left + self.icons.icon_px, ..b };
+        Some((icon, RECT { left: icon.right + self.s(6), right: b.right - pad, ..b }))
+    }
+
+    /// 這一列的圖示畫在哪裡（清單用戶區座標）
+    fn icon_rect(&self, side: Side, index: usize) -> Option<RECT> {
+        match self.cell_parts(side, index) {
+            Some((icon, _)) => Some(icon),
+            None => super::marquee::item_rect(self.lists[side.index()], index, LVIR_ICON),
+        }
+    }
+
+    /// 清單、小圖示檢視：畫一格的圖示和名稱（底色已經畫好）。其他檢視回傳 false，照清單原本的畫法
+    unsafe fn draw_compact_item(&mut self, side: Side, hdc: HDC, index: usize, color: COLORREF) -> bool {
+        let Some((icon, text)) = self.cell_parts(side, index) else { return false };
+        let list = self.lists[side.index()];
+        let Some(e) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)) else { return false };
+        let name = e.display_name(self.settings.show_extensions).to_string();
+        let image = self.file_icon_index(side, index);
+        if image >= 0 {
+            (comctl().image_list_draw)(self.icons.list, image, hdc, icon.left, icon.top + (icon.height() - self.icons.row_px) / 2, ILD_TRANSPARENT);
+        }
+        // 正在改名的那一格：文字在輸入框裡
+        let editing = send(list, LVM_GETEDITCONTROL, 0, 0) != 0 && send(list, LVM_GETITEMSTATE, index, LVIS_FOCUSED as LPARAM) as u32 & LVIS_FOCUSED != 0;
+        if !editing {
+            let font = send(list, WM_GETFONT, 0, 0) as HFONT;
+            let font = if font != 0 { font } else { self.theme.fonts.body };
+            theme::draw_text(hdc, &name, &text, font, color, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        self.draw_icon_extras(side, hdc, index);
+        true
+    }
+
+    /// 這一列用影像清單的第幾個圖示。捷徑、程式等每個檔案各自的圖示：取到前先用副檔名的圖示，
+    /// 背景取到後重畫（見 fileicons.rs）
+    fn file_icon_index(&mut self, side: Side, index: usize) -> i32 {
+        let Some(e) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)).and_then(|t| t.row(index)) else { return -1 };
+        if let Some(sys) = super::network::listed(e).map(|i| i.icon).filter(|i| *i >= 0) {
+            self.icons.system_index(sys)
+        } else {
+            self.file_icons.index(&mut self.icons, self.hwnd, e)
         }
     }
 
@@ -2448,13 +2511,10 @@ impl App {
 
     /// 清單的「完整名稱提示」（名稱被截斷時，滑鼠停上去顯示的小方框，見 location_tip_target）只在沒有預覽時才開。
     ///
-    /// 這個提示會蓋在滑鼠所在的那一列上：滑鼠底下變成提示視窗，懸停預覽就以為滑鼠離開了清單而不換項目，
-    /// 卡在上一個檔案；提示也會和預覽疊在一起。預覽的標題本來就顯示完整名稱，所以：
-    /// - 懸停預覽（滑鼠停著就預覽）：一律不顯示提示。
-    /// - 空白鍵預覽、關閉快速預覽：按住空白鍵或預覽開著時關掉，其他時候顯示。
+    /// 提示會和預覽疊在一起，預覽的標題也顯示完整名稱（太長就折行），所以按住預覽鍵或預覽開著時關掉，
+    /// 其他時候都顯示（懸停預覽時是預覽出現之前，還有點擊之後預覽不再出現的時候）。
     pub(super) fn sync_label_tips(&mut self) {
-        let hover_mode = self.settings.preview && !self.settings.space_preview;
-        let want = !hover_mode && !self.hover.gate && !preview::is_open(&self.preview);
+        let want = !self.hover.gate && !preview::is_open(&self.preview);
         if self.hover.label_tips == Some(want) {
             return;
         }
@@ -2553,7 +2613,7 @@ impl App {
     /// 滑鼠下是被截斷的格子：回傳列、欄、完整文字與格子的範圍（清單用戶區座標）。
     /// - 所在位置：被截斷，或顯示的是相對位置時，提示完整位置。
     /// - 名稱：被截斷時提示完整名稱（取代清單自己的 LVS_EX_LABELTIP：滑鼠移動不交給清單，見
-    ///   set_list_hot）。只在需要名稱提示的時候（懸停預覽關著、預覽沒開，見 sync_label_tips）。
+    ///   set_list_hot）。只在預覽沒開的時候（見 sync_label_tips）。
     fn location_tip_target(&self, side: Side, pt: POINT) -> Option<(usize, usize, String, RECT)> {
         if self.loc_tip == 0 {
             return None;
@@ -2582,7 +2642,8 @@ impl App {
                 ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium => self.wrapped_height(list, &text, cell.width()) > cell.height() + self.s(4),
                 // 名稱左右各留 8（見 fit_tiles）
                 ViewMode::Tiles | ViewMode::Content => self.list_text_width(list, &text) + self.s(16) > cell.width(),
-                _ => self.list_text_width(list, &text) + self.s(8) > cell.width(),
+                ViewMode::Small | ViewMode::List => self.cell_parts(side, index as usize).is_some_and(|(_, r)| self.list_text_width(list, &text) > r.width()),
+                ViewMode::Details => self.list_text_width(list, &text) + self.s(8) > cell.width(),
             };
             return cut.then_some((index as usize, 0, text, cell));
         }
@@ -3081,6 +3142,19 @@ fn visible_divider(header: HWND, x: i32, y: i32) -> Option<i32> {
         let h = hit(x);
         h.iItem >= 0 && h.flags & HHT_ONDIVIDER != 0 && item(h.iItem).right > item(h.iItem).left
     })
+}
+
+const RENAME_SUBCLASS: usize = 0x7102;
+
+/// 清單、小圖示檢視的改名框：清單每次擺放時，左緣不早於 `left`（清單用戶區座標）
+unsafe extern "system" fn rename_edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, left: usize) -> LRESULT {
+    if msg == WM_WINDOWPOSCHANGING {
+        let pos = &mut *(lparam as *mut WINDOWPOS);
+        if pos.flags & SWP_NOMOVE == 0 {
+            pos.x = pos.x.max(left as i32);
+        }
+    }
+    (comctl().def_subclass_proc)(hwnd, msg, wparam, lparam)
 }
 
 unsafe extern "system" fn header_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, mut lparam: LPARAM, _sub_id: usize, _data: usize) -> LRESULT {

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// 詳細資料檢視的項目往右縮排幾格（一格是小圖示的寬度），圖示不貼著清單左緣，左邊留出空白處
 pub(super) const INDENT: i32 = 1;
 /// 選取、懸停的底色從圖示左邊多少（邏輯像素）開始
-const ICON_PAD: i32 = 6;
+pub(super) const ICON_PAD: i32 = 6;
 /// 拖到清單外時自動捲動的計時器（設在清單視窗上，不和清單自己的計時器撞號）
 pub(super) const SCROLL_TIMER: usize = 0x5346_4D51;
 const SCROLL_MS: u32 = 40;

@@ -203,6 +203,8 @@ pub struct State {
     sharpening: bool,
     /// 放大試算表時用的字型：（百分比, DPI, 內容, 欄名）
     sheet_fonts: Option<(u32, u32, HFONT, HFONT)>,
+    /// 名稱折成好幾行時，標題列多出來的高度（像素）
+    title_extra: i32,
 }
 
 impl State {
@@ -233,6 +235,7 @@ impl State {
             edge: 0,
             sharpening: false,
             sheet_fonts: None,
+            title_extra: 0,
         }
     }
 
@@ -635,7 +638,12 @@ pub(super) fn apply_result(state: &mut State, generation: u64, path: &str, resul
 
 // ---------------------------------------------------------------- 版面
 
+/// 標題列的高度（名稱一行時；名稱折行時再加 [`State::title_extra`]）
 const HEADER: i32 = 60;
+/// 名稱最多幾行
+const TITLE_LINES: i32 = 6;
+/// 名稱照寬度折行（沒有空格的長檔名從字中間折）
+const TITLE_FMT: u32 = DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
 const FOOTER: i32 = 34;
 const PAD: i32 = 14;
 
@@ -660,7 +668,27 @@ fn center_box(state: &State) -> (i32, i32) {
     (w, h)
 }
 
-/// 依內容決定視窗大小：圖片貼合比例，文字用最大範圍，訊息用小卡片。
+/// 名稱的範圍（視窗寬 `width`；高度是一行）
+fn title_rect(state: &State, width: i32) -> RECT {
+    let (open_r, _) = header_buttons(&RECT::new(0, 0, width, 0));
+    let right = if state.mode == Mode::Hover { width - s(PAD) - s(4) } else { open_r.left - s(12) };
+    RECT { left: s(PAD) + s(4), top: s(10), right, bottom: s(10) + app::theme().fonts.ui_height + s(4) }
+}
+
+/// 視窗寬 `width` 時，名稱折行後標題列要多高
+fn title_extra(state: &State, width: i32) -> i32 {
+    let Some(target) = &state.target else { return 0 };
+    let font = app::theme().fonts.ui_bold;
+    unsafe {
+        let hdc = GetDC(state.popup);
+        let h = theme::text_height(hdc, &target.name, font, title_rect(state, width).width(), TITLE_FMT);
+        ReleaseDC(state.popup, hdc);
+        let line = theme::line_height(font);
+        (h - line).clamp(0, line * (TITLE_LINES - 1))
+    }
+}
+
+/// 依內容決定視窗大小（不含名稱折行多出來的高度）：圖片貼合比例，文字用最大範圍，訊息用小卡片。
 fn desired_size(state: &State) -> (i32, i32) {
     let (mw, mh) = max_box(state);
     match &state.content {
@@ -684,7 +712,7 @@ fn desired_size(state: &State) -> (i32, i32) {
         Content::Loading => {
             let r = window_rect(state.popup);
             if unsafe { IsWindowVisible(state.popup) } != 0 && r.width() > 0 {
-                (r.width(), r.height())
+                (r.width(), r.height() - state.title_extra)
             } else {
                 card_size(state, mw, mh)
             }
@@ -701,8 +729,10 @@ fn card_size(state: &State, mw: i32, mh: i32) -> (i32, i32) {
     }
 }
 
-fn place(state: &State) {
+fn place(state: &mut State) {
     let (w, h) = desired_size(state);
+    state.title_extra = title_extra(state, w);
+    let h = h + state.title_extra;
     let (x, y) = if state.mode == Mode::Hover {
         hover_origin(state, w, h)
     } else {
@@ -739,8 +769,8 @@ fn header_buttons(rect: &RECT) -> (RECT, RECT) {
     (open, close)
 }
 
-fn body_rect(rect: &RECT) -> RECT {
-    RECT { left: rect.left + s(PAD), top: rect.top + s(HEADER), right: rect.right - s(PAD), bottom: rect.bottom - s(FOOTER) }
+fn body_rect(state: &State, rect: &RECT) -> RECT {
+    RECT { left: rect.left + s(PAD), top: rect.top + s(HEADER) + state.title_extra, right: rect.right - s(PAD), bottom: rect.bottom - s(FOOTER) }
 }
 
 /// 圖片顯示的範圍（上面留一點空）
@@ -1061,10 +1091,16 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
     // 標題：名稱與說明
     let (open_r, close_r) = header_buttons(&rect);
     let buttons = state.mode != Mode::Hover;
-    let title_right = if buttons { open_r.left - s(12) } else { rect.right - s(PAD) - s(4) };
-    let title = RECT { left: rect.left + s(PAD) + s(4), top: s(10), right: title_right, bottom: s(10) + f.ui_height + s(4) };
-    theme::draw_text(dc, &target.name, &title, f.ui_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    let meta = RECT { top: title.bottom, bottom: s(HEADER) - s(6), ..title };
+    let extra = state.title_extra;
+    let mut title = title_rect(state, rect.width());
+    title.bottom += extra;
+    if extra > 0 {
+        theme::draw_text(dc, &target.name, &title, f.ui_bold, p.ink, TITLE_FMT | DT_END_ELLIPSIS);
+    } else {
+        theme::draw_text(dc, &target.name, &title, f.ui_bold, p.ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+    let header = s(HEADER) + extra;
+    let meta = RECT { top: title.bottom, bottom: header - s(6), ..title };
     theme::draw_text(dc, &target.meta, &meta, f.small, p.muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     // 開啟、關閉按鈕（懸停時滑鼠穿透，不顯示）
     if buttons {
@@ -1075,10 +1111,10 @@ fn paint(state: &mut State, hwnd: HWND, dc: HDC) {
         theme::round_rect(dc, &close_r, close_r.height(), Some(hot_fill(state.hot == Hot::Close)), None);
         theme::draw_text(dc, &theme::glyph::CLOSE.to_string(), &close_r, f.icon_small, p.ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    let line = RECT { left: rect.left + s(PAD), top: s(HEADER) - 1, right: rect.right - s(PAD), bottom: s(HEADER) };
+    let line = RECT { left: rect.left + s(PAD), top: header - 1, right: rect.right - s(PAD), bottom: header };
     theme::fill(dc, &line, theme::blend(p.ink, p.surface, 0.08));
     // 內容
-    let body = body_rect(&rect);
+    let body = body_rect(state, &rect);
     mark("預覽：paint 內容");
     let caption = paint_content(state, hwnd, dc, &body);
     mark("預覽：paint 底部");
@@ -1138,7 +1174,7 @@ pub fn wheel(state: &mut State, delta: i32) {
         return;
     }
     let popup = state.popup;
-    let body = body_rect(&client_rect(popup));
+    let body = body_rect(state, &client_rect(popup));
     if unsafe { GetKeyState(VK_CONTROL) } < 0 {
         let pt = cursor_in(popup);
         zoom_wheel(state, popup, &body, delta, pt);
@@ -1168,7 +1204,8 @@ pub(super) fn wheel_in(state: &mut State, hwnd: HWND, body: &RECT, delta: i32) {
 pub fn hwheel(state: &mut State, delta: i32) {
     if is_open(state) {
         let popup = state.popup;
-        hwheel_in(state, popup, &body_rect(&client_rect(popup)), delta);
+        let body = body_rect(state, &client_rect(popup));
+        hwheel_in(state, popup, &body, delta);
     }
 }
 
@@ -1366,7 +1403,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 }
                 Hot::None => {
                     let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
-                    if drag_start(&mut a.preview, &body_rect(&client_rect(hwnd)), pt) {
+                    let body = body_rect(&a.preview, &client_rect(hwnd));
+                    if drag_start(&mut a.preview, &body, pt) {
                         SetCapture(hwnd);
                     }
                 }
@@ -1380,7 +1418,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             0
         }
         WM_LBUTTONDBLCLK => {
-            zoom_reset(&mut a.preview, hwnd, &body_rect(&client_rect(hwnd)));
+            let body = body_rect(&a.preview, &client_rect(hwnd));
+            zoom_reset(&mut a.preview, hwnd, &body);
             0
         }
         WM_LBUTTONUP => {

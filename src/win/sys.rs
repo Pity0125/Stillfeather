@@ -1146,7 +1146,6 @@ pub const PW_CLIENTONLY: u32 = 0x1;
 pub const PW_RENDERFULLCONTENT: u32 = 0x2;
 pub const FLASHW_CAPTION: u32 = 0x1;
 pub const MA_NOACTIVATE: LRESULT = 3;
-pub const DWMWCP_ROUNDSMALL: u32 = 3;
 pub const VK_END: u32 = 0x23;
 pub const VK_HOME: u32 = 0x24;
 /// 標題列、邊框上按下滑鼠（拖曳標題列、縮放視窗之前）

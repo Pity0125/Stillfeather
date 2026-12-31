@@ -75,19 +75,6 @@ impl App {
     pub(in crate::win) fn sync_search_cue(&mut self) {
         let scope = self.search_scope();
         let name = self.active_tab().map(|t| self.location_title(&t.path)).unwrap_or_default();
-        let cue = match scope {
-            // 資源回收筒：打字就是篩選
-            _ if self.active_in_recycle() => tr!("篩選資源回收筒…", "Filter the Recycle Bin…", "ごみ箱をフィルター…").to_string(),
-            Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…", "PC全体を検索…").to_string(),
-            Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…", "「{name}」とそのサブフォルダーを検索…"),
-            Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…", "「{name}」内のみを検索…"),
-            None => tr!("搜尋檔名…", "Search file names…", "ファイル名を検索…").to_string(),
-        };
-        if cue != self.search_cue {
-            let w = wide(&cue);
-            send_ptr(self.query, EM_SETCUEBANNER, 1, w.as_ptr());
-            self.search_cue = cue;
-        }
         let choice = scope.unwrap_or(ScopeChoice::Subfolders);
         let label = choice.short_label();
         if window_text(self.scope_btn) != label {
@@ -105,6 +92,30 @@ impl App {
             if self.layout.top_row.width() > 0 {
                 self.place_top_row();
             }
+        }
+        // 提示放不下時換短的寫法（範圍旁邊的按鈕已經寫著），不讓字被按鈕切掉
+        let full = match scope {
+            // 資源回收筒：打字就是篩選
+            _ if self.active_in_recycle() => tr!("篩選資源回收筒…", "Filter the Recycle Bin…", "ごみ箱をフィルター…").to_string(),
+            Some(ScopeChoice::Computer) => tr!("搜尋整台電腦…", "Search the whole PC…", "PC全体を検索…").to_string(),
+            Some(ScopeChoice::Subfolders) => trf!("在「{name}」及子資料夾中搜尋…", "Search “{name}” and its subfolders…", "「{name}」とそのサブフォルダーを検索…"),
+            Some(ScopeChoice::Here) => trf!("只在「{name}」中搜尋…", "Search only in “{name}”…", "「{name}」内のみを検索…"),
+            None => tr!("搜尋檔名…", "Search file names…", "ファイル名を検索…").to_string(),
+        };
+        let named = matches!(scope, Some(ScopeChoice::Subfolders | ScopeChoice::Here)) && !self.active_in_recycle();
+        let shorter = named.then(|| trf!("搜尋「{name}」…", "Search “{name}”…", "「{name}」を検索…"));
+        let room = self.search_text_width();
+        let fits = |text: &String| unsafe {
+            let hdc = GetDC(self.hwnd);
+            let w = theme::text_width(hdc, text, self.theme.fonts.body);
+            ReleaseDC(self.hwnd, hdc);
+            w <= room
+        };
+        let cue = [Some(full), shorter].into_iter().flatten().find(fits).unwrap_or_else(|| tr!("搜尋…", "Search…", "検索…").to_string());
+        if cue != self.search_cue {
+            let w = wide(&cue);
+            send_ptr(self.query, EM_SETCUEBANNER, 1, w.as_ptr());
+            self.search_cue = cue;
         }
     }
 

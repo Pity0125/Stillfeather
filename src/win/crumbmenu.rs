@@ -125,8 +125,7 @@ pub fn create_popup(owner: HWND) -> HWND {
             GetModuleHandleW(std::ptr::null()),
             std::ptr::null(),
         );
-        let round: u32 = DWMWCP_ROUNDSMALL;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const u32 as *const std::ffi::c_void, 4);
+        super::popup::round_corner(hwnd);
         hwnd
     }
 }
@@ -289,8 +288,8 @@ fn reveal(state: &mut State, t: &Theme, icon_px: i32) {
     let x = (anchor.left - t.s(6)).min(work.right - width).max(work.left);
     m.shown = true;
     unsafe {
-        let border = theme::blend(t.pal.ink, t.pal.surface, 0.14);
-        m.framed = DwmSetWindowAttribute(popup, DWMWA_BORDER_COLOR, &border as *const COLORREF as *const std::ffi::c_void, 4) < 0;
+        // 圓角、陰影和細框同其他選單（每次開啟都設：主題可能換過）
+        m.framed = !super::popup::round_corner(popup);
         // 放到最上層（選單屬於主視窗：一定在主視窗上面，切到別的程式時跟著被蓋住）
         SetWindowPos(popup, 0, x, top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
@@ -463,7 +462,7 @@ unsafe fn paint(state: &State, t: &Theme, icon: &FolderIcon, hdc: HDC, rect: REC
         let y = m.pad + k as i32 * m.row_h;
         let row = RECT { left: m.pad, top: y, right: rect.right - m.pad, bottom: y + m.row_h };
         if m.sel == Some(i) {
-            theme::round_rect(hdc, &row, t.s(6), Some(hover), None);
+            theme::round_rect(hdc, &row, t.s(8), Some(hover), None);
         }
         let name = &names[i];
         let current = m.req.current.as_deref().is_some_and(|c| paths::eq_ignore_case(c, name));

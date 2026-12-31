@@ -52,6 +52,8 @@ pub fn attach(tip: HWND, flags: usize) {
         SetWindowPos(tip, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         let margin = RECT { left: t.s(6), top: t.s(3), right: t.s(6), bottom: t.s(3) };
         send(tip, TTM_SETMARGIN, 0, &margin as *const RECT as LPARAM);
+        // 圓角在第一次顯示之前就設好，不然第一個提示是方角
+        frame(tip, theme::blend(t.pal.ink, t.pal.surface, 0.18));
         InvalidateRect(tip, std::ptr::null(), 1);
     }
 }
