@@ -58,13 +58,69 @@ pub fn rows_touched(rect: (i32, i32, i32, i32), row_h: i32, span: (i32, i32), co
     Some((first as usize, last as usize))
 }
 
-/// 碰到的列從 `old` 變成 `new` 時，要重新設定選取的列（在其中一邊、不在另一邊的），由小到大
-pub fn changed_rows(old: Option<(usize, usize)>, new: Option<(usize, usize)>) -> Vec<usize> {
-    let inside = |r: Option<(usize, usize)>, i: usize| r.is_some_and(|(a, b)| a <= i && i <= b);
-    let lo = [old, new].iter().flatten().map(|r| r.0).min();
-    let hi = [old, new].iter().flatten().map(|r| r.1).max();
-    let (Some(lo), Some(hi)) = (lo, hi) else { return Vec::new() };
-    (lo..=hi).filter(|&i| inside(old, i) != inside(new, i)).collect()
+/// 圖示、並排、清單等檢視的格子：一樣大的格子排成好幾欄，座標以第一個項目的左上角為原點
+#[derive(Clone, Copy, Debug)]
+pub struct Grid {
+    /// 先往下排再換欄（清單檢視）；其他檢視先往右排再換行
+    pub down_first: bool,
+    /// 一行（`down_first` 時是一欄）排幾個
+    pub per: usize,
+    /// 相鄰兩格的距離（橫、直）
+    pub step: (i32, i32),
+    /// 項目本身的大小；比格子小，中間是空白
+    pub item: (i32, i32),
+    pub count: usize,
+}
+
+impl Grid {
+    /// 方框碰到的項目，由小到大的區段（頭尾都含）。圖示檢視的名稱行數不一定，項目有高有矮：
+    /// 只有方框上緣穿過的那一行有差別，用 `height`（第幾個項目多高）確認
+    pub fn touched(&self, rect: (i32, i32, i32, i32), height: impl Fn(usize) -> i32) -> Vec<(usize, usize)> {
+        let (left, top, right, bottom) = rect;
+        let (dx, dy) = self.step;
+        if self.count == 0 || self.per == 0 || dx <= 0 || dy <= 0 {
+            return Vec::new();
+        }
+        let lines = self.count.div_ceil(self.per);
+        let (cols, rows) = if self.down_first { (lines, self.per) } else { (self.per, lines) };
+        // 第一個右緣（下緣）超過方框起點的，到最後一個左緣（上緣）沒超過方框終點的
+        let range = |from: i32, to: i32, step: i32, size: i32, n: usize| {
+            let lo = ((from - size).div_euclid(step) + 1).max(0) as usize;
+            let hi = to.div_euclid(step);
+            (hi >= 0 && lo < n && lo <= hi as usize).then(|| (lo, (hi as usize).min(n - 1)))
+        };
+        let Some((c0, c1)) = range(left, right, dx, self.item.0.min(dx), cols) else { return Vec::new() };
+        let Some((r0, r1)) = range(top, bottom, dy, if self.down_first { self.item.1.min(dy) } else { dy }, rows) else { return Vec::new() };
+        let last = self.count - 1;
+        let ((l0, l1), (a, b)) = if self.down_first { ((c0, c1), (r0, r1)) } else { ((r0, r1), (c0, c1)) };
+        let mut out = Vec::new();
+        for line in l0..=l1 {
+            let (first, end) = (line * self.per + a, (line * self.per + b).min(last));
+            if first > last {
+                break;
+            }
+            if !self.down_first && top > line as i32 * dy {
+                out.extend((first..=end).filter(|&i| line as i32 * dy + height(i) > top).map(|i| (i, i)));
+            } else {
+                out.push((first, end));
+            }
+        }
+        out
+    }
+}
+
+/// `i` 在不在這些區段裡（由小到大、不重疊）
+pub fn contains(ranges: &[(usize, usize)], i: usize) -> bool {
+    let after = ranges.partition_point(|r| r.0 <= i);
+    after > 0 && i <= ranges[after - 1].1
+}
+
+/// 碰到的項目從 `old` 變成 `new` 時，要重新設定選取的項目（在其中一邊、不在另一邊的），由小到大
+pub fn changed_rows(old: &[(usize, usize)], new: &[(usize, usize)]) -> Vec<usize> {
+    // 每個區段的頭、尾各翻轉一次「不一樣」，兩邊都有的地方翻兩次抵消
+    let mut flips: Vec<usize> = old.iter().chain(new).flat_map(|r| [r.0, r.1 + 1]).collect();
+    flips.sort_unstable();
+    flips.chunks_exact(2).flat_map(|p| p[0]..p[1]).collect()
 }
 
 /// 畫面上的長方形（左、上、右、下；右、下不含）
@@ -171,13 +227,52 @@ mod tests {
 
     #[test]
     fn changed_rows_between_ranges() {
-        assert_eq!(changed_rows(None, None), Vec::<usize>::new());
-        assert_eq!(changed_rows(None, Some((2, 4))), vec![2, 3, 4]);
-        assert_eq!(changed_rows(Some((2, 4)), None), vec![2, 3, 4]);
-        assert_eq!(changed_rows(Some((2, 4)), Some((2, 6))), vec![5, 6]);
-        assert_eq!(changed_rows(Some((2, 6)), Some((4, 6))), vec![2, 3]);
-        assert_eq!(changed_rows(Some((0, 1)), Some((5, 6))), vec![0, 1, 5, 6]);
-        assert_eq!(changed_rows(Some((3, 3)), Some((3, 3))), Vec::<usize>::new());
+        assert!(changed_rows(&[], &[]).is_empty());
+        assert_eq!(changed_rows(&[], &[(2, 4)]), [2, 3, 4]);
+        assert_eq!(changed_rows(&[(2, 4)], &[(2, 6)]), [5, 6]);
+        assert_eq!(changed_rows(&[(2, 6)], &[(4, 6)]), [2, 3]);
+        assert_eq!(changed_rows(&[(5, 8)], &[(1, 5)]), [1, 2, 3, 4, 6, 7, 8]);
+        assert_eq!(changed_rows(&[(0, 1)], &[(8, 9)]), [0, 1, 8, 9]);
+        assert!(changed_rows(&[(3, 3), (4, 4)], &[(3, 4)]).is_empty());
+        assert_eq!(changed_rows(&[(0, 1), (5, 6)], &[(0, 2), (5, 7)]), [2, 7]);
+    }
+
+    #[test]
+    fn contains_looks_in_every_range() {
+        let r = [(1, 2), (5, 5), (8, 9)];
+        assert_eq!((0..11).filter(|&i| contains(&r, i)).collect::<Vec<_>>(), [1, 2, 5, 8, 9]);
+        assert!(!contains(&[], 0));
+    }
+
+    #[test]
+    fn grid_across_first() {
+        // 一行 3 個，格子 100 × 100，項目 80 × 60（第 1 個名稱比較長，90 高），共 8 個
+        let g = Grid { down_first: false, per: 3, step: (100, 100), item: (80, 60), count: 8 };
+        let hit = |r| g.touched(r, |i| if i == 1 { 90 } else { 60 });
+        assert_eq!(hit((0, 0, 0, 0)), [(0, 0)]);
+        assert_eq!(hit((50, 10, 150, 150)), [(0, 0), (1, 1), (3, 4)]);
+        assert_eq!(hit((-20, -20, 150, 150)), [(0, 1), (3, 4)]);
+        // 上緣在矮的項目下面、高的項目裡面
+        assert_eq!(hit((0, 70, 300, 80)), [(1, 1)]);
+        // 只在兩欄之間、格子外面的空白
+        assert!(hit((85, 0, 95, 300)).is_empty());
+        assert!(hit((400, 0, 500, 300)).is_empty());
+        assert!(hit((-50, -50, -10, 300)).is_empty());
+        // 最後一行只有 2 個
+        assert_eq!(hit((-10, 195, 999, 999)), [(6, 7)]);
+        assert!(hit((210, 205, 999, 999)).is_empty());
+    }
+
+    #[test]
+    fn grid_down_first() {
+        // 一欄 4 個，欄距 200、列高 20，共 6 個
+        let g = Grid { down_first: true, per: 4, step: (200, 20), item: (190, 20), count: 6 };
+        let hit = |r| g.touched(r, |_| 20);
+        assert_eq!(hit((10, 25, 20, 999)), [(1, 3)]);
+        assert_eq!(hit((10, 5, 250, 25)), [(0, 1), (4, 5)]);
+        assert_eq!(hit((10, 45, 250, 65)), [(2, 3)]);
+        assert!(hit((192, 0, 198, 80)).is_empty());
+        assert!(Grid { count: 0, ..g }.touched((0, 0, 9, 9), |_| 20).is_empty());
     }
 
     fn area(v: &[Rect]) -> i64 {

@@ -1,13 +1,14 @@
-//! 詳細資料檢視的空白處與框選，同檔案總管。
+//! 清單的空白處與框選，同檔案總管。
 //!
-//! 一列的「項目本身」只到圖示左邊一點與最後一欄的右緣（選取、懸停的底色也只畫在這裡）：
+//! 詳細資料檢視中，一列的「項目本身」只到圖示左邊一點與最後一欄的右緣（選取、懸停的底色也只畫在這裡）：
 //! 按在上面照舊交給清單——點選、整列都可以拖放檔案、雙擊開啟。
 //! 項目以外是空白處：圖示左邊的留白、欄位右側沒有資訊的地方、最後一列下面。
 //! 在空白處按住拖曳拉出方框，選取碰到的項目（Ctrl 反轉、Shift 加入原本的選取，拖到上下緣外自動捲動）；
 //! 只點一下是取消選取；按右鍵是資料夾空白處的選單。
 //!
 //! 清單是整列選取（LVS_EX_FULLROWSELECT），對清單來說圖示左邊的留白也算那一列，內建的框選又只能從最後一列下面開始，
-//! 所以空白處由這裡接手。其他檢視（圖示、並排、清單…）項目之間本來就有空白，用清單內建的框選。
+//! 所以空白處由這裡接手。其他檢視（圖示、並排、清單…）項目之間本來就有空白，但清單內建的框選固定是系統的藍色，
+//! 所以左鍵的框選也由這裡接手，方框跟著主題；按在哪裡算空白由清單判斷。
 //! 計算的部分見 `feather_core::marquee`。
 //!
 //! 拖曳時要跟得上滑鼠：方框畫在兩個疊在清單上、不接收滑鼠的透明視窗上（填色一個、外框一個）。
@@ -19,7 +20,7 @@ use super::app::App;
 use super::sys::*;
 use super::theme;
 use super::util::*;
-use feather_core::marquee::{self, Combine};
+use feather_core::marquee::{self, Combine, Grid};
 use feather_core::view::ViewMode;
 use feather_core::workspace::Side;
 use std::cell::Cell;
@@ -32,6 +33,8 @@ pub(super) const ICON_PAD: i32 = 6;
 /// 拖到清單外時自動捲動的計時器（設在清單視窗上，不和清單自己的計時器撞號）
 pub(super) const SCROLL_TIMER: usize = 0x5346_4D51;
 const SCROLL_MS: u32 = 40;
+/// 清單檢視自動捲動時，每幾次捲一欄
+const COLUMN_TICKS: u32 = 6;
 /// 方框填色的不透明度
 const FILL_ALPHA: u8 = 0x38;
 /// 框選中狀態列最多多久更新一次
@@ -64,8 +67,8 @@ pub(super) struct Marquee {
     combine: Combine,
     /// 開始拖曳前選取的列，由小到大（Combine::Replace 時用不到，是空的）
     before: Vec<usize>,
-    /// 方框目前碰到的列
-    range: Option<(usize, usize)>,
+    /// 方框目前碰到的項目，由小到大的區段
+    touched: Vec<(usize, usize)>,
     /// 方框視窗蓋住的範圍：放列的地方（清單用戶區座標，欄位標題下面）
     area: RECT,
     /// 畫面上的方框（方框視窗的座標，已經裁到 `area` 裡）
@@ -78,6 +81,8 @@ pub(super) struct Marquee {
     /// 選取改了、狀態列還沒跟上；上次更新狀態列的時間
     dirty: bool,
     synced: Instant,
+    /// 清單檢視拖到左右外面多久了（自動捲動的次數）
+    ticks: u32,
 }
 
 /// 詳細資料檢視的列：第一列（用戶區座標，捲動後可能是負的）、列高、列數，以及項目本身的左右邊（用戶區座標）
@@ -90,10 +95,6 @@ struct Rows {
 }
 
 impl Rows {
-    fn content(&self, pt: POINT) -> (i32, i32) {
-        (pt.x - self.origin.left, pt.y - self.origin.top)
-    }
-
     /// 項目本身的左右邊（內容座標）
     fn span(&self) -> (i32, i32) {
         (self.left - self.origin.left, self.right - self.origin.left)
@@ -118,11 +119,51 @@ impl Rows {
     }
 }
 
+/// 框選時項目怎麼排
+enum Layout {
+    /// 詳細資料檢視
+    Rows(Rows),
+    /// 其他檢視；`origin` 是第一個項目的左上角（用戶區座標，捲動後可能是負的）
+    Grid { origin: POINT, grid: Grid },
+    /// 沒有項目：方框照畫，選不到東西
+    Empty,
+}
+
+impl Layout {
+    fn origin(&self) -> POINT {
+        match self {
+            Layout::Rows(r) => POINT { x: r.origin.left, y: r.origin.top },
+            Layout::Grid { origin, .. } => *origin,
+            Layout::Empty => POINT { x: 0, y: 0 },
+        }
+    }
+
+    fn content(&self, pt: POINT) -> (i32, i32) {
+        let o = self.origin();
+        (pt.x - o.x, pt.y - o.y)
+    }
+
+    /// 方框（內容座標）碰到的項目
+    fn touched(&self, list: HWND, rect: marquee::Rect) -> Vec<(usize, usize)> {
+        match self {
+            Layout::Rows(r) => marquee::rows_touched(rect, r.row_h, r.span(), r.count).into_iter().collect(),
+            Layout::Grid { grid, .. } => grid.touched(rect, |i| item_rect(list, i, LVIR_BOUNDS).map_or(0, |b| b.height())),
+            Layout::Empty => Vec::new(),
+        }
+    }
+}
+
+/// 項目的位置（用戶區座標；只用來比較哪幾個在同一行、同一欄）
+fn item_position(list: HWND, index: usize) -> Option<POINT> {
+    let mut pt = POINT { x: 0, y: 0 };
+    (send(list, LVM_GETITEMPOSITION, index, &mut pt as *mut POINT as LPARAM) != 0).then_some(pt)
+}
+
 /// 清單放列的地方（用戶區座標）：欄位標題下面
 fn rows_area(list: HWND) -> RECT {
     let mut area = client_rect(list);
     let header = send(list, LVM_GETHEADER, 0, 0) as HWND;
-    if header != 0 {
+    if header != 0 && unsafe { IsWindowVisible(header) } != 0 {
         area.top = area.top.max(client_rect(header).bottom);
     }
     area
@@ -292,7 +333,7 @@ impl App {
         self.view[side.index()] == ViewMode::Details
     }
 
-    /// 這一欄正在拖曳選取：詳細資料檢視自己的框選，或其他檢視清單內建的框選（開始時清單會通知，
+    /// 這一欄正在拖曳選取：自己的框選，或清單內建的框選（圖示等檢視用右鍵拖曳；開始時清單會通知，
     /// 放開滑鼠時清單不再抓著滑鼠）。這段期間選取直接換上、狀態列節流更新。
     pub(super) fn drag_selecting(&mut self, side: Side) -> bool {
         let si = side.index();
@@ -332,6 +373,48 @@ impl App {
         Some(Rows { origin, row_h: origin.height(), count: count as usize, left, right: origin.right })
     }
 
+    /// 框選用的排列
+    fn marquee_layout(&self, side: Side) -> Option<Layout> {
+        let list = self.lists[side.index()];
+        let count = send(list, LVM_GETITEMCOUNT, 0, 0).max(0) as usize;
+        if count == 0 {
+            return Some(Layout::Empty);
+        }
+        if self.details(side) {
+            return self.rows(side).map(Layout::Rows);
+        }
+        let first = item_rect(list, 0, LVIR_BOUNDS).filter(|r| r.width() > 0 && r.height() > 0)?;
+        let down_first = self.view[side.index()] == ViewMode::List;
+        // 清單檢視問不到項目的位置，用格子的範圍（每格一樣大）；其他檢視的範圍會跟著名稱長短變，用位置
+        let position = |i: usize| if down_first { item_rect(list, i, LVIR_BOUNDS).map(|r| POINT { x: r.left, y: r.top }) } else { item_position(list, i) };
+        let p0 = position(0)?;
+        let same_line = |p: POINT| if down_first { p.x == p0.x } else { p.y == p0.y };
+        // 第一個換行（換欄）的項目；全部排在同一行時沒有
+        let wrap = (1..count).find_map(|i| position(i).filter(|&p| !same_line(p)).map(|p| (i, p)));
+        let next = (wrap.as_ref().map_or(count, |w| w.0) > 1).then(|| position(1)).flatten();
+        let item = (first.width(), first.height());
+        let (across, down) = if down_first { (wrap.map(|w| w.1), next) } else { (next, wrap.map(|w| w.1)) };
+        // 只有一行：沒有下一行可以量，行高用最高的項目（名稱折成兩行的比較高）
+        let tallest = || if down_first { item.1 } else { (0..count).filter_map(|i| item_rect(list, i, LVIR_BOUNDS)).map(|r| r.height()).max().unwrap_or(item.1) };
+        let step = (across.map_or(item.0, |p| p.x - p0.x), down.map_or_else(tallest, |p| p.y - p0.y));
+        let grid = Grid { down_first, per: wrap.map_or(count, |w| w.0), step, item, count };
+        Some(Layout::Grid { origin: POINT { x: first.left, y: first.top }, grid })
+    }
+
+    /// 這個位置在清單的空白處（不在任何項目上，各種檢視都算）
+    fn on_blank(&self, side: Side, pt: POINT) -> bool {
+        let list = self.lists[side.index()];
+        if self.details(side) {
+            return match self.rows(side) {
+                Some(rows) => rows.item_at(pt).is_none(),
+                None => send(list, LVM_GETITEMCOUNT, 0, 0) == 0,
+            };
+        }
+        let mut ht = LVHITTESTINFO { pt, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
+        let index = send(list, LVM_HITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM) as i32;
+        index < 0 || ht.flags & LVHT_ONITEM == 0
+    }
+
     /// 詳細資料檢視中，這個高度是第幾列，以及列的左緣（分組標題列整列都能按，不看左右）
     pub(super) fn row_at(&self, side: Side, y: i32) -> Option<(usize, i32)> {
         if !self.details(side) || y < rows_area(self.lists[side.index()]).top {
@@ -363,18 +446,11 @@ impl App {
         }
     }
 
-    /// 這次按下是不是由空白處接手：詳細資料檢視、可以多選、有項目，而且沒按在項目上
-    fn blank_press(&self, side: Side, pt: POINT) -> Option<Rows> {
+    /// 這次按下是不是由空白處接手：可以多選，而且沒按在項目上
+    fn blank_press(&self, side: Side, pt: POINT) -> bool {
         let list = self.lists[side.index()];
-        if !self.details(side) || self.marquee.is_some() {
-            return None;
-        }
         // 只能選一個的清單（選擇器開單一檔案時）照舊交給清單
-        if unsafe { GetWindowLongPtrW(list, GWL_STYLE) } as u32 & LVS_SINGLESEL != 0 {
-            return None;
-        }
-        let rows = self.rows(side)?;
-        rows.item_at(pt).is_none().then_some(rows)
+        self.marquee.is_none() && unsafe { GetWindowLongPtrW(list, GWL_STYLE) } as u32 & LVS_SINGLESEL == 0 && self.on_blank(side, pt)
     }
 
     /// 「雙擊空白處返回上層」：左鍵按在清單的空白處（不在任何項目上，四種檢視都算）。第一下照常（取消
@@ -387,17 +463,7 @@ impl App {
         }
         let list = self.lists[side.index()];
         let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
-        let blank = if self.details(side) {
-            match self.rows(side) {
-                Some(rows) => rows.item_at(pt).is_none(),
-                None => send(list, LVM_GETITEMCOUNT, 0, 0) == 0,
-            }
-        } else {
-            let mut ht = LVHITTESTINFO { pt, flags: 0, iItem: -1, iSubItem: 0, iGroup: 0 };
-            let index = send(list, LVM_HITTEST, 0, &mut ht as *mut LVHITTESTINFO as LPARAM) as i32;
-            index < 0 || ht.flags & LVHT_ONITEM == 0
-        };
-        let Some(id) = self.bound[side.index()].filter(|_| blank) else { return false };
+        let Some(id) = self.bound[side.index()].filter(|_| self.on_blank(side, pt)) else { return false };
         if msg == WM_LBUTTONDOWN {
             self.blank_click = Some((side, id));
             return false;
@@ -416,7 +482,10 @@ impl App {
     /// 清單按下左鍵（或雙擊的第二下）：按在空白處時由這裡接手（回傳 true，清單不再處理這次按下）。
     pub(super) fn marquee_press(&mut self, side: Side, wparam: WPARAM, lparam: LPARAM) -> bool {
         let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
-        let Some(rows) = self.blank_press(side, pt) else { return false };
+        if !self.blank_press(side, pt) {
+            return false;
+        }
+        let Some(layout) = self.marquee_layout(side) else { return false };
         let list = self.lists[side.index()];
         unsafe {
             SetFocus(list);
@@ -426,13 +495,13 @@ impl App {
         self.marquee = Some(Marquee {
             side,
             start: pt,
-            anchor: rows.content(pt),
+            anchor: layout.content(pt),
             ctrl: keys & MK_CONTROL != 0,
             shift: keys & MK_SHIFT != 0,
             active: false,
             combine: Combine::Replace,
             before: Vec::new(),
-            range: None,
+            touched: Vec::new(),
             area: RECT::default(),
             drawn: None,
             border: 1,
@@ -440,6 +509,7 @@ impl App {
             frame: 0,
             dirty: false,
             synced: Instant::now(),
+            ticks: 0,
         });
         true
     }
@@ -497,13 +567,12 @@ impl App {
     /// 方框拉到 `pt`（清單用戶區座標）：更新選取與畫面上的方框
     fn marquee_update(&mut self, side: Side, pt: POINT) {
         let list = self.lists[side.index()];
-        let Some(rows) = self.rows(side) else { return };
+        let Some(layout) = self.marquee_layout(side) else { return };
         let Some(m) = self.marquee.as_ref() else { return };
-        let rect = marquee::span(m.anchor, rows.content(pt));
-        let range = marquee::rows_touched(rect, rows.row_h, rows.span(), rows.count);
-        if range != m.range {
-            let inside = |i: usize| range.is_some_and(|(a, b)| a <= i && i <= b);
-            let updates: Vec<(usize, bool)> = marquee::changed_rows(m.range, range).into_iter().map(|i| (i, m.combine.wanted(m.before.binary_search(&i).is_ok(), inside(i)))).collect();
+        let rect = marquee::span(m.anchor, layout.content(pt));
+        let touched = layout.touched(list, rect);
+        if touched != m.touched {
+            let updates: Vec<(usize, bool)> = marquee::changed_rows(&m.touched, &touched).into_iter().map(|i| (i, m.combine.wanted(m.before.binary_search(&i).is_ok(), marquee::contains(&touched, i)))).collect();
             let was = std::mem::replace(&mut self.updating_list, true);
             let fx = &mut self.list_fx[side.index()];
             for (i, on) in updates {
@@ -517,15 +586,15 @@ impl App {
                 UpdateWindow(list);
             }
             if let Some(m) = self.marquee.as_mut() {
-                m.range = range;
+                m.touched = touched;
                 m.dirty = true;
             }
             self.marquee_sync(side, false);
         }
-        let o = rows.origin;
+        let o = layout.origin();
         let Some(m) = self.marquee.as_mut() else { return };
         let a = m.area;
-        let client = RECT { left: rect.0 + o.left, top: rect.1 + o.top, right: rect.2 + o.left + 1, bottom: rect.3 + o.top + 1 };
+        let client = RECT { left: rect.0 + o.x, top: rect.1 + o.y, right: rect.2 + o.x + 1, bottom: rect.3 + o.y + 1 };
         let shown = intersect(client, a).map(|r| RECT { left: r.left - a.left, top: r.top - a.top, right: r.right - a.left, bottom: r.bottom - a.top });
         if m.drawn != shown {
             move_box([m.fill, m.frame], m.drawn, shown, m.border);
@@ -553,13 +622,15 @@ impl App {
             return;
         }
         self.marquee_sync(side, false);
-        let Some(rows) = self.rows(side) else { return };
+        let Some(layout) = self.marquee_layout(side) else { return };
+        // 圖示檢視的一格很高：捲動的速度照一般的列高算
+        let row_h = if let Layout::Rows(r) = &layout { r.row_h } else { self.icons.row_px };
         let pt = cursor_in(list);
         let area = rows_area(list);
         let dy = if pt.y < area.top {
-            -marquee::scroll_step(area.top - pt.y, rows.row_h)
+            -marquee::scroll_step(area.top - pt.y, row_h)
         } else if pt.y >= area.bottom {
-            marquee::scroll_step(pt.y - area.bottom + 1, rows.row_h)
+            marquee::scroll_step(pt.y - area.bottom + 1, row_h)
         } else {
             0
         };
@@ -570,11 +641,20 @@ impl App {
         } else {
             0
         };
+        // 清單檢視只能左右捲，而且一次是一欄：隔幾次才捲一欄
+        let (dx, dy) = if self.view[side.index()] == ViewMode::List {
+            let Some(m) = self.marquee.as_mut() else { return };
+            m.ticks = if dx == 0 { 0 } else { m.ticks + 1 };
+            (if m.ticks % COLUMN_TICKS == 1 { dx.signum() } else { 0 }, 0)
+        } else {
+            (dx, dy)
+        };
         if dx == 0 && dy == 0 {
             return;
         }
         send(list, LVM_SCROLL, dx as isize as usize, dy as LPARAM);
-        let moved = self.rows(side).is_some_and(|r| r.origin.left != rows.origin.left || r.origin.top != rows.origin.top);
+        let before = layout.origin();
+        let moved = self.marquee_layout(side).is_some_and(|l| (l.origin().x, l.origin().y) != (before.x, before.y));
         if moved {
             self.marquee_update(side, pt);
         }
@@ -638,7 +718,8 @@ impl App {
     /// 在空白處按下右鍵：取消選取（按著 Ctrl 時保留），放開時顯示資料夾空白處的選單。由這裡處理時回傳 true
     pub(super) fn blank_rpress(&mut self, side: Side, wparam: WPARAM, lparam: LPARAM) -> bool {
         let pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
-        if self.blank_press(side, pt).is_none() {
+        // 其他檢視的右鍵照舊交給清單
+        if !self.details(side) || self.rows(side).is_none() || !self.blank_press(side, pt) {
             return false;
         }
         unsafe {

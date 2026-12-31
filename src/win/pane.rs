@@ -3232,7 +3232,7 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && a.blank_double_click(side, msg, wparam, lparam, renaming) {
                     return 0;
                 }
-                // 詳細資料檢視按在空白處（項目旁邊、最後一列下面）：框選、點一下取消選取、右鍵是空白處的選單（見 marquee.rs）
+                // 按在空白處：框選、點一下取消選取；詳細資料檢視的右鍵是空白處的選單（見 marquee.rs）
                 if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && a.marquee_press(side, wparam, lparam) {
                     return 0;
                 }
