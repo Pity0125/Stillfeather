@@ -2657,10 +2657,17 @@ impl App {
 
     /// 詳細資料檢視：清單自己的懸停列一律清掉（懸停由 [`App::set_list_hot`] 畫）。滑鼠按著移動、捲動時清單
     /// 還是會記下它，之後收不到滑鼠移動所以一直留著，那一列重畫時只剩底色、沒有圖示和文字。
+    /// `LVM_SETHOTITEM` 不一定清得掉（雙擊開資料夾後送 -1，清單照樣記著），那一列會一直蓋著系統主題的藍色：
+    /// 這時讓清單自己處理一次「滑鼠離開」。直接交給清單、不經過 list_subclass，只能在 list_subclass 裡呼叫。
     pub(super) fn drop_native_hot(&self, side: Side) {
         let list = self.lists[side.index()];
         if self.view[side.index()] == ViewMode::Details && send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
             send(list, LVM_SETHOTITEM, usize::MAX, 0);
+            if send(list, LVM_GETHOTITEM, 0, 0) as i32 >= 0 {
+                unsafe {
+                    (comctl().def_subclass_proc)(list, WM_MOUSELEAVE, 0, 0);
+                }
+            }
         }
     }
 
