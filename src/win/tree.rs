@@ -466,6 +466,9 @@ impl App {
             RECYCLE_KEY.to_string()
         } else if tab.drives {
             paths::DRIVES_PAGE.to_string()
+        } else if tab.loading && tab.path.is_empty() {
+            // 新分頁還在讀：先用要開的位置，不然選取會消失一下再回來
+            tab.display_path()
         } else {
             tab.path.clone()
         };

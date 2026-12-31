@@ -99,13 +99,18 @@ impl App {
         self.set_tooltip(self.toolbar_btn, TTM_UPDATETIPTEXTW);
     }
 
+    /// 新分頁還沒讀到內容：篩選籤的數量都是 0。動作按鈕先維持原本的樣子，現在跟著變的話，
+    /// 讀好馬上又變回來，按鈕會疊在一起閃一下
+    fn first_loading(&self) -> bool {
+        self.active_tab().is_some_and(|t| t.loading && t.path.is_empty() && t.entries.is_empty())
+    }
+
     /// 篩選籤的數量、搜尋狀態變了：動作按鈕要不要帶文字可能跟著變，變了才重排
     pub(super) fn sync_action_labels(&mut self) {
         if self.picker_mode() || self.layout.content_right <= self.layout.content_left {
             return;
         }
-        // 新分頁還沒讀到內容：數量都是 0，現在重排的話，讀好馬上又排回來，按鈕會疊在一起閃一下
-        if self.active_tab().is_some_and(|t| t.loading && t.entries.is_empty()) {
+        if self.first_loading() {
             return;
         }
         if self.action_labels_fit(self.layout.content_left, self.layout.content_right) != self.layout.action_labels {
@@ -369,7 +374,8 @@ impl App {
         // 工具列圖示的大小：照設定，放不下時縮小一點（字型在最後換，見下面）
         let fit = self.fitting_icon_size(cl, cr);
         let act = self.action_row_height_at(fit);
-        let labels = if pick { ActionLabels::All } else { self.action_labels_fit_at(cl, cr, fit) };
+        let keep = self.first_loading() && (cl, cr) == (self.layout.content_left, self.layout.content_right);
+        let labels = if pick { ActionLabels::All } else if keep { self.layout.action_labels } else { self.action_labels_fit_at(cl, cr, fit) };
         l.action_labels = labels;
         let (pill_w, menu_w) = self.action_widths_at(labels, fit);
         let actions_w = self.actions_width_at(labels, fit);
