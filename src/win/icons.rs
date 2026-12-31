@@ -18,6 +18,9 @@ use std::collections::{HashMap, HashSet};
 const BLANK_KEY: &str = "\\blank";
 /// 系統影像清單裡指定的圖示：「\\sys:索引」
 const SYS_PREFIX: &str = "\\sys:";
+/// 要不到圖示時第一次隔多久再試（毫秒，之後加倍）、主動重畫最多試幾次
+const RETRY_MS: u64 = 250;
+const RETRY_MAX: u32 = 10;
 
 /// 側欄圖示一格的邊長（邏輯像素，圖示大小 100% 時）
 pub const TREE_SLOT: i32 = 22;
@@ -26,6 +29,9 @@ pub struct Icons {
     pub list: HIMAGELIST,
     pub tree: HIMAGELIST,
     map: HashMap<String, i32>,
+    /// 向系統要不到圖示的鍵：（失敗幾次, 什麼時候可以再試）。不能當成「沒有圖示」一直記著，
+    /// 不然偶爾失敗一次，所有資料夾到程式關閉前都沒有圖示
+    retry: HashMap<String, (u32, u64)>,
     pub icon_px: i32,
     pub row_px: i32,
     /// 側欄的圖示由 Stillfeather 自己畫（見 tree.rs）；影像清單只放一張透明圖，替圖示保留位置。
@@ -64,6 +70,7 @@ impl Icons {
             list,
             tree,
             map: HashMap::new(),
+            retry: HashMap::new(),
             icon_px,
             row_px,
             tree_blank: I_IMAGENONE,
@@ -136,12 +143,37 @@ impl Icons {
     /// 清單列的圖示索引（依副檔名快取）。
     pub fn index_for(&mut self, entry: &Entry) -> i32 {
         let key = if entry.is_dir { "\\dir".to_string() } else { entry.extension() };
+        self.cached(key, entry.is_dir)
+    }
+
+    /// 取過的直接回傳；取不到時回傳 -1，過一會兒再問系統（越來越久，最多隔 8 秒）
+    fn cached(&mut self, key: String, is_dir: bool) -> i32 {
         if let Some(i) = self.map.get(&key) {
             return *i;
         }
-        let index = unsafe { self.load(&key, entry.is_dir) };
-        self.map.insert(key, index);
+        let now = unsafe { GetTickCount64() };
+        let tries = match self.retry.get(&key) {
+            Some((_, at)) if now < *at => return -1,
+            Some((tries, _)) => *tries,
+            None => 0,
+        };
+        let index = unsafe { self.load(&key, is_dir) };
+        if index >= 0 {
+            self.retry.remove(&key);
+            self.map.insert(key, index);
+        } else {
+            if tries == 0 {
+                super::crashlog::note("取不到圖示，稍後再試", &key);
+            }
+            self.retry.insert(key, (tries + 1, now + (RETRY_MS << tries.min(5))));
+        }
         index
+    }
+
+    /// 有圖示還沒取到時，多久之後該重畫再試一次（毫秒）；一直取不到的不再主動重畫
+    pub fn retry_in(&self) -> Option<u32> {
+        let now = unsafe { GetTickCount64() };
+        self.retry.values().filter(|(tries, _)| *tries <= RETRY_MAX).map(|(_, at)| at.saturating_sub(now) as u32 + 10).min()
     }
 
     /// 這個檔案自己的圖示已經取到的話，回傳它的索引（鍵見 `feather_core::fileicons::key`）
@@ -190,13 +222,7 @@ impl Icons {
 
     /// 某種副檔名（不含點，例如 "docx"）的檔案圖示索引（設定視窗預覽文字大小的範例檔名用）
     pub fn file_index(&mut self, ext: &str) -> i32 {
-        let key = ext.to_lowercase();
-        if let Some(i) = self.map.get(&key) {
-            return *i;
-        }
-        let index = unsafe { self.load(&key, false) };
-        self.map.insert(key, index);
-        index
+        self.cached(ext.to_lowercase(), false)
     }
 
     /// 系統影像清單裡第 `sys` 個圖示（「網路」上的電腦和裝置各有各的）在清單裡的索引
@@ -207,19 +233,15 @@ impl Icons {
         }
         let icon = unsafe { sized_system_icon(sys, self.icon_px) };
         let index = if icon == 0 { self.folder_index() } else { unsafe { self.add(&key, false, false, icon) } };
-        self.map.insert(key, index);
+        if index >= 0 {
+            self.map.insert(key, index);
+        }
         index
     }
 
     /// 資料夾的圖示索引（麵包屑的子資料夾選單用，與清單裡的資料夾相同）
     pub fn folder_index(&mut self) -> i32 {
-        const KEY: &str = "\\dir";
-        if let Some(i) = self.map.get(KEY) {
-            return *i;
-        }
-        let index = unsafe { self.load(KEY, true) };
-        self.map.insert(KEY.to_string(), index);
-        index
+        self.cached("\\dir".to_string(), true)
     }
 
     unsafe fn load(&mut self, ext: &str, is_dir: bool) -> i32 {

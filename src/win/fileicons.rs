@@ -22,6 +22,8 @@ use std::sync::{Arc, Condvar, Mutex};
 pub const WM_APP_FILE_ICON: u32 = WM_APP + 17;
 /// 收到圖示後合併重畫清單
 pub const TIMER_REDRAW: usize = 17;
+/// 系統沒給圖示的副檔名（或資料夾）再試一次（見 Icons::retry_in）
+pub const TIMER_RETRY: usize = 31;
 const REDRAW_MS: u32 = 60;
 /// 同時最多幾個工作執行緒
 const WORKERS: usize = 2;
@@ -93,6 +95,7 @@ pub struct FileIcons {
     failed: HashSet<String>,
     shared: Arc<Shared>,
     redraw_armed: bool,
+    retry_armed: bool,
     /// 查過的標記
     marks: BadgeCache,
     marks_pending: HashSet<String>,
@@ -131,7 +134,25 @@ impl FileIcons {
                 push(&self.shared, owner, Job::Icon(Request { key, path: e.full_path(), shortcut }, ext));
             }
         }
-        icons.index_for(e)
+        let index = icons.index_for(e);
+        // 系統這次沒給圖示：過一會兒重畫，再問一次
+        if index < 0 && !self.retry_armed {
+            if let Some(ms) = icons.retry_in() {
+                self.retry_armed = true;
+                unsafe {
+                    SetTimer(owner, TIMER_RETRY, ms, std::ptr::null());
+                }
+            }
+        }
+        index
+    }
+
+    /// 重試的時間到了
+    pub fn retry_due(&mut self, owner: HWND) {
+        self.retry_armed = false;
+        unsafe {
+            KillTimer(owner, TIMER_RETRY);
+        }
     }
 
     /// 這個項目圖示上的標記（還沒查到是空的）。沒查過、改過或清單重新讀取過的，在背景查；

@@ -259,6 +259,9 @@ pub(super) unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPA
             } else if wparam == crate::win::fileicons::TIMER_REDRAW {
                 a.file_icons.redraw_due(hwnd);
                 a.redraw_file_icons();
+            } else if wparam == crate::win::fileicons::TIMER_RETRY {
+                a.file_icons.retry_due(hwnd);
+                a.redraw_file_icons();
             } else if wparam == crate::win::media::TIMER_MERGE {
                 a.merge_media();
             } else if wparam == crate::win::foldersize::TIMER_SCAN {
