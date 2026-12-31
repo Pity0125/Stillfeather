@@ -801,6 +801,10 @@ pub struct App {
     /// 滑鼠下的那一列（各欄）。懸停由 Stillfeather 自己追蹤、不讓清單知道（見 pane.rs 的
     /// `set_list_hot`）：清單自己換懸停項目時，會先在畫面上畫一格只有底色、沒有文字的列，看起來會閃一下
     pub(super) list_hot: [Option<usize>; 2],
+    /// 圖示檢視裡收走焦點的項目（見 fold_focus）
+    pub(super) folded_focus: [Option<usize>; 2],
+    /// 上一個動作是按鍵：焦點要看得到，不收
+    pub(super) list_keys: [bool; 2],
     /// 清單空著時中間的按鈕（「清除篩選」…；各欄，沒有顯示時是 None，見 pane.rs 的 paint_empty_message）
     pub(super) empty_clear: [Option<(RECT, super::pane::EmptyButton)>; 2],
     pub(super) icons: Icons,

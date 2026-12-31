@@ -573,6 +573,7 @@ impl App {
         }
         self.list_fx[slot].clear();
         self.list_top[slot] = -1;
+        self.unfold_focus(side);
         let focused = next_item(list, -1, LVNI_FOCUSED);
         if focused >= 0 {
             send(list, LVM_ENSUREVISIBLE, focused as usize, 0);
@@ -587,6 +588,7 @@ impl App {
         if placed && self.layout.hbar[slot] != self.needs_hbar(side) {
             self.relayout();
         }
+        self.fold_focus(side);
         invalidate(list);
         self.bar_reset_side(side);
         if let Some(old) = old_big {
@@ -662,7 +664,7 @@ impl App {
         let (selected, focused, top) = match side {
             Some(s) => {
                 let list = self.lists[s.index()];
-                (self.list_selected_indices(list), next_item(list, -1, LVNI_FOCUSED), send(list, LVM_GETTOPINDEX, 0, 0))
+                (self.list_selected_indices(list), self.focused_row(s), send(list, LVM_GETTOPINDEX, 0, 0))
             }
             None => (tab.view.selected.clone(), tab.view.focused as isize, tab.view.top as isize),
         };
@@ -682,7 +684,7 @@ impl App {
     fn save_view(&mut self, side: Side, tab: TabId) {
         let list = self.lists[side.index()];
         let selected = self.list_selected_indices(list);
-        let focused = next_item(list, -1, LVNI_FOCUSED) as i32;
+        let focused = self.focused_row(side) as i32;
         let top = send(list, LVM_GETTOPINDEX, 0, 0) as i32;
         if let Some(t) = self.tabs.get_mut(&tab) {
             t.view = app::ViewState { selected, focused, top };
@@ -769,6 +771,7 @@ impl App {
         // 內容整個換掉：列的動畫狀態從頭開始
         self.list_fx[side.index()].clear();
         self.list_top[side.index()] = -1;
+        self.folded_focus[side.index()] = None;
         set_item_state(list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
         send(list, LVM_SETITEMCOUNT, n, 0);
         let pending = std::mem::take(&mut tab.pending_select);
@@ -866,6 +869,7 @@ impl App {
             tab.view = view;
         }
         self.updating_list = false;
+        self.fold_focus(side);
         let status = self.tabs.get(&id).map(|t| t.status.clone()).unwrap_or_default();
         set_window_text(self.pane_status[side.index()], &status);
         self.update_sort_arrows(side);
@@ -898,7 +902,7 @@ impl App {
         let tab = self.bound[side.index()].and_then(|id| self.tabs.get(&id));
         let key = |i: usize| tab.and_then(|t| t.row(i).map(|e| row_key(t, e)));
         let selected = self.list_selected_indices(list).into_iter().filter_map(&key).collect();
-        let focused_index = next_item(list, -1, LVNI_FOCUSED);
+        let focused_index = self.focused_row(side);
         let focused = if focused_index >= 0 { key(focused_index as usize) } else { None };
         let hovered = match self.hover.item {
             Some((s, row)) if s == side && row >= 0 => key(row as usize),
@@ -925,6 +929,7 @@ impl App {
         // 列號可能都位移了：選取直接畫成新的狀態，不播放淡入淡出；
         // 懸停跟著滑鼠的位置，保留（不然每次更新，滑鼠下那一列都會重新淡入）
         self.list_fx[side.index()].reset_seen();
+        self.folded_focus[side.index()] = None;
         set_item_state(list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
         send(list, LVM_SETITEMCOUNT, n, LVSICF_NOSCROLL as LPARAM);
         let mut focus: Option<usize> = None;
@@ -960,6 +965,7 @@ impl App {
             };
         let status = tab.status.clone();
         self.updating_list = false;
+        self.fold_focus(side);
         set_window_text(self.pane_status[side.index()], &status);
         invalidate(list);
         // 背景的局部重新整理（下載、複製進資料夾時常常發生）：正在捲的細線照常
@@ -1313,12 +1319,50 @@ impl App {
         }
     }
 
+    /// 有焦點的列（圖示檢視裡暫時收走的也算），沒有時是 -1
+    fn focused_row(&self, side: Side) -> isize {
+        let list = self.lists[side.index()];
+        match next_item(list, -1, LVNI_FOCUSED) {
+            f if f >= 0 => f,
+            _ => self.folded_focus[side.index()].filter(|&i| (i as isize) < send(list, LVM_GETITEMCOUNT, 0, 0)).map_or(-1, |i| i as isize),
+        }
+    }
+
+    /// 圖示檢視裡，清單會把有焦點的項目的名稱整個展開，沒有選取時也一樣：沒有底色的長檔名直接壓在下面的
+    /// 圖示上。沒有選取任何項目時收走焦點，名稱就收回去；位置記著，按鍵時放回去（`unfold_focus`）
+    fn fold_focus(&mut self, side: Side) {
+        let si = side.index();
+        let list = self.lists[si];
+        let expands = matches!(self.view[si], ViewMode::ExtraLarge | ViewMode::Large | ViewMode::Medium);
+        if self.list_keys[si] || !expands || send(list, LVM_GETSELECTEDCOUNT, 0, 0) > 0 || send(list, LVM_GETEDITCONTROL, 0, 0) != 0 {
+            return;
+        }
+        let focused = next_item(list, -1, LVNI_FOCUSED);
+        if focused >= 0 {
+            self.folded_focus[si] = Some(focused as usize);
+            let updating = std::mem::replace(&mut self.updating_list, true);
+            set_item_state(list, focused, 0, LVIS_FOCUSED);
+            self.updating_list = updating;
+        }
+    }
+
+    /// 把收走的焦點放回去：方向鍵從原本的項目繼續
+    fn unfold_focus(&mut self, side: Side) {
+        let list = self.lists[side.index()];
+        let row = self.focused_row(side);
+        if self.folded_focus[side.index()].take().is_some() && row >= 0 && next_item(list, -1, LVNI_FOCUSED) < 0 {
+            let updating = std::mem::replace(&mut self.updating_list, true);
+            set_item_state(list, row, LVIS_FOCUSED, LVIS_FOCUSED);
+            self.updating_list = updating;
+        }
+    }
+
     /// 打字跳到名稱開頭相符的項目（見 App::type_to_find）。
     pub(super) fn list_type_ahead(&mut self, side: Side, query: &str) {
         let list = self.lists[side.index()];
         let Some(tab) = self.bound[side.index()].and_then(|id| self.tabs.get(&id)) else { return };
         let show_ext = self.settings.show_extensions;
-        let focused = next_item(list, -1, LVNI_FOCUSED);
+        let focused = self.focused_row(side);
         let current = (focused >= 0).then_some(focused as usize);
         let found = typeahead::find(tab.row_count(), current, query, |i| tab.row(i).map(|e| e.display_name(show_ext).to_string()));
         let Some(i) = found else { return };
@@ -1669,7 +1713,7 @@ impl App {
                         }
                     }
                     // 回傳 -1 會讓清單發出提示音；找不到時停在目前的項目。
-                    let focused = next_item(self.lists[side.index()], -1, LVNI_FOCUSED);
+                    let focused = self.focused_row(side);
                     focused.max(0) as LRESULT
                 }
                 NM_CUSTOMDRAW => self.list_custom_draw(side, lparam),
@@ -2165,6 +2209,7 @@ impl App {
             return;
         }
         self.selection_flushed = anim::now();
+        self.fold_focus(side);
         if self.picker_mode() {
             self.picker_selection_changed(side);
         }
@@ -2187,7 +2232,7 @@ impl App {
         let list = self.lists[side.index()];
         let mut pt = pt;
         if keyboard {
-            let focused = next_item(list, -1, LVNI_FOCUSED);
+            let focused = self.focused_row(side);
             let mut r = RECT { left: LVIR_BOUNDS, ..Default::default() };
             let mut p = POINT::default();
             if focused >= 0 && send(list, LVM_GETITEMRECT, focused as usize, &mut r as *mut RECT as LPARAM) != 0 {
@@ -3208,6 +3253,13 @@ unsafe extern "system" fn list_subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         // 滑鼠移到右緣、下緣：細線捲軸出現（見 scrollbar.rs）
         if msg == WM_MOUSEMOVE {
             a.bar_pointer_from(hwnd, lparam);
+        }
+        // Shift、Ctrl、Alt 本身不算
+        if msg == WM_KEYDOWN && !(0x10..=0x12).contains(&wparam) {
+            a.list_keys[side.index()] = true;
+            a.unfold_focus(side);
+        } else if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+            a.list_keys[side.index()] = false;
         }
         match msg {
             // Windows 捲軸裁在看得到的範圍外面：用戶區固定空出它的寬度，內容不左右跳動

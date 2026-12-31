@@ -198,6 +198,8 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         loc_tip: 0,
         loc_tip_at: None,
         list_hot: [None; 2],
+        folded_focus: [None; 2],
+        list_keys: [false; 2],
         empty_clear: [None; 2],
         icons,
         nodes: HashMap::new(),
