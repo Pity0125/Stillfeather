@@ -562,7 +562,14 @@ impl App {
             send(list, LVM_SETVIEW, LV_VIEW_ICON, 0);
         }
         if lv == LV_VIEW_ICON {
-            self.icon_cell[slot] = item_spacing(list);
+            let (cx, mut cy) = item_spacing(list);
+            // 預設的格子高度只夠標準大小的字：文字放大時加高到放得下兩行名稱，不然第二行會被下一排蓋掉
+            let need = view::scaled_icon_px(mode.big_icon_px().unwrap_or(0), self.theme.dpi) + 2 * self.theme.fonts.body_height + self.s(9);
+            if need > cy {
+                cy = need;
+                send(list, LVM_SETICONSPACING, 0, ((cy as u32) << 16 | cx as u32) as LPARAM);
+            }
+            self.icon_cell[slot] = (cx, cy);
         }
         self.list_fx[slot].clear();
         self.list_top[slot] = -1;
