@@ -104,6 +104,10 @@ impl App {
         if self.picker_mode() || self.layout.content_right <= self.layout.content_left {
             return;
         }
+        // 新分頁還沒讀到內容：數量都是 0，現在重排的話，讀好馬上又排回來，按鈕會疊在一起閃一下
+        if self.active_tab().is_some_and(|t| t.loading && t.entries.is_empty()) {
+            return;
+        }
         if self.action_labels_fit(self.layout.content_left, self.layout.content_right) != self.layout.action_labels {
             self.relayout();
         }

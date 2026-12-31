@@ -213,6 +213,7 @@ pub(super) fn run_window(paths_in: Vec<String>, pick: Option<crate::win::picker:
         footer_sticky: false,
         footer_hot_until: 0.0,
         footer_info: FooterInfo::default(),
+        footer_prev: FooterInfo::default(),
         footer_link: None,
         whats_new: None,
         whats_new_link: None,

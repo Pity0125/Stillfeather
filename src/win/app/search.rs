@@ -652,7 +652,8 @@ impl App {
     fn refilter_shown(&mut self, id: TabId) {
         let side = self.ws.side_of(id).filter(|s| self.bound[s.index()] == Some(id));
         let _fade = match side {
-            Some(s) => self.crossfade(self.content_fade_areas(s), anim::CROSSFADE_MS),
+            // 等蓋著的那層顯示出來：狀態列馬上就重畫，不等的話新的文字會先閃出一格
+            Some(s) => self.crossfade_layout(self.content_fade_areas(s), anim::CROSSFADE_MS),
             None => anim::Crossfade::none(),
         };
         let selected = side.map(|s| self.selected_paths(s)).unwrap_or_default();

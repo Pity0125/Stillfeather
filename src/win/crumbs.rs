@@ -308,6 +308,14 @@ unsafe extern "system" fn crumbs_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             return 0;
         }
+        // 點了改成輸入路徑時會藏起來：懸停從頭開始，再出現時不會從藏起來那一刻的底色淡出（閃一下）
+        WM_WINDOWPOSCHANGED if (*(lparam as *const WINDOWPOS)).flags & SWP_HIDEWINDOW != 0 => {
+            d.hot = Hit::None;
+            d.path.clear();
+            d.hover.clear();
+            d.ellipsis_hover.snap(0.0);
+            d.hint.snap(0.0);
+        }
         WM_NCDESTROY => {
             let p = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut Data;
             if !p.is_null() {

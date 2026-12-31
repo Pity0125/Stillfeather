@@ -75,6 +75,8 @@ struct Data {
     hover_fx: Tween,
     press_fx: Tween,
     check_fx: Tween,
+    /// 藏起來過，還沒重新畫：下次出現時直接是目前的狀態，不接著播藏起來之前的動畫
+    was_hidden: bool,
 }
 
 pub fn register(hinst: HINSTANCE) {
@@ -100,6 +102,7 @@ pub fn create(parent: HWND, id: u16, kind: Kind, text: &str, surface: Surface, f
         hover_fx: Tween::new(0.0),
         press_fx: Tween::new(0.0),
         check_fx: Tween::new(0.0),
+        was_hidden: false,
     });
     let class = wide(BUTTON_CLASS);
     let name = wide(text);
@@ -328,6 +331,13 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             invalidate(hwnd);
             return 0;
         }
+        // 按了就藏起來的按鈕（例如搜尋）：收不到之後的重畫，懸停的底色會停在藏起來那一刻，
+        // 重新出現時才淡出，看起來閃一下
+        WM_WINDOWPOSCHANGED if (*(lparam as *const WINDOWPOS)).flags & SWP_HIDEWINDOW != 0 => {
+            d.hot = false;
+            d.pressed = false;
+            d.was_hidden = true;
+        }
         WM_CAPTURECHANGED => {
             d.pressed = false;
             invalidate(hwnd);
@@ -387,6 +397,11 @@ unsafe fn paint(hwnd: HWND, d: &mut Data) {
         let inner = rect.inflate(-1, -1);
         let pill = inner.height(); // 圓角半徑等於高度 → 膠囊形
 
+        if std::mem::take(&mut d.was_hidden) {
+            d.hover_fx.snap((enabled && d.hot) as u8 as f32);
+            d.press_fx.snap(0.0);
+            d.check_fx.snap(d.checked as u8 as f32);
+        }
         // 依狀態更新動畫目標，再取目前的值
         anim::to(&mut d.hover_fx, (enabled && d.hot) as u8 as f32, anim::HOVER_MS);
         anim::to(&mut d.press_fx, (enabled && d.pressed && d.hot) as u8 as f32, anim::PRESS_MS);

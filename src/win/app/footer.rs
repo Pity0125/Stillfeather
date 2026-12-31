@@ -112,15 +112,21 @@ impl App {
     /// 換上狀態列左邊的內容；內容換了時回傳 true（文字淡入並稍微上浮。連續快速變化，
     /// 例如按住方向鍵、框選時不重播，避免文字一直閃）
     pub(super) fn set_footer_info(&mut self, info: FooterInfo) -> bool {
-        let changed = info.title != self.footer_info.title || info.detail != self.footer_info.detail || info.link != self.footer_info.link;
+        let changed = info != self.footer_info;
         if changed {
             let now = anim::now();
             if now - self.footer_changed > 350.0 {
                 self.footer_fx.restart(0.25, 1.0, now, anim::dur(anim::TOGGLE_MS));
+                self.footer_prev = std::mem::replace(&mut self.footer_info, info);
+            } else {
+                // 重新整理時先換成讀取中、馬上又換回來：看起來沒變的文字不要變淡再變回來
+                if info == self.footer_prev {
+                    self.footer_fx.snap(1.0);
+                }
+                self.footer_info = info;
             }
             self.footer_changed = now;
         }
-        self.footer_info = info;
         changed
     }
 

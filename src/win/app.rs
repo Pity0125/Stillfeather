@@ -712,7 +712,7 @@ enum Drag {
 }
 
 /// 底部狀態列左側：主要文字（項目數或「已選取 N 個項目」）與細節。
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct FooterInfo {
     title: String,
     detail: String,
@@ -822,6 +822,8 @@ pub struct App {
     /// 狀態列提示用重點色顯示到這個時候（anim::now()，毫秒）
     footer_hot_until: f64,
     footer_info: FooterInfo,
+    /// 上一次換掉之前的內容：馬上又換回來時（例如重新整理）不播淡入
+    footer_prev: FooterInfo,
     /// 狀態列上「清除篩選」的位置（畫的時候記下，按下時判斷）
     footer_link: Option<RECT>,
     /// 更新後第一次開啟：狀態列右邊顯示「已更新到 0.2.0 · 看看新功能」（版本號；見 `check_whats_new`），
@@ -877,7 +879,7 @@ pub struct App {
     pub(super) selection_dirty: [bool; 2],
     /// 上次讓狀態列等跟上選取的時間（`anim::now`）
     pub(super) selection_flushed: f64,
-    /// 清單內建的框選開始了（圖示等檢視；見 `drag_selecting`）
+    /// 清單內建的框選開始了（圖示等檢視用右鍵拖曳；見 `drag_selecting`）
     pub(super) builtin_marquee: [bool; 2],
     /// 剛剛按在清單空白處的那一下（哪一欄、哪個分頁）：第二下也在同一處的空白才回上一層
     pub(super) blank_click: Option<(Side, feather_core::workspace::TabId)>,
@@ -913,7 +915,7 @@ pub struct App {
     footer_changed: f64,
     /// 拖放中標示的放置位置：清單的資料夾列、整欄、側欄「常用位置」
     pub(super) drop_row: Option<(Side, usize)>,
-    /// 詳細資料檢視的框選（按下後到放開；見 marquee.rs）
+    /// 左鍵的框選（按下後到放開；見 marquee.rs）
     pub(super) marquee: Option<super::marquee::Marquee>,
     pub(super) drop_pane: Option<Side>,
     pub(super) drop_pin: bool,
